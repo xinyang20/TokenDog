@@ -1,0 +1,42 @@
+# Local checkouts of upstream reference projects
+/references/
+
+# macOS, Xcode and Swift Package Manager user/build state
+.DS_Store
+xcuserdata/
+*.xcuserstate
+.swiftpm/
+.build/
+DerivedData/
+/build/
+/dist/
+*.xcarchive
+*.dmg
+*.dSYM/
+
+# Local credentials, signing assets and user-specific configuration
+.env
+.env.*
+!.env.example
+*.p12
+*.p8
+*.mobileprovision
+*.provisionprofile
+
+# Private source data, local exports and diagnostic output
+/local-data/
+/exports/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.vscdb
+*.vscdb-*
+*.jsonl
+*.jsonl.zst
+*.jsonl.zstd
+*.ndjson
+*.har
+*.log
