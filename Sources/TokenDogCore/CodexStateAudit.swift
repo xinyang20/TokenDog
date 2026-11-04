@@ -41,7 +41,7 @@ public enum CodexStateAudit {
         let directory: String?
     }
 
-    private struct Details {
+    struct Details: Sendable {
         var count = 0
         var unknown = 0
         var tokens: Decimal = 0
@@ -50,6 +50,20 @@ public enum CodexStateAudit {
     /// Compare an explicitly chosen index with already-imported, all-time Codex
     /// events. Nothing from the index is imported into the usage ledger.
     public static func compare(stateDatabase url: URL, events: [UsageEvent]) throws -> [CodexThreadAudit] {
+        var totals: [String: Details] = [:]
+        for event in events where event.source == .codex {
+            try Task.checkCancellation()
+            totals[event.sessionID, default: Details()].count += 1
+            if let total = event.total {
+                totals[event.sessionID, default: Details()].tokens += Decimal(total)
+            } else {
+                totals[event.sessionID, default: Details()].unknown += 1
+            }
+        }
+        return try compare(stateDatabase: url, totals: totals)
+    }
+
+    static func compare(stateDatabase url: URL, totals: [String: Details]) throws -> [CodexThreadAudit] {
         guard url.pathExtension.lowercased() == "sqlite", url.deletingPathExtension().lastPathComponent.hasPrefix("state_") else {
             throw ImportError.incompatibleFormat
         }
@@ -66,16 +80,6 @@ public enum CodexStateAudit {
                 result[id] = ThreadState(tokens: query.integer(1).flatMap { $0 >= 0 ? $0 : nil }, directory: query.text(2))
             }
             return result
-        }
-        var totals: [String: Details] = [:]
-        for event in events where event.source == .codex {
-            try Task.checkCancellation()
-            totals[event.sessionID, default: Details()].count += 1
-            if let total = event.total {
-                totals[event.sessionID, default: Details()].tokens += Decimal(total)
-            } else {
-                totals[event.sessionID, default: Details()].unknown += 1
-            }
         }
         return Set(states.keys).union(totals.keys).sorted().map { id in
             let state = states[id]

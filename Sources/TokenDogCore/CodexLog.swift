@@ -8,6 +8,19 @@ public struct CodexQuotaWindow: Codable, Equatable, Sendable {
     public let windowMinutes: Int?
     public let resetsAt: Date?
     public let observedAt: Date
+    public let provider: String?
+
+    public init(limitID: String, label: String?, slot: String, usedPercent: Double?,
+                windowMinutes: Int?, resetsAt: Date?, observedAt: Date, provider: String? = nil) {
+        self.limitID = limitID
+        self.label = label
+        self.slot = slot
+        self.usedPercent = usedPercent
+        self.windowMinutes = windowMinutes
+        self.resetsAt = resetsAt
+        self.observedAt = observedAt
+        self.provider = provider
+    }
 }
 
 private struct CodexUsage: Equatable {
@@ -56,6 +69,8 @@ private struct CodexUsage: Equatable {
 }
 
 struct CodexLog {
+    let quotasOnly: Bool
+    init(quotasOnly: Bool = false) { self.quotasOnly = quotasOnly }
     private var session: String?
     private var ownsHeader = false
     private var model: String?
@@ -71,6 +86,21 @@ struct CodexLog {
     private var events: [String: UsageEvent] = [:]
     private var windows: [String: [String: CodexQuotaWindow]] = [:]
     var quotas: [CodexQuotaWindow] { windows.values.flatMap { $0.values } }
+    private struct WindowKey: Hashable {
+        let limit: String
+        let slot: String
+        let reset: Date?
+        let minutes: Int?
+        let unplacedDay: Int?
+    }
+    private var periods: [WindowKey: (first: CodexQuotaWindow, last: CodexQuotaWindow)] = [:]
+    var quotaHistory: [CodexQuotaWindow] {
+        var samples = periods.values.flatMap { $0.first == $0.last ? [$0.first] : [$0.first, $0.last] }
+        // Some sources send sparse metadata-only heartbeats. Keep the latest for
+        // the live card without losing earlier measured endpoints.
+        samples += quotas.filter { !samples.contains($0) }
+        return samples
+    }
 
     mutating func consume(_ row: LogFields) {
         guard let type = row.string("type"), let payload = row.field("payload") else { return }
@@ -98,7 +128,7 @@ struct CodexLog {
                 turn = id ?? turn
             }
         case "token_usage_record":
-            guard !replaying, let usage = CodexUsage(payload.field("usage")), !usage.isContextEstimate,
+            guard !quotasOnly, !replaying, let usage = CodexUsage(payload.field("usage")), !usage.isContextEstimate,
                   payload.string("thread_id") == nil || payload.string("thread_id") == session else { return }
             flushPending()
             let key: String
@@ -122,7 +152,7 @@ struct CodexLog {
                 if !replaying, let limits = payload.field("rate_limits"), let at = time(row) {
                     observe(limits, at: at)
                 }
-                if let info = payload.field("info") { count(info, row: row) }
+                if !quotasOnly, let info = payload.field("info") { count(info, row: row) }
             default: break
             }
         default: break
@@ -201,6 +231,8 @@ struct CodexLog {
     }
 
     private mutating func observe(_ fields: LogFields, at timestamp: Date) {
+        let route = provider?.lowercased()
+        guard route == nil || route == "openai" else { return }
         let id = fields.string("limit_id") ?? "codex"
         for slot in ["primary", "secondary"] {
             guard let window = fields.field(slot) else { continue }
@@ -212,9 +244,21 @@ struct CodexLog {
             let minutes = window.count("window_minutes").flatMap { $0 > 0 ? $0 : nil }
             let reset = window.count("resets_at").flatMap { $0 > 0 ? Date(timeIntervalSince1970: Double($0)) : nil }
             guard percent != nil || minutes != nil || reset != nil else { continue }
-            if let old = windows[id]?[slot], old.observedAt > timestamp { continue }
-            windows[id, default: [:]][slot] = CodexQuotaWindow(limitID: id, label: fields.string("limit_name"),
-                slot: slot, usedPercent: percent, windowMinutes: minutes, resetsAt: reset, observedAt: timestamp)
+            let sample = CodexQuotaWindow(limitID: id, label: fields.string("limit_name"),
+                slot: slot, usedPercent: percent, windowMinutes: minutes, resetsAt: reset, observedAt: timestamp, provider: route)
+            if timestamp >= (windows[id]?[slot]?.observedAt ?? .distantPast) {
+                windows[id, default: [:]][slot] = sample
+            }
+            if percent != nil {
+                let inside = reset.map { end in
+                    timestamp < end && (minutes.map { end.timeIntervalSince(timestamp) <= Double($0) * 60 } ?? true)
+                } ?? false
+                let key = WindowKey(limit: id, slot: slot, reset: reset, minutes: minutes,
+                                    unplacedDay: inside ? nil : Int(floor(timestamp.timeIntervalSince1970 / 86400)))
+                let prior = periods[key] ?? (first: sample, last: sample)
+                periods[key] = (timestamp < prior.first.observedAt ? sample : prior.first,
+                                timestamp >= prior.last.observedAt ? sample : prior.last)
+            }
         }
     }
 

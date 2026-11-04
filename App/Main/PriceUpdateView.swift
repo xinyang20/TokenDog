@@ -22,6 +22,10 @@ struct PriceUpdateView: View {
                 .disabled(busy)
             if let preview {
                 Text("可更新 \(preview.changes.count) 项 · 内置价优先 \(preview.protectedCount) 项")
+                if preview.changes.isEmpty {
+                    Text("当前生效日期没有可应用的差异。可选择另一个来源，或关闭窗口。")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
                 List(preview.changes) { item in
                     VStack(alignment: .leading) {
                         Text(item.id).lineLimit(1)
@@ -29,20 +33,19 @@ struct PriceUpdateView: View {
                     }
                 }
                 .frame(minHeight: 160)
-            } else { Spacer(minLength: 10) }
+            } else if busy {
+                ProgressView("正在读取 \(source.rawValue) 的公开价目…").frame(maxHeight: .infinity)
+            } else {
+                Text("点击「预览差异」查看可更新的模型、价格和生效区间。")
+                    .font(.callout).foregroundStyle(.secondary).frame(maxHeight: .infinity)
+            }
             if let error { Text(error).foregroundStyle(.red) }
             HStack {
                 Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
-                if busy { ProgressView().controlSize(.small) }
                 Button("预览差异") { Task { await fetch() } }.disabled(busy)
-                Button("确认并重算") {
-                    guard let preview else { return }
-                    do {
-                        try PriceBook.apply(preview)
-                        Task { await onApply(); dismiss() }
-                    } catch { self.error = error.localizedDescription }
-                }.disabled(busy || preview?.changes.isEmpty != false)
+                Button(busy && preview != nil ? "正在重算…" : "确认并重算") { Task { await apply() } }
+                    .disabled(busy || preview?.changes.isEmpty != false)
             }
         }
         .padding(20).frame(minWidth: 540, minHeight: 380)
@@ -56,6 +59,31 @@ struct PriceUpdateView: View {
         error = nil
         defer { busy = false }
         do { preview = try await PriceBook.preview(source: source, effectiveFrom: since) }
-        catch { self.error = error.localizedDescription }
+        catch is CancellationError { return }
+        catch { self.error = Self.previewError(error) }
+    }
+
+    private func apply() async {
+        guard !busy, let preview else { return }
+        busy = true
+        error = nil
+        defer { busy = false }
+        do {
+            try PriceBook.apply(preview)
+            await onApply()
+            dismiss()
+        } catch {
+            self.preview = nil
+            self.error = "补充价目未保存。请检查本机存储空间和数据目录的写入权限，重新预览后再确认。"
+        }
+    }
+
+    static func previewError(_ error: Error) -> String {
+        if let network = error as? URLError {
+            if network.code == .notConnectedToInternet { return "当前没有网络。连接网络后点击「预览差异」重试。" }
+            if network.code == .timedOut { return "公开价目源响应超时。请稍后重试或选择另一个来源。" }
+            return "无法连接所选价目源。请检查网络或选择另一个公开来源。"
+        }
+        return "未取得可识别的价目差异。请更换公开来源或稍后重新预览；现有估值仍可使用。"
     }
 }

@@ -1,71 +1,136 @@
 import SwiftUI
-import UniformTypeIdentifiers
 import TokenDogCore
+import UniformTypeIdentifiers
+
+struct CursorReviewPage {
+  let rows: [UsageEvent]
+  let total: Int
+  let page: Int
+  let size: Int
+
+  var last: Int { max(0, total - 1) / size }
+
+  static func read(_ service: TokenDogService, page: Int, limit: Int) async throws -> Self {
+    let size = min(100, max(1, limit))
+    let total = try await service.cursorReviewCount()
+    let current = min(max(0, page), max(0, total - 1) / size)
+    let rows = try await service.cursorPending(limit: size, offset: current * size)
+    return Self(rows: rows, total: total, page: current, size: size)
+  }
+}
 
 struct CursorReview: View {
-    @ObservedObject var store: DesktopStore
-    @Environment(\.dismiss) private var dismiss
-    @State private var observations: [UsageEvent] = []
-    @State private var csv: URL?
-    @State private var start = Calendar.current.startOfDay(for: .now)
-    @State private var end = Date()
-    @State private var busy = false
-    @State private var message: String?
+  @ObservedObject var store: DesktopStore
+  @Environment(\.dismiss) private var dismiss
+  @State private var result: CursorReviewPage?
+  @State private var page = 0
+  @State private var refreshCount = 0
+  @State private var loadError = false
+  @State private var loading = true
+  @State private var csv: URL?
+  @State private var start = Calendar.current.startOfDay(for: .now)
+  @State private var end = Date()
+  @State private var busy = false
+  @State private var message: String?
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Cursor 待核对明细").font(.title2.bold())
-            Text("这些观测与其他来源重叠，尚未计入总量。可指定同一账户的官方 CSV 及其完整覆盖区间，在这段时间内以该导出为准。")
-                .foregroundStyle(.secondary)
-            Table(observations) {
-                TableColumn("日期") { row in Text(row.timestamp?.formatted() ?? "未知") }
-                TableColumn("Token") { row in Text(row.total?.formatted() ?? "—").monospacedDigit() }
-                TableColumn("模型") { row in Text(row.model ?? "未知") }
-                TableColumn("会话") { row in
-                    Text(row.sessionID.hasPrefix("未关联会话/") ? "未关联" : row.sessionID)
-                        .lineLimit(1).textSelection(.enabled)
-                }
-            }.frame(minHeight: 180)
-            HStack {
-                Button("选择官方 CSV…") { chooseCSV() }
-                Text(csv?.lastPathComponent ?? "尚未选择").foregroundStyle(.secondary)
-            }
-            HStack {
-                DatePicker("开始", selection: $start)
-                DatePicker("结束（不含）", selection: $end)
-            }
-            if let message { Text(message).foregroundStyle(.secondary) }
-            HStack {
-                Text("待核对 \(observations.count) 条").font(.caption)
-                Spacer()
-                Button("完成") { dismiss() }.disabled(busy)
-                Button("导入并采用此覆盖区间") { Task { await apply() } }
-                    .disabled(csv == nil || end <= start || busy || store.isScanning)
-            }
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text("Cursor 待核对明细").font(.title2.bold())
+      Text("这些记录与其他来源重叠，尚未计入总量。可指定同一账户的官方 CSV 和完整覆盖区间，在这段时间内以导出为准。")
+        .foregroundStyle(.secondary)
+      Group {
+        if loading {
+          ProgressView("正在读取待核对记录…")
+        } else if loadError {
+          ContentUnavailableView {
+            Label("待核对记录暂时不可读", systemImage: "externaldrive.badge.exclamationmark")
+          } description: {
+            Text("请等待当前扫描结束，然后重新读取本地账本。")
+          } actions: {
+            Button("重新读取") { refreshCount += 1 }
+          }
+        } else if let result, !result.rows.isEmpty {
+          Table(result.rows) {
+            TableColumn("日期") { row in Text(row.timestamp?.formatted() ?? "未知") }
+            TableColumn("Token") { row in Text(row.total?.formatted() ?? "—").monospacedDigit() }
+            TableColumn("模型") { row in Text(ShortFormat.model(row.model)) }
+            TableColumn("项目") { row in Text(ShortFormat.project(row.project ?? "")).lineLimit(1) }
+            TableColumn("会话关联") { row in Text(row.sessionID.hasPrefix("未关联会话/") ? "未关联" : "已关联") }
+          }
+        } else {
+          ContentUnavailableView(
+            "没有待核对的记录", systemImage: "checkmark.circle", description: Text("当前导入范围没有重叠记录。"))
         }
-        .padding(24).frame(minWidth: 720, minHeight: 420)
-        .task {
-            observations = await store.pendingCursorRows()
-            if let rule = store.cursorPreference { csv = rule.file; start = rule.interval.start; end = rule.interval.end }
-        }
+      }.frame(maxWidth: .infinity, minHeight: 185)
+      HStack {
+        Text(result.map { "共 \($0.total) 条 · 每页 \($0.size) 条" } ?? "正在查询记录数").font(Theme.small)
+        Spacer()
+        Button("上一页") { page = max(0, (result?.page ?? 0) - 1) }.disabled(
+          loading || (result?.page ?? 0) == 0)
+        Text(result.map { "\($0.page + 1) / \($0.last + 1)" } ?? "—").font(Theme.mono)
+        Button("下一页") { page = (result?.page ?? 0) + 1 }.disabled(
+          loading || (result?.page ?? 0) >= (result?.last ?? 0))
+      }.controlSize(.small)
+      HStack {
+        Button("选择官方 CSV…") { chooseCSV() }
+        Text(csv?.lastPathComponent ?? "尚未选择").foregroundStyle(.secondary)
+      }
+      HStack {
+        DatePicker("开始", selection: $start)
+        DatePicker("结束（不含）", selection: $end)
+      }
+      if let message { Text(message).foregroundStyle(.secondary) }
+      HStack {
+        Spacer()
+        Button("完成") { dismiss() }.disabled(busy)
+        Button("导入并采用此覆盖区间") { Task { await apply() } }
+          .disabled(csv == nil || end <= start || busy || store.isScanning)
+      }
     }
+    .padding(24).frame(minWidth: 720, minHeight: 450)
+    .onAppear {
+      if let rule = store.cursorPreference {
+        csv = rule.file
+        start = rule.interval.start
+        end = rule.interval.end
+      }
+    }
+    .task(id: [page, store.revision, refreshCount]) {
+      loading = true
+      loadError = false
+      do {
+        let current = try await store.pendingCursorRows(page: page, limit: 50)
+        guard !Task.isCancelled else { return }
+        result = current
+      } catch {
+        guard !Task.isCancelled else { return }
+        result = nil
+        loadError = true
+      }
+      loading = false
+    }
+  }
 
-    private func chooseCSV() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.commaSeparatedText]
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.begin { result in if result == .OK { csv = panel.url } }
-    }
+  private func chooseCSV() {
+    let panel = NSOpenPanel()
+    panel.allowedContentTypes = [.commaSeparatedText]
+    panel.canChooseDirectories = false
+    panel.allowsMultipleSelection = false
+    panel.begin { response in if response == .OK { csv = panel.url } }
+  }
 
-    private func apply() async {
-        guard let csv, end > start else { return }
-        busy = true
-        defer { busy = false }
-        do {
-            try await store.saveCursorPreference(CursorPreference(file: csv, interval: DateInterval(start: start, end: end)))
-            observations = await store.pendingCursorRows()
-            message = "已按所选 CSV 和覆盖时间重新核对。"
-        } catch { message = error.localizedDescription }
+  private func apply() async {
+    guard let csv, end > start else { return }
+    busy = true
+    defer { busy = false }
+    do {
+      try await store.saveCursorPreference(
+        CursorPreference(file: csv, interval: DateInterval(start: start, end: end)))
+      page = 0
+      refreshCount += 1
+      message = "已按所选 CSV 和覆盖时间重新核对。"
+    } catch {
+      message = "未能采用此导出。请确认选择的是 Cursor 官方用量 CSV、文件仍可读取，且结束时间晚于开始时间，再重试。"
     }
+  }
 }

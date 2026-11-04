@@ -11,7 +11,8 @@ import Testing
                    input: 800_000, output: 100_000, cacheRead: 200_000, cacheWrite: write, reasoning: 8_000)
     }
     #expect(PriceBook.estimate(row(at: time), using: [rate])?.amount == Decimal(string: "1.02"))
-    #expect(PriceBook.estimate(row(at: time.addingTimeInterval(-1)), using: [rate]) == nil)
+    #expect(PriceBook.estimate(row(at: time.addingTimeInterval(-1)), using: [rate])?.isCarriedForward == true)
+    #expect(PriceBook.estimate(row(at: time), using: [rate])?.isCarriedForward == false)
     #expect(PriceBook.estimate(row(at: nil), using: [rate]) == nil)
     #expect(PriceBook.estimate(row(at: time, write: 1), using: [rate]) == nil)
 }

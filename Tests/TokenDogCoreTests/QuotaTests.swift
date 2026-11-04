@@ -33,6 +33,17 @@ struct QuotaTests {
         #expect(d.metrics.map(\.value) == [10, 3, 7])
     }
 
+    @Test func glmMetersOfTheSameDurationRemainDistinct() throws {
+        let json = #"{"data":{"limits":[{"type":"CREDIT_LIMIT","unit":3,"number":5,"model":"alpha","usage":2000,"currentValue":200,"percentage":10,"nextResetTime":1800000000},{"type":"CREDIT_LIMIT","unit":3,"number":5,"model":"beta","usage":4000,"percentage":40},{"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":30},{"type":"TIME_LIMIT","unit":5,"number":1,"usage":100,"currentValue":7,"percentage":7}]}}"#
+        let snap = try QuotaDecoder.decode(Data(json.utf8), for: .glmCN)
+        let samples = SubscriptionWindowSample.sourceSamples(snap, provider: "glmCN", scope: "test")
+        #expect(samples.count == 4 && Set(samples.map(\.windowKey)).count == 4)
+        #expect(snap.metrics.first?.reset?.timeIntervalSince1970 == 1800000000)
+        #expect(samples.first?.unit == "积分" && samples.first?.cap == 2000)
+        #expect(samples.last?.cycle == .monthly && samples.last?.durationMinutes == nil)
+        #expect(samples.last?.used == 7 && samples.last?.unit == "次")
+    }
+
     @Test func credentialHostsAndFailureClasses() throws {
         for provider in QuotaProvider.allCases {
             let request = try QuotaClient.request(provider, key: "Bearer example", org: "org_example")

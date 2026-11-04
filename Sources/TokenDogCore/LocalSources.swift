@@ -16,58 +16,27 @@ public enum SourceLocator {
         return SourceKind.allCases.compactMap { kind in locations[kind].map { LocalSource(kind: kind, url: $0) } }
     }
 
-    static func files(for source: LocalSource) throws -> [URL] {
-        let fm = FileManager.default
-        let root = source.url.standardizedFileURL
-        let state = try root.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
-        if state.isRegularFile == true {
-            guard accepts(root, kind: source.kind) else { throw ImportError.incompatibleFormat }
-            return [root]
-        }
-        guard state.isDirectory == true else { throw ImportError.noSource }
-        var roots = [root]
-        if source.kind == .codex {
-            let children = ["sessions", "archived_sessions"].map { root.appending(path: $0) }
-            let available = children.filter { fm.fileExists(atPath: $0.path) }
-            if !available.isEmpty { roots = available }
-            else if root.lastPathComponent == ".codex" { throw ImportError.noSource }
-        }
-        var files: [URL] = []
-        if source.kind == .openCode {
-            if root.lastPathComponent != "message" {
-                files = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-                    .filter { $0.lastPathComponent.hasPrefix("opencode") && $0.pathExtension == "db" && (try? $0.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true }
-                roots = [root.appending(path: "storage/message")].filter { fm.fileExists(atPath: $0.path) }
-            }
-        }
-        for directory in roots {
-            var traversalError: Error?
-            guard let enumerator = fm.enumerator(at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
-                options: [.skipsHiddenFiles, .skipsPackageDescendants], errorHandler: { _, error in
-                    traversalError = error
-                    return true
-                }) else { throw ImportError.unreadable }
-            for case let url as URL in enumerator {
-                try Task.checkCancellation()
-                guard accepts(url, kind: source.kind) else { continue }
-                let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-                if values.isRegularFile == true, values.isSymbolicLink != true { files.append(url) }
-            }
-            if let traversalError { throw traversalError }
-        }
-        guard !files.isEmpty else { throw ImportError.noSource }
-        return files.sorted {
-            // Prefer current database records to legacy JSON when both have the same message id.
-            if ($0.pathExtension == "json") != ($1.pathExtension == "json") { return $0.pathExtension == "json" }
-            return $0.path < $1.path
-        }
+    static func codexStateVersion(_ file: URL) -> Int? {
+        let name = file.deletingPathExtension().lastPathComponent
+        guard file.pathExtension == "sqlite" else { return nil }
+        if name == "state" { return 0 }
+        return name.hasPrefix("state_") ? Int(name.dropFirst(6)) : nil
     }
 
-    private static func accepts(_ file: URL, kind: SourceKind) -> Bool {
+    static func codexStateFile(in home:URL) throws -> URL? {
+        try FileManager.default.contentsOfDirectory(at:home, includingPropertiesForKeys:[.isRegularFileKey,.isSymbolicLinkKey])
+            .filter { url in
+                guard codexStateVersion(url) != nil else { return false }
+                let values = try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey])
+                return values.isRegularFile == true && values.isSymbolicLink != true
+            }.max { (codexStateVersion($0) ?? 0) < (codexStateVersion($1) ?? 0) }
+    }
+
+    static func accepts(_ file: URL, kind: SourceKind) -> Bool {
         let name = file.lastPathComponent
         switch kind {
         case .codex:
-            return name.hasPrefix("rollout-") && [".jsonl", ".jsonl.zst", ".jsonl.zstd"].contains(where: name.hasSuffix)
+            return codexStateVersion(file) != nil || (name.hasPrefix("rollout-") && [".jsonl", ".jsonl.zst", ".jsonl.zstd"].contains(where: name.hasSuffix))
         case .dsh:
             return ["session", "session.v3", "session.v4"].contains { stem in
                 [".jsonl", ".jsonl.zst", ".jsonl.zstd"].contains { name == stem + $0 }
@@ -76,25 +45,34 @@ public enum SourceLocator {
         case .cursor: return (name.hasPrefix("usage") && name.hasSuffix(".json")) || name.hasSuffix(".csv")
         case .devinCLI: return name == "sessions.db"
         case .openCode: return ["sqlite", "db", "sqlite3"].contains(file.pathExtension) ||
-                (name.hasPrefix("msg_") && file.pathExtension == "json")
+                ((name.hasPrefix("msg_") || name.hasPrefix("ses_")) && file.pathExtension == "json")
         case .zcode: return ["sqlite", "db", "sqlite3"].contains(file.pathExtension)
         }
     }
 }
 
 public actor TokenDogService {
-    private let ledger: UsageLedger
-    private var pendingCursorRows: [UsageEvent] = []
+    let ledger: UsageLedger
+    let queryWorker: LedgerQueryWorker
 
     public init(databaseURL: URL) throws {
         self.ledger = try UsageLedger(url: databaseURL)
+        queryWorker = LedgerQueryWorker(ledger)
     }
 
-    public func refresh(_ source: LocalSource) throws -> ScanReport {
+    public func refresh(_ source: LocalSource, changedFiles: Set<URL>? = nil) throws -> ScanReport {
         var report = ScanReport()
-        let previous = try ledger.knownFileKeys(for: source.kind)
+        let targeted = try changedFiles.flatMap { try SourceLocator.changedFiles($0, for:source) }
+        let previous = targeted == nil ? try ledger.knownFileKeys(for:source.kind) : []
         let files: [URL]
-        do { files = try SourceLocator.files(for: source) }
+        do {
+            if let targeted, source.kind == .openCode, targeted.contains(where:{ $0.pathExtension == "json" }) {
+                let known = try ledger.knownFileKeys(for:.openCode).map { URL(fileURLWithPath:String($0.dropFirst(SourceKind.openCode.rawValue.count + 1))) }
+                let databaseCandidates = Set(known.filter { $0.pathExtension == "db" })
+                let databases = try SourceLocator.changedFiles(databaseCandidates, for: source) ?? []
+                files = targeted.filter { $0.pathExtension == "json" } + Set(targeted.filter { $0.pathExtension != "json" } + databases).sorted { $0.path < $1.path }
+            } else { files = try targeted ?? SourceLocator.files(for:source) }
+        }
         catch {
             if !previous.isEmpty, error as? ImportError == .noSource || (error as NSError).code == NSFileNoSuchFileError || (error as NSError).code == NSFileReadNoSuchFileError {
                 report.missingPreviouslySeen = previous.count
@@ -109,23 +87,41 @@ public actor TokenDogService {
             try Task.checkCancellation()
             do {
                 let key = source.kind.rawValue + ":" + file.path
-                let before = try Self.stamp(file)
+                let before = try Self.stamp(file, source:source.kind)
+                // A file may be selected directly and later under a containing directory.
+                // Usage stays deduplicated, but each selected scope needs its own quota observations.
+                let receipt = before.hasPrefix("quota-v1:")
+                    ? before + "|" + source.url.resolvingSymlinksInPath().standardizedFileURL.path : before
+                let previousStamp = try ledger.stamp(for: key)
                 let reapplyDatabase = source.kind == .openCode && file.pathExtension == "db" && legacyOpenCodeChanged
-                if !reapplyDatabase, try ledger.stamp(for: key) == before { report.filesSkipped += 1; continue }
+                if !reapplyDatabase, previousStamp == receipt { report.filesSkipped += 1; continue }
                 let events: [UsageEvent]
                 var windows: [CodexQuotaWindow] = []
+                var sessions: [SessionMetadata] = []
                 switch source.kind {
+                case .codex where SourceLocator.codexStateVersion(file) != nil:
+                    events = []
+                    sessions = try SessionMetadataReader.readDatabase(file,source:.codex)
                 case .codex:
-                    (events, windows) = try LogReaders.readWithQuota(file, source: .codex)
-                case .dsh: events = try LogReaders.read(file, source: .dsh)
+                    // The old file fingerprint proves these requests are already in the ledger.
+                    let meterOnly = previousStamp == "v2:" + String(before.dropFirst("quota-v1:".count))
+                        || previousStamp?.split(separator: "|", maxSplits: 1).first == Substring(before)
+                    (events, windows) = try LogReaders.readCodexWindows(file, quotasOnly: meterOnly)
+                case .dsh: (events, windows, sessions) = try LogReaders.readWithMetadata(file, source:.dsh)
+                case .openCode where file.pathExtension == "json" && file.lastPathComponent.hasPrefix("ses_"):
+                    events = []
+                    sessions = [try SessionMetadataReader.readLegacyOpenCode(file)]
                 case .openCode where file.pathExtension == "json": events = try LegacyOpenCodeReader.read(file)
-                case .devinCLI, .openCode, .zcode: events = try DatabaseReaders.read(file, source: source.kind)
+                case .devinCLI, .openCode, .zcode:
+                    (events, sessions) = try SQLiteSourceSnapshot.read(file) { db in
+                        (try DatabaseReaders.read(db, source:source.kind), try SessionMetadataReader.read(db, source:source.kind))
+                    }
                 case .cursor: events = try CursorReader.read(file)
                 case .devinDesktop: events = try DesktopUsageReader.read(file)
                 }
                 try Task.checkCancellation()
-                guard try Self.stamp(file) == before else { throw ImportError.sourceChanged }
-                try ledger.upsert(events, fileKey: key, stamp: before, quotas: windows)
+                guard try Self.stamp(file, source:source.kind) == before else { throw ImportError.sourceChanged }
+                try ledger.upsert(events, fileKey:key, stamp:receipt, quotas:windows, sessions:sessions, sourceRoot: source.url)
                 if source.kind == .openCode && file.pathExtension == "json" { legacyOpenCodeChanged = true }
                 report.filesRead += 1
                 report.imported += events.count
@@ -138,31 +134,20 @@ public actor TokenDogService {
         return report
     }
 
+    /// Explicit diagnostics/export compatibility only. The UI uses hourly and paged queries.
     public func events(cursorUserDirectory: URL? = nil, preferredCursorCSV: URL? = nil, cursorCoverage: DateInterval? = nil) throws -> [UsageEvent] {
-        let all = try ledger.events()
-        let projects = try cursorUserDirectory.map { try CursorWorkspaceIndex.load(userDirectory: $0) } ?? [:]
-        let reconciled = CursorReader.reconcile(all, projects: projects, preferredCSV: preferredCursorCSV, coverage: cursorCoverage)
-        pendingCursorRows = reconciled.pending
-        let cliSessions = Set(all.lazy.filter { $0.source == .devinCLI }.map(\.sessionID))
-        let measuredCLI = Set(all.lazy.filter { $0.source == .devinCLI && ($0.total ?? 0) > 0 }.map(\.sessionID))
-        // A placeholder CLI row is not evidence against measured ACP usage for the same session.
-        let preferDesktop = Set(all.lazy.filter { $0.source == .devinDesktop && ($0.total ?? 0) > 0 }.map(\.sessionID))
-            .subtracting(measuredCLI)
-        return reconciled.events.filter { row in
-            switch row.source {
-            case .devinCLI: !preferDesktop.contains(row.sessionID)
-            case .devinDesktop: preferDesktop.contains(row.sessionID) || !cliSessions.contains(row.sessionID)
-            default: true
-            }
+        if cursorUserDirectory != nil || preferredCursorCSV != nil || cursorCoverage != nil {
+            try ledger.configureCursor(userDirectory: cursorUserDirectory, preferredCSV: preferredCursorCSV, coverage: cursorCoverage)
         }
+        return try ledger.visibleEventsForDiagnostics()
     }
-
-    public func cursorReviewCount() throws -> Int { pendingCursorRows.count }
-    public func cursorPending() -> [UsageEvent] { pendingCursorRows }
-    public func codexQuotaWindows() throws -> [CodexQuotaWindow] { try ledger.codexQuotaWindows() }
+    public nonisolated func cursorReviewCount() async throws -> Int { try await queryWorker.perform { try $0.cursorPendingCount() } }
+    public nonisolated func cursorPending() async -> [UsageEvent] { (try? await cursorPending(limit: 100,offset:0)) ?? [] }
+    public nonisolated func codexQuotaWindows(sourceRoot: URL? = nil) async throws -> [CodexQuotaWindow] { try await queryWorker.perform { try $0.codexQuotaWindows(sourceRoot: sourceRoot) } }
+    public nonisolated func codexQuotaHistory(sourceRoot: URL? = nil) async throws -> [CodexQuotaWindow] { try await queryWorker.perform { try $0.codexQuotaHistory(sourceRoot: sourceRoot) } }
     public func clear(source: SourceKind) throws { try ledger.clear(source: source) }
 
-    private static func stamp(_ file: URL) throws -> String {
+    private static func stamp(_ file: URL, source:SourceKind) throws -> String {
         func part(_ url: URL) throws -> String {
             let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
             let date = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
@@ -171,6 +156,14 @@ public actor TokenDogService {
         var result = try part(file)
         let wal = URL(fileURLWithPath: file.path + "-wal")
         if FileManager.default.fileExists(atPath: wal.path) { result += try ":" + part(wal) }
-        return "v2:" + result
+        if source == .codex && SourceLocator.codexStateVersion(file) != nil {
+            let config = file.deletingLastPathComponent().appending(path:"config.toml")
+            result += try FileManager.default.fileExists(atPath:config.path) ? ":" + part(config) : ":no-config"
+        }
+        // Existing rollouts/exports can reuse their v2 usage rows. Rescan only
+        // files that now also contribute titles, routing or parent metadata.
+        let requiresMetadata = source == .dsh || [.devinCLI,.zcode,.openCode].contains(source) && file.pathExtension != "json"
+        if source == .codex && SourceLocator.codexStateVersion(file) == nil { return "quota-v1:" + result }
+        return (requiresMetadata ? "v3:" : "v2:") + result
     }
 }

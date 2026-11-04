@@ -3,12 +3,16 @@ import Foundation
 public enum DatabaseReaders {
     public static func read(_ url: URL, source: SourceKind) throws -> [UsageEvent] {
         try SQLiteSourceSnapshot.read(url) { db in
-            switch source {
-            case .devinCLI: try devin(db)
-            case .openCode: try openCode(db)
-            case .zcode: try zcode(db)
-            default: throw DatabaseError.incompatibleSource
-            }
+            try read(db, source:source)
+        }
+    }
+
+    static func read(_ db: SQLiteConnection, source: SourceKind) throws -> [UsageEvent] {
+        switch source {
+        case .devinCLI: try devin(db)
+        case .openCode: try openCode(db)
+        case .zcode: try zcode(db)
+        default: throw DatabaseError.incompatibleSource
         }
     }
 

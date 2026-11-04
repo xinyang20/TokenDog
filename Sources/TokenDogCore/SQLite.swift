@@ -179,3 +179,22 @@ enum SQLiteSourceSnapshot {
         return try action(db)
     }
 }
+
+extension SQLiteConnection {
+    func statement(_ sql: String, _ parameters: [SQLiteValue] = []) throws -> SQLiteStatement {
+        let statement = try prepare(sql)
+        try statement.bind(parameters)
+        return statement
+    }
+
+    func run(_ sql: String, _ parameters: [SQLiteValue]) throws {
+        let s = try statement(sql, parameters)
+        _ = try s.next()
+    }
+}
+
+extension SQLiteStatement {
+    func bind(_ values: [SQLiteValue]) throws {
+        for (index, value) in values.enumerated() { try bind(value, at: Int32(index + 1)) }
+    }
+}

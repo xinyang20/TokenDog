@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>TokenDog</title>
+  <desc>A cream hound listening to the right, above a collar with three ascending usage bars.</desc>
+  <defs>
+    <linearGradient id="field" x2=".78" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#17695c"/><stop offset=".5" stop-color="#125446"/><stop offset="1" stop-color="#092f2c"/>
+    </linearGradient>
+    <linearGradient id="coat" x2=".85" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#fffbdf"/><stop offset="1" stop-color="#e9e4b8"/>
+    </linearGradient>
+    <linearGradient id="ear" x2="1" y2=".65" gradientUnits="objectBoundingBox">
+      <stop stop-color="#b2dd93"/><stop offset="1" stop-color="#64a98b"/>
+    </linearGradient>
+  </defs>
+  <rect x="74" y="85" width="876" height="866" rx="196" fill="#082b28" fill-opacity=".18"/>
+  <rect x="74" y="72" width="876" height="872" rx="196" fill="url(#field)"/>
+  <rect x="77" y="75" width="870" height="866" rx="193" fill="none" stroke="#d7f5b4" stroke-opacity=".15" stroke-width="4"/>
+  <!-- Far ear, head and muzzle form a single right-facing silhouette. -->
+  <path d="M491 341 Q526 278 578 247 Q592 241 596 258 L615 368 Z" fill="#83b89b"/>
+  <path d="M331 709 Q329 651 348 584 Q301 535 307 462 Q314 370 382 340 Q410 321 441 316 Q506 302 560 330 Q612 354 640 406 L689 469 Q699 482 720 487 L786 505 Q805 512 799 536 Q787 580 748 603 Q710 625 646 628 L612 696 Q601 722 573 730 L387 762 Q350 765 331 742 Z" fill="url(#coat)"/>
+  <!-- A long folded ear distinguishes the hound even at small sizes. -->
+  <path d="M446 331 Q392 319 350 352 Q314 378 294 440 L259 548 Q249 577 267 595 Q287 612 314 598 Q360 576 394 520 Q421 471 452 390 Q464 351 446 331 Z" fill="url(#ear)"/>
+  <path d="M287 573 Q318 542 344 484" fill="none" stroke="#357e70" stroke-width="13" stroke-linecap="round"/>
+  <ellipse cx="572" cy="437" rx="18" ry="22" fill="#163a34"/>
+  <circle cx="578" cy="430" r="5" fill="#ffffe7"/>
+  <path d="M739 493 Q773 495 794 507 Q807 513 800 531 Q790 548 765 551 Q747 550 738 532 Q728 511 739 493 Z" fill="#163a34"/>
+  <path d="M675 590 Q714 592 738 577" fill="none" stroke="#9ca883" stroke-width="10" stroke-linecap="round"/>
+  <!-- The collar's ascending meter is part of the drawing. -->
+  <path d="M335 692 Q420 720 587 674 L606 718 Q611 733 595 739 Q466 785 347 764 Q327 760 329 743 Z" fill="#32cb9a"/>
+  <g transform="rotate(-7 466 735)" fill="#113e36">
+    <rect x="427" y="729" width="16" height="16" rx="5"/>
+    <rect x="453" y="717" width="16" height="28" rx="5"/>
+    <rect x="479" y="705" width="16" height="40" rx="5"/>
+  </g>
+</svg>

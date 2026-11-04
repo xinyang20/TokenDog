@@ -1,0 +1,153 @@
+import Foundation
+import SQLite3
+import Testing
+
+@testable import TokenDogCore
+
+@Suite("持久化估值、小时汇总与分页查询")
+struct LedgerQueryTests {
+  private func fixture(_ work: (UsageLedger, URL) throws -> Void) throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(
+      UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appending(path: "ledger.sqlite")
+    try work(UsageLedger(url: url), url)
+  }
+
+  @Test func correctionMovesHourAndUnknownDoesNotBecomeZero() throws {
+    try fixture { ledger, _ in
+      let at = Date(timeIntervalSince1970: 1_793_836_800)
+      func row(_ id: String, _ delta: Double?, _ tokens: Int?, _ project: String) -> UsageEvent {
+        UsageEvent(
+          id: id, source: .codex, sessionID: "s", project: project, model: "gpt-6.1-sol",
+          timestamp: delta.map { at.addingTimeInterval($0) }, input: tokens, output: tokens,
+          cacheRead: 0, cacheWrite: 0,
+          durationMS: 1000, firstTokenMS: 80)
+      }
+      try ledger.upsert([
+        row("a", 0, 10, "/original"), row("b", 10, 0, "/original"),
+        row("unknown", nil, nil, "/unknown"),
+      ])
+      try ledger.upsert([row("a", 3600, 20, "/new")])
+      let all = try ledger.totals()
+      #expect(all.events == 3 && all.known == 2 && all.tokens == 40)
+      #expect(all.pricedEvents == 2 && all.pricedTokens == 40 && all.usd > 0)
+      let hourly = try ledger.series(bucket: .hour)
+      #expect(hourly.count == 2 && hourly.map(\.totals.tokens) == [0, 40])
+      let partial = LedgerFilter(
+        interval: DateInterval(start: at.addingTimeInterval(2), end: at.addingTimeInterval(3600)))
+      #expect(try ledger.totals(partial).events == 1)
+      #expect(try ledger.series(partial, bucket: .hour).count == 1)
+      let dashboard = try ledger.dashboard()
+      #expect(
+        dashboard.totals.tokens == 40 && dashboard.sessionCount == 1 && dashboard.projectCount == 3)
+      #expect(dashboard.medianFirstTokenMS == 80)
+      #expect(try ledger.groups(.project).map(\.totals.tokens).reduce(0, +) == 40)
+      #expect(try ledger.details(source: .codex, sessionID: "s", limit: 1).first?.event.id == "a")
+      #expect(
+        try ledger.details(source: .codex, sessionID: "s", limit: 1, offset: 1).first?.event.id
+          == "b")
+      #expect(try ledger.details(source: .codex, sessionID: "s", limit: 1).first?.estimate != nil)
+      try ledger.clear(source: .codex)
+      #expect(try ledger.totals().events == 0)
+      #expect(try ledger.sessions().isEmpty)
+    }
+  }
+
+  @Test func metadataBackfillsWithoutOverwritingMeasuredModels() throws {
+    try fixture { ledger, _ in
+      let t = Date(timeIntervalSince1970: 1_793_836_800)
+      try ledger.upsert([
+        UsageEvent(
+          id: "a", source: .codex, sessionID: "s", timestamp: t, input: 10, output: 5, cacheRead: 0),
+        UsageEvent(
+          id: "b", source: .codex, sessionID: "s", model: "other", timestamp: t, input: 4,
+          output: 1, cacheRead: 0),
+      ])
+      let m = SessionMetadata(
+        source: .codex, id: "s", title: "示例任务", project: "git:test/sample", projectName: "示例项目",
+        parentID: "parent", role: "subagent", model: "gpt-6.1-sol")
+      try ledger.syncSessions([m], source: .codex)
+      try ledger.syncSessions([m], source: .codex)
+      let groups = try ledger.groups(.project)
+      #expect(
+        groups.count == 1 && groups[0].key == "git:test/sample" && groups[0].displayName == "示例项目")
+      let session = try #require(ledger.sessions(search: "示例任务").first)
+      #expect(session.metadata.parentID == "parent" && session.totals.tokens == 20)
+      let rows = try ledger.details(source: .codex, sessionID: "s")
+      #expect(rows.first { $0.event.id == "a" }?.priceStatus == .priced)
+      #expect(rows.first { $0.event.id == "b" }?.priceStatus == .unpriced)
+      #expect(try ledger.totals().pricedTokens == 15)
+      let raw = try ledger.events()
+      #expect(raw.first { $0.id == "a" }?.model == nil)
+      try ledger.setProjectAliases(["git:test/sample": "别名"])
+      #expect(try ledger.groups(.project).first?.displayName == "别名")
+    }
+  }
+
+  @Test func devinPriorityAndCursorReviewAreReflectedInAllAggregates() throws {
+    try fixture { ledger, url in
+      let d = UsageEvent(id: "d", source: .devinDesktop, sessionID: "session", input: 20, output: 5)
+      let zero = UsageEvent(id: "c", source: .devinCLI, sessionID: "session", input: 0, output: 0)
+      try ledger.upsert([d, zero])
+      #expect(try ledger.totals().tokens == 25)
+      try ledger.upsert([
+        UsageEvent(id: "c", source: .devinCLI, sessionID: "session", input: 15, output: 3)
+      ])
+      #expect(try ledger.totals().tokens == 18)
+      #expect(try ledger.totals(.init(source: .devinDesktop)).events == 0)
+      try ledger.clear(source: .devinCLI)
+      #expect(try ledger.totals().tokens == 25)
+      let dir = url.deletingLastPathComponent()
+      let cache = dir.appending(path: "usage.json")
+      let csv = dir.appending(path: "usage.csv")
+      try
+        #"{"usageEventsDisplay":[{"usageEventId":"a","timestamp":1767225600500,"conversationId":"c","model":"default","tokenUsage":{"inputTokens":4,"outputTokens":2}}]}"#
+        .write(to: cache, atomically: true, encoding: .utf8)
+      try "Date,Model,Total Tokens\n2026-01-01T00:00:00Z,auto,19\n".write(
+        to: csv, atomically: true, encoding: .utf8)
+      for file in [cache, csv] {
+        try ledger.upsert(CursorReader.read(file), fileKey: "cursor:" + file.path, stamp: "1")
+      }
+      #expect(
+        try ledger.totals(.init(source: .cursor)).tokens == 6 && ledger.cursorPendingCount() == 1)
+      try ledger.configureCursor(
+        userDirectory: nil, preferredCSV: csv,
+        coverage: .init(start: Date(timeIntervalSince1970: 1_767_225_600), duration: 60))
+      #expect(
+        try ledger.totals(.init(source: .cursor)).tokens == 19 && ledger.cursorPendingCount() == 1)
+    }
+  }
+
+  @Test func earlierLedgerMigratesIdempotentlyWithRawRecordsIntact() throws {
+    try fixture { fresh, url in
+      try fresh.upsert(
+        [UsageEvent(id: "id", source: .dsh, sessionID: "s", reportedTotal: 23)],
+        fileKey: "dsh:/log", stamp: "ok")
+      let legacy = try SQLiteConnection(url, flags: SQLITE_OPEN_READWRITE)
+      try legacy.execute(
+        """
+        DROP TABLE hourly; DROP TABLE event_facts; DROP TABLE query_settings; DROP TABLE sessions;
+        DROP TABLE cursor_pending; DROP INDEX raw_by_session; PRAGMA user_version=2;
+        """)
+      for _ in 0..<2 {
+        let reopened = try UsageLedger(url: url)
+        #expect(
+          try reopened.events().count == 1 && reopened.totals().tokens == 23
+            && reopened.stamp(for: "dsh:/log") == "ok")
+      }
+    }
+  }
+
+  @Test func readerSeesCommittedReportDuringAnotherWriteTransaction() throws {
+    try fixture { ledger, _ in
+      try ledger.upsert([UsageEvent(id: "original", source: .codex, sessionID: "thread", reportedTotal: 12)])
+      try ledger.db.execute("BEGIN IMMEDIATE")
+      defer { try? ledger.db.execute("ROLLBACK") }
+      try ledger.db.execute("UPDATE hourly SET tokens=1000")
+      #expect(try ledger.totals().tokens == 12)
+      #expect(try ledger.dashboard().totals.tokens == 12)
+    }
+  }
+}

@@ -5,120 +5,62 @@ import TokenDogCore
 struct SourcesView: View {
     @ObservedObject var store: DesktopStore
     @State private var clearCandidate: SourceKind?
-    @State private var loginEnabled = SMAppService.mainApp.status == .enabled
-    @State private var editingPrices = false
     @State private var reviewingCursor = false
     @State private var codexAuditSelection: AuditSelection?
-    @AppStorage("islandLeftMetric") private var leftMetric = IslandMetric.today
-    @AppStorage("islandRightMetric") private var rightMetric = IslandMetric.cost
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Text("数据来源").font(.largeTitle.bold())
-                    Spacer()
-                    if store.isScanning {
-                        ProgressView().controlSize(.small)
-                        Button("取消刷新") { store.cancel() }
-                    } else {
-                        Button("刷新已启用来源") { store.refresh() }.disabled(store.enabled.isEmpty)
-                    }
+        VStack(alignment: .leading, spacing: Theme.spacing) {
+            HStack {
+                PageHeading(title: "数据来源", subtitle: "扫描本机已有记录。停用后保留历史。")
+                Spacer()
+                if store.isScanning {
+                    ProgressView().controlSize(.small)
+                    Button("取消扫描") { store.cancel() }
+                } else {
+                    Button("扫描全部来源") { store.scans.discover() }
+                        .disabled(DemoMode.isEnabled || store.queryService == nil)
                 }
-                Text("选择需要读取的本地来源。停用后保留历史，清除会删除该来源的本地索引。").foregroundStyle(.secondary)
-                ForEach(SourceKind.allCases, id: \.self) { kind in
-                    GroupBox {
-                        HStack(alignment: .top) {
-                            VStack(alignment: .leading, spacing: 5) {
-                                Toggle(kind.label, isOn: Binding(
-                                    get: { store.enabled.contains(kind) }, set: { store.enable(kind, $0) }
-                                )).toggleStyle(.switch).disabled(store.isScanning)
-                                Text(store.paths[kind]?.path ?? "尚未指定路径").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                                if let coverage = store.overview.bySource[kind] {
-                                    Text("账本 \(coverage.records) 条 · \(coverage.first?.formatted(date: .abbreviated, time: .omitted) ?? "日期未知") 至 \(coverage.last?.formatted(date: .abbreviated, time: .omitted) ?? "日期未知")")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                                if kind == .codex {
-                                    Button("选择状态库并核对线程用量…") { chooseCodexState() }.disabled(store.isScanning)
-                                }
-                                if kind == .cursor {
-                                    Text("工作区目录：\(store.cursorUserDirectory?.path ?? "未授权") · 待核对 \(store.cursorReviewCount) 条")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                    HStack {
-                                        Button("选择 Cursor User 目录…") { chooseCursorUserDirectory() }
-                                        if store.cursorUserDirectory != nil {
-                                            Button("撤销") { Task { await store.setCursorUserDirectory(nil) } }
-                                        }
-                                    }.disabled(store.isScanning)
-                                    if store.cursorReviewCount > 0 {
-                                        Button("查看待核对明细…") { reviewingCursor = true }
-                                    }
-                                    if let rule = store.cursorPreference {
-                                        Text("优先采用 \(rule.file.lastPathComponent) · \(rule.interval.start.formatted()) 至 \(rule.interval.end.formatted())")
-                                            .font(.caption).foregroundStyle(.secondary)
-                                        Button("撤销 CSV 优先规则") {
-                                            Task {
-                                                do { try await store.saveCursorPreference(nil) }
-                                                catch { store.error = error.localizedDescription }
-                                            }
-                                        }.disabled(store.isScanning)
-                                    }
-                                }
-                                if store.activeSource == kind {
-                                    Label("正在读取", systemImage: "arrow.triangle.2.circlepath").font(.caption)
-                                } else if let status = store.statuses[kind] {
-                                    Text(status).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            Spacer()
-                            Button("选择路径…") { choose(kind) }.disabled(store.isScanning)
-                            Button("清除…") { clearCandidate = kind }.disabled(store.isScanning)
-                        }.padding(4)
-                    }
-                }
-                GroupBox("桌面显示") {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Toggle("显示灵动岛", isOn: $store.islandEnabled)
-                        if store.islandEnabled {
-                            HStack {
-                                Picker("左侧", selection: $leftMetric) {
-                                    ForEach(IslandMetric.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                                }
-                                Picker("右侧", selection: $rightMetric) {
-                                    ForEach(IslandMetric.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                                }
+            }
+            if store.isScanning { ProgressView(value: Double(store.scans.finished), total: Double(max(1, store.scans.planned))) }
+            ForEach(SourceKind.allCases, id: \.self) { kind in
+                Card {
+                    HStack(alignment: .top) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Label(kind.label, systemImage: Theme.symbol(kind)).font(Theme.heading)
+                            Text(store.statuses[kind] ?? (store.enabled.contains(kind) ? "已启用" : "未启用"))
+                                .font(Theme.label).foregroundStyle(Theme.muted)
+                            Text(store.paths[kind]?.path ?? "演示来源").font(Theme.mono).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
+                            if let s = store.sourceStats[kind] {
+                                Text("已入账 " + ShortFormat.tokens(s.events) + " 条" + (store.scans.lastSuccessful[kind].map { " · 上次读取 " + $0.formatted() } ?? "")).font(Theme.small)
                             }
                         }
-                        Toggle("登录时启动", isOn: Binding(get: { loginEnabled }, set: { value in
-                            do {
-                                if value { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-                                loginEnabled = SMAppService.mainApp.status == .enabled
-                                if SMAppService.mainApp.status == .requiresApproval {
-                                    store.error = "请在系统设置的登录项中允许 TokenDog 启动。"
-                                }
-                            } catch { store.error = error.localizedDescription }
-                        }))
-                    }.padding(4).frame(maxWidth: .infinity, alignment: .leading)
+                        Spacer()
+                        Button("路径…") { choose(kind) }.disabled(store.isScanning || DemoMode.isEnabled)
+                        Menu { Button("清除本地历史…", role: .destructive) { clearCandidate = kind } } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).fixedSize().disabled(store.isScanning || DemoMode.isEnabled)
+                        Toggle("启用", isOn: Binding(get: { store.enabled.contains(kind) }, set: { store.enable(kind, $0) }))
+                            .labelsHidden().toggleStyle(.switch).disabled(store.isScanning || DemoMode.isEnabled)
+                            .help(store.isScanning ? "正在扫描，结束后可更改" : "启用或停用此来源")
+                    }
                 }
-                Button("查看与更新 API 价目…") { editingPrices = true }
-            }.padding(24)
-        }
-        .navigationTitle("数据来源")
-        .sheet(isPresented: $reviewingCursor) { CursorReview(store: store) }
-        .sheet(item: $codexAuditSelection) { selected in
-            CodexAuditSheet(database: selected.file, entries: store.overview.entries)
-        }
-        .sheet(isPresented: $editingPrices) {
-            PriceUpdateView {
-                do { try await store.reload() } catch { store.error = error.localizedDescription }
+            }
+            DisclosureGroup("高级核对与导入") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Button("选择 Codex 状态库并核对…") { chooseCodexState() }
+                    Button("选择 Cursor 工作区索引目录…") { chooseCursorUserDirectory() }
+                    if store.cursorUserDirectory != nil { Button("撤销工作区读取") { Task { await store.setCursorUserDirectory(nil) } } }
+                    Button("Cursor CSV 与待核对记录（\(store.cursorReviewCount)）…") { reviewingCursor = true }
+                    if store.cursorPreference != nil { Button("撤销 CSV 优先范围") { Task { try? await store.saveCursorPreference(nil) } } }
+                }.padding(.vertical, 10).disabled(store.isScanning || DemoMode.isEnabled)
             }
         }
-        .alert("清除所选来源的历史？", isPresented: Binding(
-            get: { clearCandidate != nil }, set: { if !$0 { clearCandidate = nil } }
-        ), presenting: clearCandidate) { kind in
+        .sheet(isPresented: $reviewingCursor) { CursorReview(store: store) }
+        .sheet(item: $codexAuditSelection) { selection in
+            if let service = store.queryService { CodexAuditSheet(database: selection.file, service: service) }
+        }
+        .alert("清除所选来源的历史？", isPresented: Binding(get: { clearCandidate != nil }, set: { if !$0 { clearCandidate = nil } }), presenting: clearCandidate) { kind in
             Button("取消", role: .cancel) {}
             Button("清除", role: .destructive) { Task { await store.clear(kind) } }
-        } message: { kind in Text("将停用 \(kind.label) 并清除 TokenDog 保存的该来源历史。来源文件保持完整。") }
+        } message: { kind in Text("将清除 TokenDog 保存的 " + kind.label + " 索引。") }
     }
 
     private func choose(_ kind: SourceKind) {
@@ -166,7 +108,7 @@ private struct AuditSelection: Identifiable {
 private struct CodexAuditSheet: View {
     @Environment(\.dismiss) private var dismiss
     let database: URL
-    let entries: [Entry]
+    let service: TokenDogService
     @State private var rows: [CodexThreadAudit]?
     @State private var error: String?
     @State private var filter: CodexThreadAudit.Status?
@@ -210,11 +152,7 @@ private struct CodexAuditSheet: View {
         }
         .padding(20).frame(minWidth: 680, minHeight: 460)
         .task(id: database) {
-            let work = Task.detached(priority: .utility) { [database, entries] in
-                try CodexStateAudit.compare(stateDatabase: database, events: entries.map(\.event))
-            }
-            do { rows = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() } }
-            catch is CancellationError {} catch { self.error = error.localizedDescription }
+            do { rows = try await service.auditCodexState(database) } catch is CancellationError {} catch { self.error = "状态库不可读。请选择正确的文件，或稍后重试。" }
         }
     }
 }

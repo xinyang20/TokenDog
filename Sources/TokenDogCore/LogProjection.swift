@@ -4,7 +4,7 @@ import Foundation
 /// reasoning strings, blob attachments and credential-like fields have no keys here.
 struct LogProjection: Decodable {
     private enum Field: String, CodingKey {
-        case type, timestamp, id, cwd, model, model_provider, thread_source, turn_id, thread_id, response_id
+        case type, timestamp, id, cwd, title, createdAt, model, model_provider, thread_source, turn_id, thread_id, response_id
         case forked_from_id, provider, responseModel, attemptId, retryId, compactionId, limit_id, limit_name
         case payload, info, last_token_usage, total_token_usage, usage, data, header, config, message, source
         case replayState, response, chunk, rate_limits, primary, secondary, stream
@@ -19,11 +19,26 @@ struct LogProjection: Decodable {
         let values = try decoder.container(keyedBy: Field.self)
         var result: LogFields = [:]
         if decoder.codingPath.isEmpty {
-            guard let kind = try? values.decode(String.self, forKey: .type),
-                  Self.events.contains(kind) else { fields = [:]; return }
+            let kind = try? values.decode(String.self, forKey: .type)
+            if kind == "session/title" {
+                let metadata = try? values.nestedContainer(keyedBy:Field.self, forKey:.data)
+                var projected: LogFields = ["type":"session/title"]
+                projected["time"] = try? values.decode(Int.self,forKey:.time)
+                projected["data"] = (try? metadata?.decode(String.self,forKey:.title)).map { ["title":$0] }
+                fields = projected
+                return
+            }
+            guard let kind, Self.events.contains(kind) else {
+                // All DSH event kinds may advance session activity. Project only
+                // the wall clock from these rows, including user/tool messages.
+                if let time = try? values.decode(Int.self,forKey:.time) { fields = ["type":"activity","time":time] }
+                else { fields = [:] }
+                return
+            }
         }
         for key in values.allKeys {
             switch key {
+            case .title: break
             case .payload, .info, .last_token_usage, .total_token_usage, .usage, .data, .header,
                  .config, .message, .source, .replayState, .response, .chunk, .rate_limits, .primary, .secondary:
                 result[key.rawValue] = (try? values.decode(Self.self, forKey: key))?.fields

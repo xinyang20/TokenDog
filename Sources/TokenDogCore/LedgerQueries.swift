@@ -1,0 +1,520 @@
+import Foundation
+
+private struct Selection {
+  var clauses: [String] = []
+  var parameters: [SQLiteValue] = []
+  var sql: String { clauses.isEmpty ? "" : " WHERE " + clauses.joined(separator: " AND ") }
+  mutating func predicate(_ sql: String, _ values: SQLiteValue...) {
+    clauses.append("(" + sql + ")")
+    parameters += values
+  }
+  init(_ filter: LedgerFilter, timeColumn: String? = nil) {
+    if let source = filter.source { predicate("source=?", .text(source.rawValue)) }
+    if let project = filter.project { predicate("project_key=?", .text(project)) }
+    if let model = filter.model { predicate("model_key=?", .text(model)) }
+    if let channel = filter.provider { predicate("channel=?", .text(channel)) }
+    if filter.grokBotOnly { predicate("bot=1") }
+    if let timeColumn, let interval = filter.interval {
+      predicate(
+        "\(timeColumn)>=? AND \(timeColumn)<?", .real(interval.start.timeIntervalSince1970),
+        .real(interval.end.timeIntervalSince1970))
+    }
+  }
+}
+
+private struct Slices {
+  let sql: String
+  let parameters: [SQLiteValue]
+  init(_ filter: LedgerFilter) {
+    var selected = Selection(filter)
+    let dims = LedgerProjection.dimensions
+    let metrics = LedgerProjection.metrics
+    let columns = dims + "," + metrics.map(\.0).joined(separator: ",") + ",first_at,last_at"
+    guard let interval = filter.interval else {
+      sql = "SELECT " + columns + " FROM hourly" + selected.sql
+      parameters = selected.parameters
+      return
+    }
+    let lo = interval.start.timeIntervalSince1970
+    let hi = interval.end.timeIntervalSince1970
+    let fullStart = ceil(lo / 3600) * 3600
+    let fullEnd = floor(hi / 3600) * 3600
+    selected.predicate("hour>=? AND hour<?", .real(fullStart), .real(fullEnd))
+    var statements = ["SELECT " + columns + " FROM hourly" + selected.sql]
+    var bindings = selected.parameters
+    // Half-hour time zones and partial-hour user ranges must not silently
+    // include a complete hour. Read only the boundary requests in SQL.
+    if fullStart != lo || fullEnd != hi {
+      var edge = Selection(filter, timeColumn: "event_time")
+      edge.predicate("(hour<? OR hour>=?)", .real(fullStart), .real(fullEnd))
+      statements.append(
+        "SELECT " + dims + ","
+          + metrics.map { "coalesce(" + $0.1 + ",0) AS " + $0.0 }.joined(separator: ",")
+          + ",event_time AS first_at,event_time AS last_at FROM event_facts" + edge.sql)
+      bindings += edge.parameters
+    }
+    sql = statements.joined(separator: " UNION ALL ")
+    parameters = bindings
+  }
+}
+
+private func sums(_ alias: String = "") -> String {
+  LedgerProjection.metrics.map { "coalesce(sum(" + alias + $0.0 + "),0)" }.joined(separator: ",")
+}
+
+private func amount(_ q: SQLiteStatement, _ start: Int32 = 0) -> LedgerTotals {
+  var result = LedgerTotals()
+  func n(_ i: Int32) -> Int { q.integer(start + i) ?? 0 }
+  func r(_ i: Int32) -> Double { q.real(start + i) ?? 0 }
+  result.events = n(0)
+  result.known = n(1)
+  result.tokens = n(2)
+  result.input = n(3)
+  result.output = n(4)
+  result.cacheRead = n(5)
+  result.cacheWrite = n(6)
+  result.reasoning = n(7)
+  result.usd = r(8)
+  result.cny = r(9)
+  result.usdEvents = n(10)
+  result.cnyEvents = n(11)
+  result.pricedTokens = n(12)
+  result.pricedEvents = n(13)
+  result.carriedTokens = n(14)
+  result.outputTimed = r(15)
+  result.outputMS = r(16)
+  result.totalTimed = r(17)
+  result.totalMS = r(18)
+  result.speedSamples = n(19)
+  return result
+}
+
+private func dim(_ d: LedgerDimension) -> String {
+  switch d {
+  case .model: "model_key"
+  case .source: "source"
+  case .provider: "channel"
+  case .project: "project_key"
+  }
+}
+
+private func civilPeriod(
+  containing date: Date, component: Calendar.Component, calendar: Calendar
+) -> DateInterval? {
+  guard let period = calendar.dateInterval(of: component, for: date) else { return nil }
+  // A 30-minute clock change can split a wall-clock hour. Foundation's nominal
+  // hour may extend across the transition and overlap the adjacent period.
+  guard component == .hour,
+    let transition = calendar.timeZone.nextDaylightSavingTimeTransition(after: period.start),
+    transition < period.end, transition > period.start
+  else { return period }
+  return date < transition
+    ? DateInterval(start: period.start, end: transition)
+    : DateInterval(start: transition, end: period.end)
+}
+
+extension UsageLedger {
+  public func totals(_ filter: LedgerFilter = .init()) throws -> LedgerTotals {
+    try read { try readTotals(filter) }
+  }
+  private func readTotals(_ filter: LedgerFilter) throws -> LedgerTotals {
+    let slices = Slices(filter)
+    let q = try readDB.statement(
+      "SELECT " + sums() + " FROM (" + slices.sql + ")", slices.parameters)
+    _ = try q.next()
+    return amount(q)
+  }
+  public func series(
+    _ filter: LedgerFilter = .init(), bucket: LedgerBucket = .hour, by: LedgerDimension? = nil
+  ) throws -> [LedgerSeriesPoint] {
+    try series(filter, bucket: bucket, by: by, timeZone: .current)
+  }
+
+  func series(
+    _ filter: LedgerFilter = .init(), bucket: LedgerBucket = .hour, by: LedgerDimension? = nil,
+    timeZone: TimeZone
+  ) throws -> [LedgerSeriesPoint] {
+    try read { try readSeries(filter, bucket: bucket, by: by, timeZone: timeZone) }
+  }
+
+  private func seriesRanges(_ filter: LedgerFilter, bucket: LedgerBucket, timeZone: TimeZone) throws
+    -> (whole: [[Double]], edges: [[Double]])
+  {
+    let component: Calendar.Component =
+      switch bucket {
+      case .hour: .hour
+      case .day: .day
+      case .month: .month
+      }
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = timeZone
+
+    // Discover only occupied UTC hours. Compute civil boundaries once per populated
+    // bucket, including the two occurrences of a local hour when clocks turn back.
+    var occupied = Selection(LedgerFilter())
+    occupied.predicate("hour != ?", .integer(LedgerProjection.unknownHour))
+    if let range = filter.interval {
+      occupied.predicate(
+        "hour >= ? AND hour < ?",
+        .real(floor(range.start.timeIntervalSince1970 / 3600) * 3600),
+        .real(range.end.timeIntervalSince1970))
+    }
+    let hours = try readDB.statement(
+      "SELECT DISTINCT hour FROM hourly INDEXED BY hourly_time" + occupied.sql + " ORDER BY hour",
+      occupied.parameters)
+    // Bind ranges to SQL as [local bucket start, first UTC hour, end UTC hour]
+    // or [local bucket start, intersected UTC hour, first instant, end instant].
+    var whole = [[Double]]()
+    var edges = [[Double]]()
+    var lastEnd = -Double.infinity
+    while try hours.next() {
+      guard let hour = hours.real(0) else { continue }
+      var at = max(hour, filter.interval?.start.timeIntervalSince1970 ?? hour, lastEnd)
+      let until = min(hour + 3600, filter.interval?.end.timeIntervalSince1970 ?? hour + 3600)
+      while at < until {
+        guard
+          let period = civilPeriod(
+            containing: Date(timeIntervalSince1970: at), component: component, calendar: calendar),
+          period.end.timeIntervalSince1970 > at
+        else { throw DatabaseError.invalidLedger }
+        let key = period.start.timeIntervalSince1970
+        let lo = max(key, filter.interval?.start.timeIntervalSince1970 ?? key)
+        let hi = min(
+          period.end.timeIntervalSince1970,
+          filter.interval?.end.timeIntervalSince1970 ?? period.end.timeIntervalSince1970)
+        let firstWhole = ceil(lo / 3600) * 3600
+        let afterWhole = floor(hi / 3600) * 3600
+        if firstWhole < afterWhole { whole.append([key, firstWhole, afterWhole]) }
+        if lo < firstWhole {
+          edges.append([key, floor(lo / 3600) * 3600, lo, min(firstWhole, hi)])
+        }
+        if afterWhole < hi && afterWhole >= firstWhole {
+          edges.append([key, afterWhole, afterWhole, hi])
+        }
+        lastEnd = period.end.timeIntervalSince1970
+        at = lastEnd
+      }
+    }
+    return (whole, edges)
+  }
+
+  private func readSeries(
+    _ filter: LedgerFilter, bucket: LedgerBucket, by: LedgerDimension?,
+    timeZone: TimeZone = .current
+  ) throws -> [LedgerSeriesPoint] {
+    let (whole, edges) = try seriesRanges(filter, bucket: bucket, timeZone: timeZone)
+    guard !whole.isEmpty || !edges.isEmpty else { return [] }
+
+    // Join preaggregated hours by their indexed range. Only a UTC hour cut by a
+    // local calendar boundary or a filter endpoint needs individual event times.
+    var inputs = [String]()
+    var parameters = [SQLiteValue]()
+    let key = "json_extract(b.value,'$[0]')"
+    let band = by.map(dim) ?? "''"
+    func ranges(_ ranges: [[Double]]) throws -> SQLiteValue {
+      .text(String(decoding: try JSONEncoder().encode(ranges), as: UTF8.self))
+    }
+    if !whole.isEmpty {
+      var select = Selection(filter)
+      select.predicate(
+        "hour >= json_extract(b.value,'$[1]') AND hour < json_extract(b.value,'$[2]')")
+      inputs.append(
+        "SELECT " + key + " AS slice," + band + " AS band,"
+          + LedgerProjection.metrics.map(\.0).joined(separator: ",")
+          + " FROM json_each(?) b CROSS JOIN hourly INDEXED BY hourly_time" + select.sql)
+      parameters += [try ranges(whole)] + select.parameters
+    }
+    if !edges.isEmpty {
+      var select = Selection(filter)
+      select.predicate(
+        "hour=json_extract(b.value,'$[1]') AND event_time>=json_extract(b.value,'$[2]') AND event_time<json_extract(b.value,'$[3]')"
+      )
+      inputs.append(
+        "SELECT " + key + " AS slice," + band + " AS band,"
+          + LedgerProjection.metrics.map { "coalesce(" + $0.1 + ",0) AS " + $0.0 }.joined(
+            separator: ",")
+          + " FROM json_each(?) b CROSS JOIN event_facts INDEXED BY facts_by_hour" + select.sql)
+      parameters += [try ranges(edges)] + select.parameters
+    }
+    let q = try readDB.statement(
+      "SELECT slice,band," + sums() + " FROM (" + inputs.joined(separator: " UNION ALL ")
+        + ") GROUP BY slice,band ORDER BY slice,band", parameters)
+    var result: [LedgerSeriesPoint] = []
+    while try q.next() {
+      if let stamp = q.real(0) {
+        result.append(
+          LedgerSeriesPoint(
+            date: Date(timeIntervalSince1970: stamp),
+            key: q.text(1) ?? "", totals: amount(q, 2)))
+      }
+    }
+    return result
+  }
+  public func groups(_ dimension: LedgerDimension, filter: LedgerFilter = .init()) throws
+    -> [LedgerGroup]
+  {
+    try read { try readGroups(dimension, filter: filter) }
+  }
+  private func readGroups(_ dimension: LedgerDimension, filter: LedgerFilter) throws
+    -> [LedgerGroup]
+  {
+    let slices = Slices(filter)
+    let field = dim(dimension)
+    let display = dimension == .project ? "min(display_name)" : field
+    let q = try readDB.statement(
+      """
+      WITH data AS (\(slices.sql)), model_weights AS (
+          SELECT \(field) AS grp,model_key AS candidate,SUM(tokens) AS weight FROM data GROUP BY grp,candidate
+      ), ranked AS (
+          SELECT grp,candidate,row_number() OVER(PARTITION BY grp ORDER BY weight DESC,candidate) AS rank FROM model_weights
+      )
+      SELECT \(field) AS grp,\(display),count(DISTINCT source||':'||session_id),max(last_at),
+             group_concat(DISTINCT source),(SELECT candidate FROM ranked WHERE ranked.grp=data.\(field) AND rank=1),
+             \(sums()) FROM data GROUP BY grp ORDER BY sum(tokens) DESC,grp
+      """, slices.parameters)
+    var reasons: [String: [String: Int]] = [:]
+    if dimension == .model {
+      let r = try readDB.statement(
+        "SELECT model_key,price_reason,sum(tokens) FROM (" + slices.sql
+          + ") WHERE price_reason!='' GROUP BY model_key,price_reason", slices.parameters)
+      while try r.next() {
+        if let reason = r.text(1) {
+          reasons[r.text(0) ?? "", default: [:]][reason] = r.integer(2) ?? 0
+        }
+      }
+    }
+    var result: [LedgerGroup] = []
+    while try q.next() {
+      let key = q.text(0) ?? ""
+      let sources = (q.text(4) ?? "").split(separator: ",").compactMap {
+        SourceKind(rawValue: String($0))
+      }.sorted { $0.rawValue < $1.rawValue }
+      let label =
+        q.text(1).flatMap { $0.isEmpty ? nil : $0 } ?? (dimension == .model ? "模型未知" : "未归属")
+      let name = dimension == .model && key == "codex-auto-review" ? "Codex 自动审查" : label
+      result.append(
+        LedgerGroup(
+          displayName: name, key: key, totals: amount(q, 6), sessionCount: q.integer(2) ?? 0,
+          lastActive: q.real(3).map(Date.init(timeIntervalSince1970:)), mainModel: q.text(5),
+          sources: sources, unpricedReasons: reasons[key] ?? [:]))
+    }
+    return result
+  }
+
+  public func sessions(
+    _ filter: LedgerFilter = .init(), search: String = "", sort: LedgerSessionSort = .recent,
+    limit: Int = 50, offset: Int = 0
+  ) throws -> [LedgerSession] {
+    try read { try readSessions(filter, search: search, sort: sort, limit: limit, offset: offset) }
+  }
+  public func session(source: SourceKind, id: String, filter: LedgerFilter = .init()) throws
+    -> LedgerSession?
+  {
+    try read {
+      try readSessions(
+        filter, search: "", sort: .recent, limit: 1, offset: 0, identity: (source, id)
+      ).first
+    }
+  }
+  private func readSessions(
+    _ filter: LedgerFilter, search: String, sort: LedgerSessionSort, limit: Int, offset: Int,
+    identity: (SourceKind, String)? = nil
+  ) throws -> [LedgerSession] {
+    let slices = Slices(filter)
+    var predicates: [String] = []
+    var params = slices.parameters
+    if let identity {
+      predicates.append("d.source=? AND d.session_id=?")
+      params += [.text(identity.0.rawValue), .text(identity.1)]
+    }
+    if !search.isEmpty {
+      predicates.append(
+        "(instr(lower(coalesce(s.title,'')),lower(?))>0 OR instr(lower(d.display_name),lower(?))>0)"
+      )
+      params += [.text(search), .text(search)]
+    }
+    let order =
+      switch sort {
+      case .recent: "last DESC"
+      case .tokens: "sum(d.tokens) DESC"
+      case .cost: "sum(d.usd) DESC"
+      case .title: "coalesce(s.title,'') COLLATE NOCASE"
+      }
+    let whereSQL = predicates.isEmpty ? "" : " WHERE " + predicates.joined(separator: " AND ")
+    let q = try readDB.statement(
+      """
+      WITH d AS (\(slices.sql))
+      SELECT d.source,d.session_id,s.title,coalesce(nullif(min(d.project_key),''),s.project),min(d.display_name),s.directory,
+             CASE WHEN s.started_at IS NULL THEN min(d.first_at) WHEN min(d.first_at) IS NULL THEN s.started_at
+                  ELSE min(s.started_at,min(d.first_at)) END,
+             CASE WHEN s.updated_at IS NULL THEN max(d.last_at) WHEN max(d.last_at) IS NULL THEN s.updated_at
+                  ELSE max(s.updated_at,max(d.last_at)) END AS last,
+             s.parent_id,s.role,coalesce(s.model,nullif(min(d.model_key),'')),s.git_origin,s.git_branch,s.title_updated_at,
+             \(sums("d.")) FROM d LEFT JOIN sessions s ON s.source=d.source AND s.id=d.session_id
+      \(whereSQL) GROUP BY d.source,d.session_id ORDER BY \(order),d.source,d.session_id LIMIT ? OFFSET ?
+      """, params + [.integer(max(0, min(limit, 500))), .integer(max(0, offset))])
+    var result: [LedgerSession] = []
+    while try q.next() {
+      result.append(
+        LedgerSession(metadata: try LedgerProjection.metadata(q), totals: amount(q, 14)))
+    }
+    return result
+  }
+
+  public func details(
+    source: SourceKind, sessionID: String, filter: LedgerFilter = .init(), limit: Int = 100,
+    offset: Int = 0
+  ) throws -> [LedgerDetail] {
+    try read {
+      var selection = Selection(filter, timeColumn: "event_time")
+      selection.predicate("source=? AND session_id=?", .text(source.rawValue), .text(sessionID))
+      let q = try readDB.statement(
+        "SELECT " + LedgerProjection.eventColumns
+          + ",currency,price_status,price_reason,price_version,price_detail FROM event_facts INDEXED BY facts_by_session_time"
+          + selection.sql + " ORDER BY event_time DESC,id DESC LIMIT ? OFFSET ?",
+        selection.parameters + [.integer(max(0, min(limit, 500))), .integer(max(0, offset))])
+      var result: [LedgerDetail] = []
+      while try q.next() {
+        let event = try LedgerProjection.raw(q)
+        let status = q.text(17).flatMap(LedgerPriceStatus.init(rawValue:)) ?? .unpriced
+        var estimate: MoneyEstimate?
+        if let stored = q.text(20), let currency = q.text(16) {
+          let s = try JSONDecoder().decode(StoredPrice.self, from: Data(stored.utf8))
+          estimate = MoneyEstimate(
+            amount: s.amount, currency: currency, sourceURL: s.url, effectiveFrom: s.from,
+            inputPerMillion: s.input, outputPerMillion: s.output, cacheReadPerMillion: s.read,
+            cacheWritePerMillion: s.write,
+            isCarriedForward: status == .carried)
+        }
+        result.append(
+          LedgerDetail(
+            event: event, estimate: estimate, priceStatus: status,
+            unpricedReason: q.text(18).flatMap { $0.isEmpty ? nil : $0 },
+            priceVersion: q.text(19) ?? ""))
+      }
+      return result
+    }
+  }
+
+  public func sourceStats() throws -> [LedgerSourceStat] {
+    try read {
+      let q = try readDB.prepare(
+        "SELECT source,sum(events),min(first_at),max(last_at) FROM hourly GROUP BY source ORDER BY source"
+      )
+      var result: [LedgerSourceStat] = []
+      while try q.next() {
+        if let kind = q.text(0).flatMap(SourceKind.init(rawValue:)) {
+          result.append(
+            LedgerSourceStat(
+              source: kind, events: q.integer(1) ?? 0,
+              first: q.real(2).map(Date.init(timeIntervalSince1970:)),
+              last: q.real(3).map(Date.init(timeIntervalSince1970:))))
+        }
+      }
+      return result
+    }
+  }
+  public func latestTimed() throws -> (Date, Double, SourceKind)? {
+    try read {
+      let q = try readDB.prepare(
+        """
+        SELECT event_time,coalesce(reported_speed,output*1000.0/duration_ms),source FROM event_facts
+        WHERE event_time<=unixepoch('now') AND (reported_speed IS NOT NULL OR (duration_ms>0 AND output IS NOT NULL))
+        ORDER BY event_time DESC,id LIMIT 1
+        """)
+      guard try q.next(), let t = q.real(0), let v = q.real(1),
+        let kind = q.text(2).flatMap(SourceKind.init(rawValue:))
+      else { return nil }
+      return (Date(timeIntervalSince1970: t), v, kind)
+    }
+  }
+  public func dashboard(_ filter: LedgerFilter = .init(), bucket: LedgerBucket = .day) throws
+    -> LedgerDashboard
+  {
+    try read {
+      let slices = Slices(filter)
+      let counts = try readDB.statement(
+        "SELECT count(DISTINCT source||':'||session_id),count(DISTINCT nullif(project_key,'')) FROM ("
+          + slices.sql + ")", slices.parameters)
+      _ = try counts.next()
+      func median(_ measurement: String, where valid: String) throws -> Double? {
+        var selection = Selection(filter, timeColumn: "event_time")
+        selection.predicate(valid)
+        let q = try readDB.statement(
+          """
+          WITH sorted AS (SELECT \(measurement) AS val,row_number() OVER (ORDER BY \(measurement)) AS n,count(*) OVER() AS total
+          FROM event_facts \(selection.sql)) SELECT avg(val) FROM sorted WHERE n IN ((total+1)/2,(total+2)/2)
+          """, selection.parameters)
+        _ = try q.next()
+        return q.real(0)
+      }
+      return LedgerDashboard(
+        totals: try readTotals(filter), sessionCount: counts.integer(0) ?? 0,
+        projectCount: counts.integer(1) ?? 0,
+        medianSpeed: try median(
+          "coalesce(reported_speed,output*1000.0/duration_ms)",
+          where: "reported_speed IS NOT NULL OR (duration_ms>0 AND output IS NOT NULL)"),
+        medianFirstTokenMS: try median("first_token_ms", where: "first_token_ms IS NOT NULL"),
+        series: try readSeries(filter, bucket: bucket, by: nil),
+        projects: try readGroups(.project, filter: filter),
+        models: try readGroups(.model, filter: filter),
+        sources: try readGroups(.source, filter: filter),
+        recentSessions: try readSessions(filter, search: "", sort: .recent, limit: 8, offset: 0))
+    }
+  }
+}
+
+extension UsageLedger {
+  public func cursorPendingCount() throws -> Int {
+    try read {
+      let q = try readDB.prepare("SELECT count(*) FROM cursor_pending")
+      _ = try q.next()
+      return q.integer(0) ?? 0
+    }
+  }
+
+  public func cursorPending(limit: Int, offset: Int) throws -> [UsageEvent] {
+    try read {
+      let q = try readDB.statement(
+        "SELECT " + LedgerProjection.eventColumns
+          + " FROM events WHERE source='cursor' AND id IN (SELECT id FROM cursor_pending) ORDER BY event_time DESC,id LIMIT ? OFFSET ?",
+        [.integer(max(0, min(limit, 500))), .integer(max(0, offset))])
+      var rows: [UsageEvent] = []
+      while try q.next() { rows.append(try LedgerProjection.raw(q)) }
+      return rows
+    }
+  }
+
+  func codexDetailTotals() throws -> [String: CodexStateAudit.Details] {
+    try read {
+      let q = try readDB.prepare(
+        "SELECT session_id,sum(events),sum(events-known),sum(tokens) FROM hourly WHERE source='codex' GROUP BY session_id"
+      )
+      var result: [String: CodexStateAudit.Details] = [:]
+      while try q.next() {
+        if let id = q.text(0) {
+          result[id] = CodexStateAudit.Details(
+            count: q.integer(1) ?? 0, unknown: q.integer(2) ?? 0, tokens: Decimal(q.integer(3) ?? 0)
+          )
+        }
+      }
+      return result
+    }
+  }
+}
+
+extension UsageLedger {
+  func visibleEventsForDiagnostics() throws -> [UsageEvent] {
+    try read {
+      let q = try readDB.prepare(
+        "SELECT " + LedgerProjection.eventColumns
+          + " FROM event_facts ORDER BY event_time,source,id")
+      var results: [UsageEvent] = []
+      while try q.next() {
+        try Task.checkCancellation()
+        results.append(try LedgerProjection.raw(q))
+      }
+      return results
+    }
+  }
+}

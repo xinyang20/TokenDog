@@ -21,12 +21,22 @@ public enum LogReaders {
     }
 
     public static func readWithQuota(_ url: URL, source: SourceKind) throws -> (events: [UsageEvent], quotas: [CodexQuotaWindow]) {
-        try autoreleasepool { try decodeFile(url, source: source) }
+        let result = try readWithMetadata(url, source:source)
+        return (result.events, result.quotas)
     }
 
-    private static func decodeFile(_ url: URL, source: SourceKind) throws -> (events: [UsageEvent], quotas: [CodexQuotaWindow]) {
+    public static func readWithMetadata(_ url: URL, source: SourceKind) throws -> (events:[UsageEvent], quotas:[CodexQuotaWindow], sessions:[SessionMetadata]) {
+        try autoreleasepool { try decodeFile(url, source:source) }
+    }
+
+    static func readCodexWindows(_ url: URL, quotasOnly: Bool) throws -> (events: [UsageEvent], quotas: [CodexQuotaWindow]) {
+        let result = try autoreleasepool { try decodeFile(url, source: .codex, history: true, quotasOnly: quotasOnly) }
+        return (result.events, result.quotas)
+    }
+
+    private static func decodeFile(_ url: URL, source: SourceKind, history: Bool = false, quotasOnly: Bool = false) throws -> (events:[UsageEvent], quotas:[CodexQuotaWindow], sessions:[SessionMetadata]) {
         guard source == .codex || source == .dsh else { throw ImportError.incompatibleFormat }
-        var codex = CodexLog()
+        var codex = CodexLog(quotasOnly: quotasOnly)
         var dsh = DSHLog()
         var rows = 0
         let decoder = JSONDecoder()
@@ -38,8 +48,8 @@ public enum LogReaders {
             rows += 1
             if source == .codex { codex.consume(row) } else { dsh.consume(row) }
         }
-        if rows == 0 { return ([], []) }
-        if source == .codex { return (try codex.finish(), codex.quotas) }
-        return (try dsh.finish(), [])
+        if rows == 0 { return ([], [], []) }
+        if source == .codex { return (try codex.finish(), history ? codex.quotaHistory : codex.quotas, []) }
+        return (try dsh.finish(), [], dsh.metadata())
     }
 }

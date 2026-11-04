@@ -1,5 +1,5 @@
 import SwiftUI
-import ServiceManagement
+import TokenDogCore
 
 @main
 struct TokenDogApp: App {
@@ -7,58 +7,21 @@ struct TokenDogApp: App {
     init() {
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil { QuotaCenter.shared.start() }
     }
-
     var body: some Scene {
         Window("TokenDog", id: "dashboard") {
-            MainWindow(store: store)
-                .frame(minWidth: 820, minHeight: 540)
+            MainWindow(store: store).frame(minWidth: 880, minHeight: 590)
         }
-        .defaultSize(width: 1080, height: 740)
-        MenuBarExtra("TokenDog", systemImage: "chart.xyaxis.line") {
-            StatusMenu(store: store)
-        }
-    }
-}
-
-struct StatusMenu: View {
-    @ObservedObject var store: DesktopStore
-    @ObservedObject private var quotas = QuotaCenter.shared
-    @Environment(\.openWindow) private var openWindow
-
-    init(store: DesktopStore) { self.store = store }
-
-    var body: some View {
-        Text("今日用量  \(store.overview.today.tokenText) token")
-        Text("API 估值  \(store.overview.today.costText)")
-        Text(quotas.summary)
-        Divider()
-        Button("打开 TokenDog") { show(.dashboard) }
-        Button("订阅与额度") { show(.quota) }
-        Button("立即刷新额度") { quotas.refreshAll() }
-        Button("刷新本地数据") { store.refresh() }.disabled(store.isScanning || store.enabled.isEmpty)
-        Toggle("显示灵动岛", isOn: $store.islandEnabled)
-            .onChange(of: store.islandEnabled) { _, value in
-                store.island.configure(enabled: value, store: store) { show(.dashboard) }
-            }
-        Divider()
-        Button("退出 TokenDog") { NSApp.terminate(nil) }
-    }
-
-    private func show(_ page: Page) {
-        store.page = page
-        openWindow(id: "dashboard")
-        NSApp.activate(ignoringOtherApps: true)
+        .defaultSize(width: 1170, height: 780)
+        MenuBarExtra { StatusPanel(store: store) } label: { MenuLabel(store: store) }
+            .menuBarExtraStyle(.window)
+        Settings { PreferencesWindow(store: store) }
     }
 }
 
 struct MainWindow: View {
     @ObservedObject var store: DesktopStore
+    var quotaCenter: QuotaCenter = .shared
     @Environment(\.openWindow) private var openWindow
-    private struct ReportKey: Equatable {
-        let filter: UsageFilter
-        let revision: Int
-    }
-
     var body: some View {
         NavigationSplitView {
             List(selection: $store.page) {
@@ -66,24 +29,33 @@ struct MainWindow: View {
                     ForEach(Page.allCases, id: \.self) { page in Label(page.rawValue, systemImage: page.symbol).tag(page) }
                 }
             }
-            .navigationSplitViewColumnWidth(min: 145, ideal: 170, max: 210)
+            .navigationSplitViewColumnWidth(min: 150, ideal: 168, max: 200)
             .safeAreaInset(edge: .bottom) {
-                Label("本地用量账本", systemImage: "internaldrive")
-                    .font(.caption).foregroundStyle(.secondary).padding()
+                VStack(alignment: .leading, spacing: 10) {
+                    if store.isScanning {
+                        ProgressView(value: Double(store.scans.finished), total: Double(max(1,store.scans.planned)))
+                        Text("正在扫描 · " + (store.activeSource?.label ?? "准备中")).font(Theme.small)
+                    }
+                    SettingsLink { Label("设置", systemImage: "gearshape") }.buttonStyle(.plain)
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(14)
             }
         } detail: {
-            switch store.page {
-            case .dashboard: DashboardView(store: store)
-            case .projects: ProjectView(store: store)
-            case .quota: QuotaView()
-            case .sources: SourcesView(store: store)
-            }
+            Group {
+                switch store.page {
+                case .dashboard: DashboardView(store: store)
+                case .projects: ProjectView(store: store)
+                case .sessions: SessionsView(store: store)
+                case .models: ModelsView(store: store)
+                case .quota: QuotaView(center: quotaCenter, service: store.queryService, codexRoot: store.paths[.codex], ledgerRevision: store.revision)
+                }
+            }.background(Theme.background)
         }
-        .tint(.green)
+        .toolbar { ToolbarItem { WindowFilterBar(store: store) } }
+        .tint(Theme.accent)
         .task { await store.bootstrap(); configureIsland() }
-        .task(id: ReportKey(filter: store.filter, revision: store.revision)) { await store.updateReport() }
+        .task(id: store.filter) { await store.updateReport() }
         .onChange(of: store.islandEnabled) { _, _ in configureIsland() }
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in store.refresh() }
+        .sheet(isPresented: $store.welcome) { WelcomeView(store: store) }
         .alert("TokenDog", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
             Button("好") { store.error = nil }
         } message: { Text(store.error ?? "") }
@@ -95,5 +67,31 @@ struct MainWindow: View {
             openWindow(id: "dashboard")
             NSApp.activate(ignoringOtherApps: true)
         }
+    }
+}
+
+struct WelcomeView: View {
+    @ObservedObject var store: DesktopStore
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Image(systemName: "waveform.path.ecg").font(.largeTitle).foregroundStyle(Theme.accent)
+            Text(store.isScanning ? "正在读取本机用量" : store.scans.needsSetup ? "发现本机的用量记录" : "首次扫描完成").font(Theme.title)
+            Text("TokenDog 只在本机整理项目、模型和会话。扫描完成后，没有用量记录的来源会自动关闭。").foregroundStyle(Theme.muted)
+            ForEach(SourceKind.allCases, id: \.self) { kind in
+                HStack {
+                    Label(kind.label, systemImage: Theme.symbol(kind)); Spacer()
+                    Text(store.activeSource == kind ? "正在扫描" : store.statuses[kind] ?? "等待读取").font(Theme.label)
+                }
+            }
+            if store.isScanning { ProgressView(value: Double(store.scans.finished), total: Double(store.scans.planned)) }
+            HStack {
+                Spacer()
+                Button(store.isScanning ? "转到后台" : "关闭") { dismiss() }
+                if store.scans.needsSetup && !store.isScanning {
+                    Button("开始扫描") { store.scans.discover() }.buttonStyle(.borderedProminent)
+                }
+            }
+        }.padding(26).frame(width: 460).tint(Theme.accent)
     }
 }

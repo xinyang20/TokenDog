@@ -42,7 +42,7 @@ struct PriceUpdateTests {
         #expect(PriceBook.estimate(event, using:candidates)?.amount == 1)
         let earlier = UsageEvent(id:"b", source:.codex, sessionID:"s", model:"model", provider:"p",
                                  timestamp:stamp.addingTimeInterval(-1), input:1, output:1, cacheRead:0)
-        #expect(PriceBook.estimate(earlier, using:candidates) == nil)
+        #expect(PriceBook.estimate(earlier, using:candidates)?.isCarriedForward == true)
         #expect(try reopened.preview(rows).changes.isEmpty)
     }
 }

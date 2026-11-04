@@ -1,169 +1,184 @@
-import XCTest
 import SwiftUI
 import TokenDogCore
+import XCTest
+
 @testable import TokenDog
 
 final class DashboardTests: XCTestCase {
-    func testMissingAndZeroAreDistinct() {
-        let now = Date()
-        let row = UsageEvent(id: "one", source: .codex, sessionID: "mock", timestamp: now, reportedTotal: 0)
-        let missing = UsageEvent(id: "two", source: .dsh, sessionID: "mock", timestamp: now)
-        let report = Report([Entry(row), Entry(missing)], filter: UsageFilter(), now: now)
-        XCTAssertEqual(report.totals.events, 2)
-        XCTAssertEqual(report.totals.known, 1)
-        XCTAssertEqual(report.totals.tokenText, "0")
-        XCTAssertEqual(report.projects["未归属"]?.events, 2)
-        XCTAssertEqual(Totals().tokenText, "—")
+    private func database(_ events: [UsageEvent]) throws -> (URL, UsageLedger) {
+        let root = FileManager.default.temporaryDirectory.appending(
+            path: "TokenDogUITests-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let file = root.appending(path: "usage.sqlite")
+        let ledger = try UsageLedger(url: file)
+        try ledger.upsert(events)
+        return (file, ledger)
     }
-
-    func testSpeedUsesMatchingDurationsAndFilteredSources() {
+    func testMissingAndZeroAreDistinct() throws {
         let now = Date()
         let events = [
-            UsageEvent(id: "1", source: .codex, sessionID: "a", project: "/a", timestamp: now,
-                       input: 300, output: 200, durationMS: 1000),
-            UsageEvent(id: "2", source: .codex, sessionID: "a", project: "/a", timestamp: now,
-                       input: 300, output: 200, durationMS: 9000),
-            UsageEvent(id: "3", source: .codex, sessionID: "a", project: "/a", timestamp: now, reportedTotal: 500),
-            UsageEvent(id: "4", source: .dsh, sessionID: "b", project: "/b", timestamp: now, reportedTotal: 15)
+            UsageEvent(id: "one", source: .codex, sessionID: "s", timestamp: now, reportedTotal: 0),
+            UsageEvent(id: "two", source: .dsh, sessionID: "s", timestamp: now),
         ]
-        var filter = UsageFilter()
-        filter.source = .codex
-        let report = Report(events.map { Entry($0) }, filter: filter, now: now)
-        XCTAssertEqual(report.totals.tokens, 1500)
-        XCTAssertEqual(report.totals.tpm, 6000)
-        XCTAssertEqual(report.totals.speed, 40)
-        XCTAssertEqual(report.totals.speedSamples, 2)
-        XCTAssertEqual(report.wall.values.first?.tokens, 1500)
-        XCTAssertEqual(report.projects.keys.sorted(), ["/a"])
+        let (_, ledger) = try database(events)
+        let totals = try ledger.totals()
+        XCTAssertEqual(totals.events, 2)
+        XCTAssertEqual(totals.known, 1)
+        XCTAssertEqual(totals.tokenText, "0")
+        XCTAssertEqual(LedgerTotals().tokenText, "—")
     }
-
-    func testScreenGeometry() {
-        let external = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
-        let plain = IslandLayout(screen: external, topInset: 0, left: nil, right: nil, expanded: false)
-        XCTAssertEqual(plain.frame.midX, external.midX)
-        XCTAssertEqual(plain.frame.maxY, external.maxY)
-        let frame = CGRect(x: 0, y: 100, width: 1440, height: 900)
-        let left = CGRect(x: 0, y: 968, width: 620, height: 32)
-        let right = CGRect(x: 820, y: 968, width: 620, height: 32)
-        let notch = IslandLayout(screen: frame, topInset: 32, left: left, right: right, expanded: true)
-        XCTAssertEqual(notch.frame.midX, 720)
-        XCTAssertGreaterThanOrEqual(notch.gap, 200)
-        XCTAssertEqual(notch.frame.maxY, 1000)
-    }
-
-    func testToolModelAndBillingChannelFiltersAreIndependent() {
+    func testSpeedUsesMatchingDurationsAndFilteredSources() throws {
         let now = Date()
         let events = [
-            UsageEvent(id: "go", source: .openCode, sessionID: "s", model: "glm-5", provider: "opencode-go", timestamp: now, reportedTotal: 10),
-            UsageEvent(id: "plan", source: .openCode, sessionID: "s", model: "glm-5", provider: "zhipuai-coding-plan", timestamp: now, reportedTotal: 20),
-            UsageEvent(id: "other-model", source: .openCode, sessionID: "s", model: "glm-4.7", provider: "zhipuai-coding-plan", timestamp: now, reportedTotal: 30),
-            UsageEvent(id: "other-tool", source: .zcode, sessionID: "z", model: "glm-5", provider: "account:bigmodel-individual-coding-plan", timestamp: now, reportedTotal: 40)
+            UsageEvent(
+                id: "1", source: .codex, sessionID: "a", timestamp: now, input: 300, output: 200,
+                durationMS: 1000),
+            UsageEvent(
+                id: "2", source: .codex, sessionID: "a", timestamp: now, input: 300, output: 200,
+                durationMS: 9000),
+            UsageEvent(id: "3", source: .codex, sessionID: "a", timestamp: now, reportedTotal: 500),
+            UsageEvent(id: "4", source: .dsh, sessionID: "b", timestamp: now, reportedTotal: 15),
         ]
-        let overview = Overview(events: events, now: now)
-        XCTAssertEqual(Set(overview.billingChannels), ["GLM 国内 Coding Plan", "OpenCode Go"])
-        var selection = UsageFilter()
-        selection.billingChannel = "GLM 国内 Coding Plan"
-        XCTAssertEqual(Report(overview.entries, filter: selection, now: now).totals.tokens, 90)
-        selection.source = .openCode
-        XCTAssertEqual(Report(overview.entries, filter: selection, now: now).totals.tokens, 50)
-        selection.model = "glm-5"
-        let match = Report(overview.entries, filter: selection, now: now)
-        XCTAssertEqual(match.totals.tokens, 20)
-        XCTAssertEqual(match.matched.first?.event.provider, "zhipuai-coding-plan")
-        selection.billingChannel = "OpenCode Go"
-        XCTAssertEqual(Report(overview.entries, filter: selection, now: now).totals.tokens, 10)
+        let (_, ledger) = try database(events)
+        let totals = try ledger.totals(LedgerFilter(source: .codex))
+        XCTAssertEqual(totals.tokens, 1500)
+        XCTAssertEqual(totals.tpm, 6000)
+        XCTAssertEqual(totals.speed, 40)
+        XCTAssertEqual(totals.speedSamples, 2)
     }
-
-    @MainActor
-    func testAvailableScreenPlacement() throws {
-        guard !NSScreen.screens.isEmpty else { throw XCTSkip("运行环境未提供可见屏幕") }
-        for screen in NSScreen.screens {
-            let layout = IslandLayout(screen: screen.frame, topInset: screen.safeAreaInsets.top,
-                                      left: screen.auxiliaryTopLeftArea, right: screen.auxiliaryTopRightArea, expanded: true)
-            XCTAssertTrue(screen.frame.contains(layout.frame))
-            print("TokenDog M0: screen \(Int(screen.frame.width))×\(Int(screen.frame.height)), top inset \(screen.safeAreaInsets.top), panel \(layout.frame)")
-        }
-    }
-
-    @MainActor
-    func testDashboardAndIslandPresentation() throws {
-        let store = DesktopStore()
+    func testToolModelAndBillingChannelFiltersAreIndependent() throws {
         let now = Date()
-        let events = (0..<315).compactMap { i -> UsageEvent? in
-            if i > 0 && (i % 9 == 0 || i % 9 == 8) { return nil }
-            let output = 180 + (i * 97) % 2200
-            return UsageEvent(id: "sample-\(i)", source: .codex, sessionID: "synthetic-\(i % 10)",
-                              project: i % 3 == 0 ? "/示例/数据检查" : "/示例/本地应用",
-                              model: "gpt-6.1-sol", timestamp: now.addingTimeInterval(-Double(i) * 86_400),
-                              input: 700 + (i * i * 47) % 4900, output: output, cacheRead: 80, cacheWrite: 0,
-                              durationMS: Double(7000 + (i * 11) % 1500))
-        }
-        store.overview = Overview(events: events, now: now)
-        store.report = Report(store.overview.entries, filter: store.filter, now: now)
-        let dashboard = NSHostingView(rootView: DashboardView(store: store).frame(width: 890, height: 680))
-        dashboard.frame = CGRect(x: 0, y: 0, width: 890, height: 680)
-        let window = NSWindow(contentRect: dashboard.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.contentView = dashboard
-        dashboard.layoutSubtreeIfNeeded()
-        let image = try XCTUnwrap(dashboard.bitmapImageRepForCachingDisplay(in: dashboard.bounds))
-        dashboard.cacheDisplay(in: dashboard.bounds, to: image)
-        let screenImage = NSImage(size: dashboard.bounds.size)
-        screenImage.addRepresentation(image)
-        let attachment = XCTAttachment(image: screenImage)
-        attachment.name = "TokenDog 主窗口用量视图"
-        attachment.lifetime = .keepAlways
-        add(attachment)
-        store.island.configure(enabled: true, store: store, onOpen: {})
-        defer { store.island.configure(enabled: false, store: store, onOpen: {}) }
-        let panel = try XCTUnwrap(NSApp.windows.first { $0.identifier?.rawValue == "TokenDog.Island" } as? NSPanel)
-        XCTAssertTrue(panel.styleMask.contains(.nonactivatingPanel))
-        store.island.hover(true)
-        XCTAssertTrue(store.island.expanded)
-        XCTAssertFalse(panel.isKeyWindow)
-        if let content = panel.contentView, content.bounds.width > 0, content.bounds.height > 0 {
-            content.layoutSubtreeIfNeeded()
-            let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
-            content.cacheDisplay(in: content.bounds, to: bitmap)
-            let panelImage = NSImage(size: content.bounds.size)
-            panelImage.addRepresentation(bitmap)
-            let islandAttachment = XCTAttachment(image: panelImage)
-            islandAttachment.name = "TokenDog 灵动岛展开"
-            islandAttachment.lifetime = .keepAlways
-            add(islandAttachment)
-        }
+        let events = [
+            UsageEvent(
+                id: "go", source: .openCode, sessionID: "s", model: "glm-5", provider: "opencode-go",
+                timestamp: now, reportedTotal: 10),
+            UsageEvent(
+                id: "plan", source: .openCode, sessionID: "s", model: "glm-5",
+                provider: "zhipuai-coding-plan", timestamp: now, reportedTotal: 20),
+            UsageEvent(
+                id: "other-model", source: .openCode, sessionID: "s", model: "glm-4.7",
+                provider: "zhipuai-coding-plan", timestamp: now, reportedTotal: 30),
+            UsageEvent(
+                id: "other-tool", source: .zcode, sessionID: "z", model: "glm-5",
+                provider: "account:bigmodel-individual-coding-plan", timestamp: now, reportedTotal: 40),
+        ]
+        let (_, ledger) = try database(events)
+        var filter = LedgerFilter(provider: "GLM 国内 Coding Plan")
+        XCTAssertEqual(try ledger.totals(filter).tokens, 90)
+        filter.source = .openCode
+        XCTAssertEqual(try ledger.totals(filter).tokens, 50)
+        filter.model = "glm-5"
+        XCTAssertEqual(try ledger.totals(filter).tokens, 20)
+        filter.provider = "OpenCode Go"
+        XCTAssertEqual(try ledger.totals(filter).tokens, 10)
     }
-
+    func testDisplayFormatting() {
+        XCTAssertEqual(ShortFormat.tokens(23_999_554_417), "24.0B")
+        XCTAssertEqual(ShortFormat.tokens(12_345_678), "12.3M")
+        XCTAssertEqual(ShortFormat.money(0.001), "<$0.01")
+        XCTAssertEqual(ShortFormat.tokens(nil), "—")
+        XCTAssertEqual(ShortFormat.project("/synthetic/Example"), "Example")
+    }
     @MainActor
-    func testYearOnOneHundredThousandEvents() throws {
+    func testTenThousandRequestsUseBoundedPages() async throws {
         let now = Date()
-        let count = 100_000
-        let calendar = Calendar.current
-        let events = (0..<count).map { i in
-            UsageEvent(id: "fake-\(i)", source: .codex, sessionID: "fake-\(i % 53)",
-                       project: "/test/project-\(i % 7)", timestamp: now.addingTimeInterval(-Double(i % 365) * 86400),
-                       reportedTotal: 10)
+        let events = (0..<10_000).map { i in
+            UsageEvent(
+                id: "row-\(i)", source: .codex, sessionID: "private-id",
+                project: "/synthetic/Chart", timestamp: now.addingTimeInterval(Double(-i)),
+                reportedTotal: 10)
         }
-        var memory = rusage()
-        _ = getrusage(RUSAGE_SELF, &memory)
-        let baseline = memory.ru_maxrss
-        var filter = UsageFilter()
-        filter.preset = .all
+        let (url, ledger) = try database(events)
+        let session = try XCTUnwrap(ledger.session(source: .codex, id: "private-id"))
+        XCTAssertEqual(session.totals.events, 10_000)
+        XCTAssertFalse(session.displayTitle.contains("private-id"))
         let start = ContinuousClock.now
-        let overview = Overview(events: events, now: now, calendar: calendar)
-        let report = Report(overview.entries, filter: filter, now: now, calendar: calendar)
-        let built = ContinuousClock.now
-        XCTAssertEqual(report.totals.tokens, 1_000_000)
-        XCTAssertEqual(report.bins.values.reduce(0) { $0 + $1.tokens }, report.totals.tokens)
-        XCTAssertEqual(report.projects.values.reduce(0) { $0 + $1.tokens }, report.totals.tokens)
-        let view = VStack {
-            YearWall(data: report.wall, metric: .tokens, select: { _ in })
-            TrendChart(bins: report.bins, bucket: .day, metric: .tokens, select: { _ in })
-        }.frame(width: 780, height: 360)
-        let renderer = ImageRenderer(content: view)
-        let bitmap = try XCTUnwrap(renderer.cgImage)
-        let rendered = ContinuousClock.now
-        XCTAssertEqual(bitmap.width, 780)
-        _ = getrusage(RUSAGE_SELF, &memory)
-        print("TokenDog M0: 100000 events, \(report.wall.count) daily wall cells, aggregation \(start.duration(to: built)), chart render \(built.duration(to: rendered)), peak RSS \(memory.ru_maxrss / 1_048_576) MiB (baseline \(baseline / 1_048_576) MiB)")
+        let first = try ledger.details(source: .codex, sessionID: "private-id", limit: 100, offset: 0)
+        let last = try ledger.details(source: .codex, sessionID: "private-id", limit: 100, offset: 9900)
+        XCTAssertEqual(first.count, 100)
+        XCTAssertEqual(last.count, 100)
+        XCTAssertTrue(Set(first.map(\.event.id)).isDisjoint(with: last.map(\.event.id)))
+        print("TokenDog R2 10,000 requests: two 100-row queries \(start.duration(to:.now))")
+        let store = DesktopStore()
+        store.selectedSession = SessionSelection(source: .codex, id: "private-id")
+        try await store.useDemonstrationService(TokenDogService(databaseURL: url))
+        let frame = CGRect(x: 0, y: 0, width: 1080, height: 720)
+        let host = NSHostingView(rootView: SessionsView(store: store).frame(width: frame.width, height: frame.height))
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        var table: NSTableView?
+        for _ in 0..<40 {
+            host.layoutSubtreeIfNeeded()
+            table = nativeTable(in: host)
+            if table?.numberOfRows == 100 { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let mounted = try XCTUnwrap(table)
+        XCTAssertEqual(mounted.numberOfRows, 100)
+        let scrollStart = ContinuousClock.now
+        for row in [30, 55, 80, 99, 5] {
+            mounted.scrollRowToVisible(row)
+            host.layoutSubtreeIfNeeded()
+        }
+        let visible = mounted.rows(in: mounted.visibleRect)
+        XCTAssertLessThan(visible.length, mounted.numberOfRows)
+        print(
+            "TokenDog R2 native request table: 5 scrolls \(scrollStart.duration(to: .now)); \(visible.length) visible rows")
+    }
+    @MainActor
+    private func nativeTable(in view: NSView) -> NSTableView? {
+        if let table = view as? NSTableView { return table }
+        for child in view.subviews { if let table = nativeTable(in: child) { return table } }
+        return nil
+    }
+    @MainActor
+    func testDemonstrationScreens() async throws {
+        let (url, _) = try database([])
+        try DemoMode.populate(at: url)
+        let store = DesktopStore()
+        try await store.useDemonstrationService(TokenDogService(databaseURL: url))
+        XCTAssertEqual(store.query.phase, .ready)
+        for dark in [false, true] {
+            for page in [Page.dashboard, .projects, .sessions, .models] {
+                store.page = page
+                if page == .projects { store.selectedProject = store.query.dashboard?.projects.first?.key }
+                let view = screen(store, page).environment(\.colorScheme, dark ? .dark : .light)
+                let host = NSHostingView(rootView: view.frame(width: 1090, height: 790))
+                let frame = CGRect(x: 0, y: 0, width: 1090, height: 790)
+                host.frame = frame
+                let window = NSWindow(
+                    contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+                window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                window.contentView = host
+                // A visible hosting window starts SwiftUI's asynchronous table tasks.
+                window.orderBack(nil)
+                try await Task.sleep(for: .milliseconds(180))
+                host.layoutSubtreeIfNeeded()
+                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                let img = NSImage(size: host.bounds.size)
+                img.addRepresentation(bitmap)
+                let attachment = XCTAttachment(image: img)
+                let name =
+                    page == .dashboard
+                    ? "dashboard" : page == .projects ? "projects" : page == .sessions ? "sessions" : "models"
+                attachment.name = "R2-\(dark ? "dark" : "light")-\(name)"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+                window.orderOut(nil)
+            }
+        }
+    }
+    @MainActor @ViewBuilder private func screen(_ store: DesktopStore, _ page: Page) -> some View {
+        switch page {
+        case .dashboard: DashboardView(store: store)
+        case .projects: ProjectView(store: store)
+        case .sessions: SessionsView(store: store)
+        case .models: ModelsView(store: store)
+        case .quota: EmptyView()
+        }
     }
 }

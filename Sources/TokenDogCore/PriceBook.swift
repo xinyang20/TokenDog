@@ -9,6 +9,7 @@ public struct MoneyEstimate: Equatable, Sendable {
     public let outputPerMillion: Decimal
     public let cacheReadPerMillion: Decimal?
     public let cacheWritePerMillion: Decimal?
+    public let isCarriedForward: Bool
 }
 
 struct PriceRow: Codable, Equatable, Sendable {
@@ -21,6 +22,7 @@ struct PriceRow: Codable, Equatable, Sendable {
     let read: Decimal?
     let write: Decimal?
     let rule: String?
+    var isManual: Bool { source.absoluteString == "tokendog://prices/manual" }
 }
 
 public enum PriceBook {
@@ -31,22 +33,75 @@ public enum PriceBook {
         return (try? decoder.decode([PriceRow].self, from: Data(contentsOf: url))) ?? []
     }()
 
-    /// Equivalent cost at standard API rates. Never backfills dates older than the verified price.
-    static let updates = PriceUpdates(official: prices, url: URL.applicationSupportDirectory
-        .appending(path: "TokenDog/price-updates.json"))
+    static let historyURL: URL = {
+        let process = ProcessInfo.processInfo
+        let temporary = FileManager.default.temporaryDirectory
+        if process.arguments.contains("-TokenDogDemo") {
+            return temporary.appending(path: "TokenDogDemo-\(process.processIdentifier)/prices.json")
+        }
+        let testHost = process.environment.keys.contains { $0.hasPrefix("XCTest") }
+            || process.arguments.contains { $0 == "--testing-library" || $0.contains(".xctest") }
+            || Bundle.main.bundleURL.pathExtension == "xctest"
+            || Bundle.allBundles.contains { $0.bundleURL.pathExtension == "xctest" }
+            || NSClassFromString("XCTestCase") != nil
+        if testHost { return temporary.appending(path: "TokenDogTestPrices-\(UUID().uuidString)/prices.json") }
+        return URL.applicationSupportDirectory.appending(path: "TokenDog/price-updates.json")
+    }()
+    static let updates = PriceUpdates(official: prices, url: historyURL)
+    public static var catalogVersion: String { "2026.11.r1.2/" + updates.version }
+    public static var catalogModels: [String] { updates.models }
+    public static func rates(model: String, asOf time: Date = .now, provider: String? = nil) -> MoneyEstimate? {
+        estimate(UsageEvent(id: "", source: .codex, sessionID: "", model: model, provider: provider,
+                            timestamp: time, input: 0, output: 0, cacheRead: 0, cacheWrite: 0))
+    }
+
+    public static func canonicalModel(_ value: String) -> String {
+        var name = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        for prefix in ["openai/", "deepseek/", "z-ai/", "zhipuai/", "xiaomi/"] where name.hasPrefix(prefix) {
+            name.removeFirst(prefix.count); break
+        }
+        if name.last?.isNumber == true, let suffix = name.range(of: #"-\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) {
+            name.removeSubrange(suffix)
+        }
+        return name
+    }
 
     public static func estimate(_ event: UsageEvent) -> MoneyEstimate? {
-        guard let model = event.model?.lowercased() else { return nil }
+        guard let raw = event.model else { return nil }
+        let model = canonicalModel(raw)
+        guard model != "codex-auto-review" else { return nil }
         if let official = updates.official[model] { return estimate(event, using: official) }
         return estimate(event, using: updates.candidates(model: model, provider: event.provider))
     }
 
+    /// A provider-scoped feed may have a different rate from an unscoped feed.
+    /// Manual prices apply from their own effective dates without shadowing
+    /// valid public history before the user's first override.
+    private static func rate(for model: String, provider: String?, at time: Date, rows: [PriceRow]) -> PriceRow? {
+        if rows.count == 1, let only = rows.first, only.models.contains(model) { return only }
+        let routed = provider.map { $0.lowercased() + "/" + model }
+        func isRouted(_ row: PriceRow) -> Bool {
+            guard let routed else { return false }
+            return row.models.contains { PriceUpdates.key($0) == routed }
+        }
+        let applicable = rows.filter { row in
+            row.models.contains(model) || isRouted(row) || row.models.contains { PriceUpdates.key($0) == model }
+        }
+        let active = applicable.filter { $0.since <= time }
+        let eligible: [PriceRow]
+        if !active.isEmpty { eligible = active }
+        else if let earliest = applicable.map(\.since).min() { eligible = applicable.filter { $0.since == earliest } }
+        else { return nil }
+        func newest(_ list: [PriceRow]) -> PriceRow? { list.max { $0.since < $1.since } }
+        return newest(eligible.filter(\.isManual)) ?? newest(eligible.filter(isRouted)) ?? newest(eligible)
+    }
+
     static func estimate(_ event: UsageEvent, using rows: [PriceRow]) -> MoneyEstimate? {
-        guard let model = event.model?.lowercased(), let time = event.timestamp,
+        guard let raw = event.model, let time = event.timestamp,
               let input = event.input, let output = event.output, let read = event.cacheRead,
-              input >= 0, output >= 0, read >= 0,
-              let row = rows.filter({ ($0.models.contains(model) || $0.models.contains("\(event.provider?.lowercased() ?? "")/\(model)")) && $0.since <= time })
-                .max(by: { $0.since < $1.since }) else { return nil }
+              input >= 0, output >= 0, read >= 0 else { return nil }
+        let model = canonicalModel(raw)
+        guard let row = rate(for: model, provider: event.provider, at: time, rows: rows) else { return nil }
         let write = event.cacheWrite ?? 0
         guard write >= 0, write == 0 || row.write != nil, read == 0 || row.read != nil else { return nil }
         let prompt = Decimal(input) + Decimal(read) + Decimal(write)
@@ -60,11 +115,9 @@ public enum PriceBook {
         case "deepseek":
             var utc = Calendar(identifier: .gregorian)
             utc.timeZone = TimeZone(secondsFromGMT: 0)!
-            let parts = utc.dateComponents([.year, .month, .weekday, .hour], from: time)
-            // This snapshot covers Nov–Dec 2026, with no Chinese public holidays in that interval.
-            guard parts.year == 2026, let month = parts.month, month >= 11 else { return nil }
+            let parts = utc.dateComponents([.year, .month, .day, .weekday, .hour], from: time)
             if let day = parts.weekday, (2...6).contains(day), let hour = parts.hour,
-               (1..<4).contains(hour) || (6..<10).contains(hour) {
+               (1..<4).contains(hour) || (6..<10).contains(hour), !PriceCalendar.isHoliday(parts) {
                 inputFactor = 2
                 outputFactor = 2
             }
@@ -74,6 +127,19 @@ public enum PriceBook {
         let amount = (promptCost * inputFactor + Decimal(output) * row.output * outputFactor) / 1_000_000
         return MoneyEstimate(amount: amount, currency: row.currency, sourceURL: row.source, effectiveFrom: row.since,
                              inputPerMillion: row.input * inputFactor, outputPerMillion: row.output * outputFactor,
-                             cacheReadPerMillion: row.read.map { $0 * inputFactor }, cacheWritePerMillion: row.write.map { $0 * inputFactor })
+                             cacheReadPerMillion: row.read.map { $0 * inputFactor }, cacheWritePerMillion: row.write.map { $0 * inputFactor },
+                             isCarriedForward: row.since > time)
+    }
+}
+
+private enum PriceCalendar {
+    // State Council annual holiday ranges; peak hours are specified in UTC on weekdays.
+    static let ranges: [Int: [ClosedRange<Int>]] = [
+        2025: [101...101, 128...204, 404...406, 501...505, 531...602, 1001...1008],
+        2026: [101...103, 215...223, 404...406, 501...505, 619...621, 925...927, 1001...1007]
+    ]
+    static func isHoliday(_ date: DateComponents) -> Bool {
+        guard let year = date.year, let month = date.month, let day = date.day else { return false }
+        return ranges[year]?.contains { $0.contains(month * 100 + day) } ?? false
     }
 }

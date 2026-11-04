@@ -5,6 +5,10 @@ struct DSHLog {
     private struct Attempt { var index = 0; var start: Int? }
     private var session: String?
     private var project: String?
+    private var started: Int?
+    private var updated: Int?
+    private var title: String?
+    private var titleTime: Int?
     private var seedLength = 0
     private var model: String?
     private var provider: String?
@@ -19,12 +23,20 @@ struct DSHLog {
             slot = Step(turn: turn, step: step)
         } else { slot = nil }
         let time = row.count("time")
+        if let time { updated = max(updated ?? time, time) }
         switch type {
         case "session":
             if let id = row.string("id") {
                 session = id
                 project = row.string("cwd")
                 seedLength = row.count("seedLength") ?? 0
+                started = row.count("createdAt") ?? time ?? started
+            }
+        case "session/title":
+            let isLatest = titleTime.map { (time ?? 0) >= $0 } ?? true
+            if let new = data.string("title"), !new.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, isLatest {
+                title = new
+                titleTime = time
             }
         case "request/header":
             let config = data.field("header")?.field("config")
@@ -89,5 +101,14 @@ struct DSHLog {
     func finish() throws -> [UsageEvent] {
         guard session != nil else { throw ImportError.incompatibleFormat }
         return Array(events.values)
+    }
+
+    func metadata() -> [SessionMetadata] {
+        guard let session else { return [] }
+        var resolver = ProjectResolver()
+        let identity = resolver.resolve(directory:project)
+        func date(_ ms:Int?) -> Date? { ms.map { Date(timeIntervalSince1970:Double($0) / 1000) } }
+        return [SessionMetadata(source:.dsh, id:session, title:title, project:identity.key, projectName:identity.name,
+            directory:project, startedAt:date(started), updatedAt:date(updated), gitOrigin:identity.origin, titleUpdatedAt:date(titleTime))]
     }
 }

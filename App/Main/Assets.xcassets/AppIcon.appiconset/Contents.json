@@ -1,0 +1,68 @@
+{
+  "images": [
+    {
+      "size": "16x16",
+      "idiom": "mac",
+      "scale": "1x",
+      "filename": "TokenDog-16.png"
+    },
+    {
+      "size": "16x16",
+      "idiom": "mac",
+      "scale": "2x",
+      "filename": "TokenDog-32.png"
+    },
+    {
+      "size": "32x32",
+      "idiom": "mac",
+      "scale": "1x",
+      "filename": "TokenDog-32.png"
+    },
+    {
+      "size": "32x32",
+      "idiom": "mac",
+      "scale": "2x",
+      "filename": "TokenDog-64.png"
+    },
+    {
+      "size": "128x128",
+      "idiom": "mac",
+      "scale": "1x",
+      "filename": "TokenDog-128.png"
+    },
+    {
+      "size": "128x128",
+      "idiom": "mac",
+      "scale": "2x",
+      "filename": "TokenDog-256.png"
+    },
+    {
+      "size": "256x256",
+      "idiom": "mac",
+      "scale": "1x",
+      "filename": "TokenDog-256.png"
+    },
+    {
+      "size": "256x256",
+      "idiom": "mac",
+      "scale": "2x",
+      "filename": "TokenDog-512.png"
+    },
+    {
+      "size": "512x512",
+      "idiom": "mac",
+      "scale": "1x",
+      "filename": "TokenDog-512.png"
+    },
+    {
+      "size": "512x512",
+      "idiom": "mac",
+      "scale": "2x",
+      "filename": "TokenDog-1024.png"
+    }
+  ],
+  "info": {
+    "author": "cn.xinyang20.TokenDog",
+    "version": 1
+  }
+}

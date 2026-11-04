@@ -23,10 +23,10 @@ public struct PriceChange: Identifiable, Sendable {
         func label(_ price: PriceRow) -> String {
             let read = price.read.map { "\($0)" } ?? "未知"
             let write = price.write.map { "\($0)" } ?? "未知"
-            return "输入 \(price.input)，输出 \(price.output)，缓存读 \(read)，写 \(write)"
+            return "\(price.currency) 输入 \(price.input)，输出 \(price.output)，缓存读 \(read)，写 \(write)"
         }
         let from = old.map(label) ?? "无价目"
-        return "\(from) → \(label(row))（美元/百万 token）"
+        return "\(from) → \(label(row))（每百万 token）"
     }
 }
 
@@ -37,10 +37,11 @@ public struct PricePreview: Sendable {
 }
 
 private enum PriceUpdateError: LocalizedError {
-    case noPrices, unavailable, stalePreview, damagedStore
+    case noPrices, unavailable, stalePreview, damagedStore, protectedPrice
     var errorDescription: String? {
         switch self {
         case .noPrices: "来源未提供可识别的文本模型价目。"
+        case .protectedPrice: "该模型已有内置官方价目。"
         case .unavailable: "公开价目源不可用或返回数据超出限制。"
         case .stalePreview: "价目已变更，请重新预览后确认。"
         case .damagedStore: "已保存的补充价目无法读取。为保留原有历史，本次更新已停止。"
@@ -56,6 +57,9 @@ final class PriceUpdates: @unchecked Sendable {
     private var generation = 0
     private var rows: [String: [PriceRow]] = [:]
     private var damaged = false
+    private var revision = "bundled"
+    var version: String { lock.withLock { revision } }
+    var models: [String] { lock.withLock { Set(official.keys).union(rows.keys).sorted() } }
 
     init(official: [PriceRow], url: URL) {
         self.url = url
@@ -64,17 +68,36 @@ final class PriceUpdates: @unchecked Sendable {
         do {
             let data = try Data(contentsOf: url)
             let history = try JSONDecoder().decode([PriceRow].self, from: data)
-            rows = Dictionary(grouping: history, by: { $0.models.first ?? "" })
+            rows = Dictionary(grouping: history, by: { Self.key($0.models.first ?? "") })
+            revision = try fileVersion()
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             // First launch.
         } catch { damaged = true }
     }
 
+    static func key(_ raw: String) -> String {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let slash = name.firstIndex(of: "/") else { return PriceBook.canonicalModel(name) }
+        return name[..<slash] + "/" + PriceBook.canonicalModel(String(name[name.index(after: slash)...]))
+    }
+
     func candidates(model: String, provider: String?) -> [PriceRow] {
         lock.withLock {
-            if let provider, let routed = rows["\(provider.lowercased())/\(model)"] { return routed }
-            return rows[model] ?? []
+            let base = rows[Self.key(model)] ?? []
+            guard let provider else { return base }
+            return (rows[Self.key("\(provider)/\(model)")] ?? []) + base
         }
+    }
+
+    func saveManual(model: String, input: Decimal, output: Decimal, read: Decimal?, write: Decimal?, currency: String, since: Date) throws {
+        let id = PriceBook.canonicalModel(model)
+        guard !id.isEmpty, id.count <= 256, id != "codex-auto-review", ["USD", "CNY"].contains(currency),
+              [input, output, read, write].compactMap({ $0 }).allSatisfy({ !$0.isNaN && $0 >= 0 }) else { throw PriceUpdateError.noPrices }
+        let row = PriceRow(models: [id], currency: currency, source: URL(string: "tokendog://prices/manual")!,
+                           since: since, input: input, output: output, read: read, write: write, rule: nil)
+        let change = try preview([row])
+        guard change.protectedCount == 0 else { throw PriceUpdateError.protectedPrice }
+        try apply(change)
     }
 
     func preview(_ incoming: [PriceRow]) throws -> PricePreview {
@@ -83,15 +106,17 @@ final class PriceUpdates: @unchecked Sendable {
             var protectedCount = 0
             var changes: [PriceChange] = []
             for row in incoming {
-                guard let model = row.models.first else { continue }
+                guard let raw = row.models.first else { continue }
+                let model = Self.key(raw)
                 let base = String(model.split(separator: "/").last ?? Substring(model))
                 if official[model] != nil || official[base] != nil {
                     protectedCount += 1
                     continue
                 }
-                let old = rows[model]?.filter { $0.since <= row.since }.max { $0.since < $1.since }
+                let old = rows[model]?.filter { $0.since <= row.since && $0.isManual == row.isManual }.max { $0.since < $1.since }
                 if let old, old.input == row.input, old.output == row.output, old.read == row.read,
-                   old.write == row.write, old.source == row.source { continue }
+                   old.write == row.write, old.source == row.source, old.currency == row.currency,
+                   old.rule == row.rule { continue }
                 changes.append(PriceChange(id: model, row: row, old: old))
             }
             return PricePreview(changes: changes.sorted { $0.id < $1.id }, protectedCount: protectedCount, generation: generation)
@@ -105,15 +130,23 @@ final class PriceUpdates: @unchecked Sendable {
             guard !preview.changes.isEmpty else { return }
             var next = rows
             for change in preview.changes {
-                next[change.id, default: []].removeAll { $0.since == change.row.since }
+                next[change.id, default: []].removeAll { $0.since == change.row.since && $0.isManual == change.row.isManual }
                 next[change.id, default: []].append(change.row)
             }
             let data = try JSONEncoder().encode(next.values.flatMap { $0 })
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
             rows = next
+            revision = try fileVersion()
             generation += 1
         }
+    }
+
+    private func fileVersion() throws -> String {
+        // URL resource values may be cached even after an atomic replacement
+        // at the same URL. Read the current file's identity on each revision.
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        return "\(attributes[.systemFileNumber] ?? "")-\((attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)-\(attributes[.size] ?? 0)"
     }
 }
 
@@ -125,6 +158,9 @@ private final class PriceNetworkPolicy: NSObject, URLSessionTaskDelegate {
 }
 
 public extension PriceBook {
+    static func saveManual(model: String, input: Decimal, output: Decimal, read: Decimal?, write: Decimal?, currency: String, since: Date) throws {
+        try updates.saveManual(model: model, input: input, output: output, read: read, write: write, currency: currency, since: since)
+    }
     static func preview(source: PriceFeed, effectiveFrom: Date) async throws -> PricePreview {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil

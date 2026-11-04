@@ -30,8 +30,11 @@ public struct QuotaSnapshot: Codable, Sendable {
     public let metrics: [QuotaMetric]
     public var plan: String?
     public let available: Bool?
-    public init(observedAt: Date, metrics: [QuotaMetric], plan: String? = nil, available: Bool? = nil) {
+    public var windowSamples: [SubscriptionWindowSample]?
+    public init(observedAt: Date, metrics: [QuotaMetric], plan: String? = nil, available: Bool? = nil,
+                windowSamples: [SubscriptionWindowSample]? = nil) {
         self.observedAt = observedAt; self.metrics = metrics; self.plan = plan; self.available = available
+        self.windowSamples = windowSamples
     }
 }
 
@@ -71,6 +74,7 @@ public enum QuotaDecoder {
             metrics.append(QuotaMetric(label, n, unit, reset(rawReset)))
         }
         var plan: String?, available: Bool?
+        var details = [SubscriptionWindowSample]()
         switch provider {
         case .deepSeek:
             guard let rows = body["balance_infos"] as? [LogFields] else { throw QuotaFailure.invalidFormat }
@@ -101,22 +105,48 @@ public enum QuotaDecoder {
         case .glmCN, .glmGlobal:
             guard let payload = body.field("data"), let rows = payload["limits"] as? [LogFields] else { throw QuotaFailure.invalidFormat }
             plan = payload.string("level") ?? body.string("level")
-            for row in rows {
-                guard let type = row.string("type") else { continue }
-                let title: String
-                switch (type, row.count("unit"), row.count("number")) {
-                case ("TOKENS_LIMIT", 3, 5), ("TOKENS_LIMIT", 5, 300): title = "5 小时"
-                case ("TOKENS_LIMIT", 6, 1), ("TOKENS_LIMIT", 1, 7): title = "本周"
-                case ("TIME_LIMIT", _, _): title = "MCP 次数"
-                case ("TOKENS_LIMIT", _, _): title = "Token 窗口（时长未知）"
-                default: continue
-                }
-                record(title, row["percentage"], "%", row["nextResetTime"])
+            let subscription = SubscriptionPlan.glm(provider: provider, reportedPlan: plan)
+            let candidates = rows.compactMap { glmSample($0, plan: subscription, observedAt: time) }
+            let series = Dictionary(grouping: candidates, by: \.windowKey)
+            for sample in candidates {
+                if let percent = sample.percentUsed { metrics.append(QuotaMetric(sample.label, percent, "%", sample.resetsAt)) }
+                // Two indistinguishable pools must not overwrite each other in history.
+                if series[sample.windowKey]?.count == 1 { details.append(sample) }
             }
         }
-        guard !metrics.isEmpty else { throw QuotaFailure.unavailable }
-        return QuotaSnapshot(observedAt: time, metrics: metrics, plan: plan, available: available)
+        guard !metrics.isEmpty || details.contains(where:{ $0.hasMeasurements }) else { throw QuotaFailure.unavailable }
+        return QuotaSnapshot(observedAt: time, metrics: metrics, plan: plan, available: available,
+                             windowSamples:(provider == .glmCN || provider == .glmGlobal) ? details : nil)
     }
+    private static func glmSample(_ row: LogFields, plan: SubscriptionPlan, observedAt: Date) -> SubscriptionWindowSample? {
+        guard let type = row.string("type"), ["TOKENS_LIMIT","CREDIT_LIMIT","TIME_LIMIT"].contains(type) else { return nil }
+        let scale = row.count("unit"), count = row.count("number")
+        let multiplier = scale.flatMap { [1: 1440, 3: 60, 5: 1, 6: 10080][$0] }
+        let minutes = count.flatMap { n in multiplier.flatMap { n > 0 && n <= 527040 / $0 ? n * $0 : nil } }
+        let cycle: SubscriptionCycle
+        let cadence: String
+        if type == "TIME_LIMIT" { cycle = .monthly; cadence = "MCP 次数" }
+        else {
+            switch minutes {
+            case 300: cycle = .fiveHours; cadence = "5 小时"
+            case 1440: cycle = .daily; cadence = "每日"
+            case 10080: cycle = .weekly; cadence = "本周"
+            case let n?: cycle = .reported; cadence = "\(n) 分钟"
+            case nil: cycle = .unknown; cadence = "时长未知"
+            }
+        }
+        let model = row.string("model").flatMap { name in
+            name.range(of: #"^[A-Za-z0-9_./:-]{1,128}$"#, options: .regularExpression) == nil ? nil : name
+        }
+        let label = [cadence, type == "CREDIT_LIMIT" ? "积分" : nil, model].compactMap { $0 }.joined(separator: " · ")
+        let key = [type, scale.map(String.init) ?? "-", count.map(String.init) ?? "-", model ?? "-"].joined(separator: "/")
+        return SubscriptionWindowSample(plan: plan, pool: .plan,
+            scope: "", windowKey: key, label: label, cycle: cycle, observedAt: observedAt,
+            resetsAt: reset(row["nextResetTime"]), durationMinutes: type == "TIME_LIMIT" ? nil : minutes,
+            percentUsed: number(row["percentage"]), cap: number(row["usage"]), used: number(row["currentValue"]),
+            remaining: number(row["remaining"]), unit: type == "TIME_LIMIT" ? "次" : type == "CREDIT_LIMIT" ? "积分" : "TOKENS_LIMIT 单位")
+    }
+
 }
 
 private final class NoQuotaRedirect: NSObject, URLSessionTaskDelegate {
@@ -125,10 +155,18 @@ private final class NoQuotaRedirect: NSObject, URLSessionTaskDelegate {
 }
 
 public enum QuotaClient {
+    public static func normalizedKey(_ input: String, for provider: QuotaProvider) throws -> String {
+        var value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if provider == .devin, value.lowercased().hasPrefix("authorization:") {
+            value = String(value.dropFirst("authorization:".count)).trimmingCharacters(in: .whitespaces)
+            guard value.lowercased().hasPrefix("bearer ") else { throw QuotaFailure.credential }
+        }
+        if value.lowercased().hasPrefix("bearer ") { value = String(value.dropFirst(7)).trimmingCharacters(in: .whitespaces) }
+        guard !value.isEmpty, value.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil else { throw QuotaFailure.credential }
+        return value
+    }
     static func request(_ provider: QuotaProvider, key: String, org: String, plan: Bool = false) throws -> URLRequest {
-        let token = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        let bare = token.lowercased().hasPrefix("bearer ") ? String(token.dropFirst(7)) : token
-        guard !bare.isEmpty, bare.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil else { throw QuotaFailure.credential }
+        let bare = try normalizedKey(key, for: provider)
         let url: String
         switch provider {
         case .deepSeek: url = "https://api.deepseek.com/user/balance"

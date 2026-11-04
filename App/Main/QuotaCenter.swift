@@ -7,6 +7,34 @@ private struct Login: Codable {
     let organization: String
 }
 
+struct QuotaProblem: Equatable {
+    let label: String
+    let action: String
+
+    init(_ error: Error) {
+        if let failure = error as? QuotaFailure {
+            switch failure {
+            case .credential: (label, action) = ("凭据失效", "请打开「管理连接」重新填写凭据，再刷新。")
+            case .forbidden: (label, action) = ("未授权", "服务未授权当前账户读取用量。请核对账户权限，再重新连接。")
+            case .organization: (label, action) = ("组织不匹配", "请从所选 Devin 组织的用量页核对内部组织 ID，再重新连接。")
+            case .noPlan: (label, action) = ("无订阅", "请在服务商页面确认此账户的套餐，再重新连接。")
+            case .invalidFormat: (label, action) = ("接口改版", "返回字段与当前版本不兼容，请检查客户端更新或稍后重试。")
+            case .unavailable: (label, action) = ("未提供额度", "服务未返回可用字段。请在官方用量页核对后重试。")
+            case .rateLimited(let until):
+                label = "请求受限"
+                action = until.map { "请在 \($0.formatted(date:.abbreviated,time:.shortened)) 后刷新。" } ?? "请稍后刷新。"
+            case .badStatus(let code): (label, action) = ("服务异常", "服务返回 HTTP \(code)。请稍后重试。")
+            }
+        } else if error is URLError {
+            (label, action) = ("网络不可用", "请检查网络连接，然后点击「立即刷新」。")
+        } else if (error as NSError).domain == NSOSStatusErrorDomain {
+            (label, action) = ("钥匙串不可读", "请解锁钥匙串并允许 TokenDog 读取此凭据，再重试。")
+        } else {
+            (label, action) = ("快照不可用", "未能读取或保存本次快照。请检查本机存储空间和数据目录权限，再刷新。")
+        }
+    }
+}
+
 private enum Vault {
     static func query(_ provider: QuotaProvider) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "TokenDog.quota",
@@ -29,7 +57,8 @@ private enum Vault {
         selector[kSecReturnData as String] = true
         var result: CFTypeRef?
         let status = SecItemCopyMatching(selector as CFDictionary, &result)
-        guard status == errSecSuccess, let data = result as? Data else { throw QuotaFailure.credential }
+        if status == errSecItemNotFound { throw QuotaFailure.credential }
+        guard status == errSecSuccess, let data = result as? Data else { throw NSError(domain:NSOSStatusErrorDomain,code:Int(status)) }
         return try JSONDecoder().decode(Login.self, from: data)
     }
 
@@ -41,16 +70,22 @@ private enum Vault {
 
 @MainActor
 final class QuotaCenter: ObservableObject {
-    static let shared = QuotaCenter()
+    static let shared = QuotaCenter(demoState: DemoMode.isEnabled ? DemoMode.state :
+        (ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil ? .empty : nil))
+    let demoState: DemoMode.State?
     @Published private(set) var snapshots: [String: QuotaSnapshot] = [:]
     @Published private(set) var codexWindows: [CodexQuotaWindow] = []
+    @Published private(set) var windowHistory: [SubscriptionWindowRecord] = []
+    @Published private(set) var historyError: String?
+    @Published private(set) var historyLoading = false
     @Published var pinned: String {
-        didSet { UserDefaults.standard.set(pinned, forKey: "quota.pinned") }
+        didSet { if demoState == nil { defaults.set(pinned, forKey: "quota.pinned") } }
     }
     @Published private(set) var status: [QuotaProvider: String] = [:]
+    @Published private(set) var problems: [QuotaProvider: QuotaProblem] = [:]
     @Published private(set) var enabled: Set<QuotaProvider> = []
     @Published var minutes: Int {
-        didSet { UserDefaults.standard.set(minutes, forKey: "quota.interval"); schedule() }
+        didSet { if demoState == nil { defaults.set(minutes, forKey: "quota.interval"); schedule() } }
     }
     private let defaults = UserDefaults.standard
     private var tasks: [QuotaProvider: Task<Void, Never>] = [:]
@@ -59,12 +94,45 @@ final class QuotaCenter: ObservableObject {
     private var scopes: [String: String]
     private var timer: Task<Void, Never>?
     private var started = false
-    private let folder = URL.applicationSupportDirectory.appending(path: "TokenDog/quotas")
+    private let folder: URL
+    private let usesDiskHistory: Bool
+    private lazy var historyArchive = SubscriptionWindowArchive(directory:folder)
+    private var historyTask: Task<Void,Never>?
+    private var historyDirty = false
+    private var historyRequested = false
+    private var pendingHistory: [SubscriptionWindowSample] = []
+    private var demoHistory: [SubscriptionWindowSample] = []
+    private var manualScopes: [String:String] = [:]
+    private var lastImportedCodex: [CodexQuotaWindow] = []
+    private var codexHistoryTask: Task<Void,Never>?
+    private var localCodexRecords: [SubscriptionWindowRecord] = []
+    private var archivedRecords: [SubscriptionWindowRecord] = []
+    private var activeCodexRoot: String?
+    private var activeCodexScope: String?
 
-    private init() {
-        pinned = UserDefaults.standard.string(forKey: "quota.pinned") ?? ""
-        minutes = UserDefaults.standard.object(forKey: "quota.interval") as? Int ?? 5
-        scopes = UserDefaults.standard.dictionary(forKey: "quota.scopes") as? [String: String] ?? [:]
+    init(demoState: DemoMode.State? = nil, historyDirectory: URL? = nil) {
+        self.demoState = demoState
+        self.folder = historyDirectory ?? URL.applicationSupportDirectory.appending(path: "TokenDog/quotas")
+        self.usesDiskHistory = demoState == nil || historyDirectory != nil
+        if let demoState {
+            pinned = ""; minutes = 5; scopes = [:]
+            if demoState == .ready {
+                let now = Date.now
+                snapshots["go"] = .init(observedAt: now.addingTimeInterval(-150), metrics: [
+                    QuotaMetric("5 小时", 37, "%", now.addingTimeInterval(11520)), QuotaMetric("每周", 78, "%", now.addingTimeInterval(192000))], plan: "Go")
+                snapshots["cursor"] = .init(observedAt: now.addingTimeInterval(-600), metrics: [QuotaMetric("共享周池", 52, "%", now.addingTimeInterval(242000)), QuotaMetric("预付余额", 12.5, "USD")], plan: "The X Subscription")
+                snapshots["glmCN"] = .init(observedAt: now.addingTimeInterval(-4300), metrics: [QuotaMetric("5 小时", 94, "%", now.addingTimeInterval(2900))], plan: "Coding Plan")
+                enabled = [.go, .glmCN]
+                demoHistory = snapshots.flatMap { key,snap in SubscriptionWindowSample.sourceSamples(snap,provider:key,scope:"demo") }
+                archivedRecords = SubscriptionWindowRecord.group(demoHistory)
+                windowHistory = archivedRecords
+            }
+            return
+        }
+        pinned = defaults.string(forKey: "quota.pinned") ?? ""
+        minutes = defaults.object(forKey: "quota.interval") as? Int ?? 5
+        scopes = defaults.dictionary(forKey: "quota.scopes") as? [String: String] ?? [:]
+        manualScopes = defaults.dictionary(forKey:"quota.manualWindowScopes") as? [String:String] ?? [:]
         enabled = Set(QuotaProvider.allCases.filter { UserDefaults.standard.bool(forKey: "quota.enabled." + $0.rawValue) })
         for (key, scope) in scopes {
             let url = folder.appending(path: scope + ".json")
@@ -89,8 +157,118 @@ final class QuotaCenter: ObservableObject {
 
     func updateLocalCodex(_ windows: [CodexQuotaWindow]) { codexWindows = windows }
 
+    func activateCodexRoot(_ sourceRoot:URL?) {
+        let selected = sourceRoot?.standardizedFileURL.path
+        guard selected != activeCodexRoot else { return }
+        activeCodexRoot = selected
+        activeCodexScope = selected.map { "local-unverified:" + manualScope("codex-local:" + $0) }
+        codexWindows = []
+        codexHistoryTask?.cancel()
+        codexHistoryTask = nil
+        lastImportedCodex = []
+        localCodexRecords = []
+        publishHistory()
+    }
+
+    func includeCodexHistory(_ windows:[CodexQuotaWindow],sourceRoot:URL?) {
+        guard let root = sourceRoot?.standardizedFileURL.path, activeCodexRoot == root, let scope = activeCodexScope,
+              windows != lastImportedCodex || windows.isEmpty else { return }
+        codexHistoryTask?.cancel()
+        lastImportedCodex = windows
+        if windows.isEmpty {
+            localCodexRecords = []
+            publishHistory()
+            return
+        }
+        // Rollout windows already live in the source ledger. Replacing this
+        // projection lets clearing that source remove all of its historical rows.
+        codexHistoryTask = Task { [weak self] in
+            let records = await Task.detached(priority:.utility) {
+                SubscriptionWindowRecord.group(windows.compactMap { SubscriptionWindowSample.codex($0,scope:scope) })
+            }.value
+            guard !Task.isCancelled, let self, self.activeCodexRoot == root else { return }
+            self.localCodexRecords = records
+            self.publishHistory()
+        }
+    }
+
+    /// Loading the history is opt-in at the owning view. App startup never reads whole JSONL histories.
+    func loadWindowHistory() {
+        historyRequested = true
+        queueHistory([])
+    }
+
+    private func manualScope(_ id:String) -> String {
+        if let old = manualScopes[id] { return old }
+        let scope = UUID().uuidString
+        selectManualScope(scope, for:id)
+        return scope
+    }
+
+    private func selectManualScope(_ scope:String, for id:String) {
+        manualScopes[id] = scope
+        if demoState == nil { defaults.set(manualScopes,forKey:"quota.manualWindowScopes") }
+    }
+
+    private var visibleScopes: Set<String> {
+        var visible = Set(scopes.values).union(manualScopes.filter { !$0.key.hasPrefix("codex-local:") }.values)
+        if demoState != nil { visible.insert("demo") }
+        return visible
+    }
+
+    private func publishHistory() {
+        let selected = visibleScopes
+        archivedRecords.removeAll { !selected.contains($0.scope) || $0.scope.hasPrefix("local-unverified:") }
+        windowHistory = (archivedRecords + localCodexRecords).sorted { ($0.latest.observedAt,$0.id) > ($1.latest.observedAt,$1.id) }
+    }
+
+    private func queueHistory(_ samples:[SubscriptionWindowSample]) {
+        let selected = visibleScopes
+        if !usesDiskHistory {
+            demoHistory += samples
+            archivedRecords = SubscriptionWindowRecord.group(demoHistory.filter { selected.contains($0.scope) })
+            publishHistory()
+            return
+        }
+        if archivedRecords.contains(where:{ !selected.contains($0.scope) }) { publishHistory() }
+        pendingHistory += samples
+        historyDirty = true
+        guard historyTask == nil else { return }
+        historyTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.historyLoading = false; self.historyTask = nil }
+            while self.historyDirty {
+                self.historyDirty = false
+                let batch = self.pendingHistory
+                self.pendingHistory.removeAll(keepingCapacity:true)
+                var problem:String?
+                do { try await self.historyArchive.add(batch) }
+                catch {
+                    self.pendingHistory.insert(contentsOf:batch, at:0)
+                    problem = "部分新观测尚未保存。请检查本机数据目录后刷新，待保存观测会重新尝试。"
+                }
+                guard self.historyRequested else { self.historyError = problem; continue }
+                self.historyLoading = true
+                let sources = self.scopes, scopes = self.visibleScopes
+                var partial = false
+                for (provider,scope) in sources {
+                    do {
+                        if try await self.historyArchive.migrateLegacy(provider:provider,scope:scope) > 0 { partial = true }
+                    } catch { partial = true }
+                }
+                do {
+                    let records = try await self.historyArchive.records(scopes:scopes)
+                    if !self.historyDirty { self.archivedRecords = records; self.publishHistory() }
+                } catch { problem = "窗口历史未能读取。请检查本机数据目录后刷新，已显示的记录仍保留。" }
+                if partial, problem == nil { problem = "部分旧快照无法导入。已保存的观测仍可查看，请检查本机快照文件后刷新。" }
+                if !self.historyDirty { self.historyError = problem }
+            }
+        }
+    }
+    func hasStoredConfiguration(_ provider: QuotaProvider) -> Bool { scopes[provider.rawValue] != nil }
+
     func start() {
-        guard !started else { return }
+        guard !started, demoState == nil else { return }
         started = true
         schedule()
         if minutes > 0 { refreshAll() }
@@ -109,8 +287,9 @@ final class QuotaCenter: ObservableObject {
     }
 
     func configure(_ provider: QuotaProvider, key: String, org: String) throws {
-        guard !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw QuotaFailure.credential }
-        try Vault.save(Login(key: key, organization: org), for: provider)
+        guard demoState == nil else { throw QuotaFailure.unavailable }
+        let parsed = try QuotaClient.normalizedKey(key, for: provider)
+        try Vault.save(Login(key: parsed, organization: org), for: provider)
         tasks[provider]?.cancel()
         tasks[provider] = nil
         generations[provider] = UUID()
@@ -118,12 +297,15 @@ final class QuotaCenter: ObservableObject {
         scopes[provider.rawValue] = UUID().uuidString
         defaults.set(scopes, forKey: "quota.scopes")
         snapshots[provider.rawValue] = nil
+        if historyRequested { queueHistory([]) }
         setEnabled(true, provider)
         refresh(provider)
     }
 
     func setEnabled(_ active: Bool, _ provider: QuotaProvider) {
+        guard demoState == nil else { return }
         defaults.set(active, forKey: "quota.enabled." + provider.rawValue)
+        problems.removeValue(forKey:provider)
         if active { enabled.insert(provider) }
         else {
             enabled.remove(provider)
@@ -135,20 +317,23 @@ final class QuotaCenter: ObservableObject {
     }
 
     func forget(_ provider: QuotaProvider) throws {
+        guard demoState == nil else { return }
         try Vault.remove(provider)
         setEnabled(false, provider)
         scopes.removeValue(forKey: provider.rawValue)
         defaults.set(scopes, forKey: "quota.scopes")
         snapshots[provider.rawValue] = nil
+        if historyRequested { queueHistory([]) }
         status[provider] = "凭据已移除"
     }
 
     func refreshAll() { for provider in enabled { refresh(provider) } }
     func refresh(_ provider: QuotaProvider) {
-        guard enabled.contains(provider), tasks[provider] == nil else { return }
+        guard demoState == nil, enabled.contains(provider), tasks[provider] == nil else { return }
         if let earliest = retryAfter[provider], earliest > .now { return }
         let version = UUID()
         generations[provider] = version
+        problems.removeValue(forKey:provider)
         status[provider] = "正在刷新"
         tasks[provider] = Task {
             defer { if generations[provider] == version { tasks[provider] = nil } }
@@ -169,13 +354,57 @@ final class QuotaCenter: ObservableObject {
                     default: break
                     }
                 }
-                status[provider] = error.localizedDescription
+                let problem = QuotaProblem(error)
+                problems[provider] = problem
+                status[provider] = problem.label
             }
         }
     }
 
-    func keep(_ snapshot: QuotaSnapshot, key: String) throws {
-        let scope = scopes[key] ?? UUID().uuidString
+    func keepCursor(_ snapshot:QuotaSnapshot, windowSamples:[SubscriptionWindowSample], newScope:Bool = false) async throws {
+        let scope = newScope ? UUID().uuidString : scopes["cursor"] ?? UUID().uuidString
+        var stored = snapshot
+        stored.windowSamples = windowSamples.map { $0.scopedForHistory(scope,origin:.manual) }
+        let samples = SubscriptionWindowSample.sourceSamples(stored,provider:"cursor",scope:scope)
+        if usesDiskHistory { try await historyArchive.add(samples) }
+        try keep(stored,key:"cursor",scopeOverride:scope,historyAlreadySaved:usesDiskHistory)
+    }
+
+    func keepVisibleWindow(_ sample:SubscriptionWindowSample,newScope:Bool = false) async throws {
+        guard sample.percentUsed != nil || ((sample.cap != nil || sample.used != nil || sample.remaining != nil) && sample.unit != nil),
+              !sample.windowKey.isEmpty
+        else { throw QuotaFailure.invalidFormat }
+        if let start = sample.startsAt, let end = sample.resetsAt, start >= end { throw QuotaFailure.invalidFormat }
+        let provider: String?
+        switch sample.plan {
+        case .openCodeGo: provider = "go"
+        case .devin: provider = "devin"
+        case .glmDomestic: provider = "glmCN"
+        case .glmInternational: provider = "glmGlobal"
+        case .cursorLegacy, .xSubscription: provider = "cursor"
+        case .deepSeekAPI: provider = "deepSeek"
+        default: provider = nil
+        }
+        let id = sample.plan.rawValue
+        let configuredScope = provider.flatMap { scopes[$0] }
+        let previous = manualScopes[id]
+        let scope = newScope ? UUID().uuidString : previous ?? configuredScope ?? UUID().uuidString
+        let point = sample.scopedForHistory(scope,origin:.manual)
+        if usesDiskHistory { try await historyArchive.add([point]) }
+        if scope != configuredScope { selectManualScope(scope,for:id) }
+        queueHistory(usesDiskHistory ? [] : [point])
+    }
+
+    func keep(_ snapshot: QuotaSnapshot, key: String, scopeOverride:String? = nil, historyAlreadySaved:Bool = false) throws {
+        let scope = scopeOverride ?? scopes[key] ?? UUID().uuidString
+        let isLatest = scopes[key] != scope || (snapshots[key]?.observedAt ?? .distantPast) <= snapshot.observedAt
+        let samples = historyAlreadySaved ? [] : SubscriptionWindowSample.sourceSamples(snapshot,provider:key,scope:scope)
+        if !usesDiskHistory {
+            scopes[key] = scope
+            if isLatest { snapshots[key] = snapshot }
+            queueHistory(samples)
+            return
+        }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let data = try JSONEncoder().encode(snapshot)
         let history = folder.appending(path: scope + ".jsonl")
@@ -186,9 +415,10 @@ final class QuotaCenter: ObservableObject {
         defer { try? handle.close() }
         try handle.seekToEnd()
         try handle.write(contentsOf: data + Data([10]))
-        try data.write(to: folder.appending(path: scope + ".json"), options: .atomic)
+        if isLatest { try data.write(to: folder.appending(path: scope + ".json"), options: .atomic) }
         scopes[key] = scope
-        defaults.set(scopes, forKey: "quota.scopes")
-        snapshots[key] = snapshot
+        if demoState == nil { defaults.set(scopes, forKey: "quota.scopes") }
+        if isLatest { snapshots[key] = snapshot }
+        queueHistory(samples)
     }
 }

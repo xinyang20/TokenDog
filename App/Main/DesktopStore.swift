@@ -1,15 +1,17 @@
 import AppKit
+import Combine
 import SwiftUI
 import TokenDogCore
 
 enum Page: String, CaseIterable {
-    case dashboard = "总览", projects = "项目与会话", quota = "订阅与额度", sources = "数据来源"
+    case dashboard = "总览", projects = "项目", sessions = "会话", models = "模型", quota = "额度"
     var symbol: String {
         switch self {
         case .dashboard: "chart.bar.xaxis"
         case .projects: "folder"
+        case .sessions: "text.bubble"
+        case .models: "cpu"
         case .quota: "gauge.with.dots.needle.50percent"
-        case .sources: "externaldrive"
         }
     }
 }
@@ -22,206 +24,193 @@ struct CursorPreference: Codable {
 @MainActor final class DesktopStore: ObservableObject {
     @Published var page = Page.dashboard
     @Published var filter = UsageFilter()
-    @Published var overview = Overview()
-    @Published var report = Report()
     @Published var selectedProject: String?
+    @Published var selectedSession: SessionSelection?
     @Published var error: String?
-    @Published private(set) var statuses: [SourceKind: String] = [:]
-    @Published private(set) var enabled: Set<SourceKind>
-    @Published private(set) var activeSource: SourceKind?
-    @Published private(set) var isScanning = false
+    @Published var welcome = false
     @Published private(set) var revision = 0
-    @Published private(set) var paths: [SourceKind: URL]
-    @Published private(set) var cursorUserDirectory: URL?
     @Published private(set) var cursorReviewCount = 0
+    @Published private(set) var sourceStats: [SourceKind: LedgerSourceStat] = [:]
+    @Published private(set) var cursorUserDirectory: URL?
     @Published private(set) var cursorPreference: CursorPreference?
+    @Published private(set) var queryService: TokenDogService?
     @Published var islandEnabled: Bool {
-        didSet { UserDefaults.standard.set(islandEnabled, forKey: "islandEnabled") }
+        didSet { DemoMode.defaults.set(islandEnabled, forKey: "islandEnabled") }
     }
+    let query: ViewQueries
+    let scans = ScanCoordinator()
     let island = IslandController()
-    private var service: TokenDogService?
+    private var links: Set<AnyCancellable> = []
     private var booted = false
-    private var scanTask: Task<Void, Never>?
-    private var clockTask: Task<Void, Never>?
-    private var reloadGeneration = 0
+    var isScanning: Bool { scans.busy }
+    var activeSource: SourceKind? { scans.active }
+    var statuses: [SourceKind:String] { scans.statuses }
+    var enabled: Set<SourceKind> { scans.enabled }
+    var paths: [SourceKind:URL] { scans.paths }
 
-    init() {
-        let defaults = UserDefaults.standard
-        enabled = Set((defaults.stringArray(forKey: "enabledSources") ?? []).compactMap(SourceKind.init))
-        islandEnabled = defaults.object(forKey: "islandEnabled") as? Bool ?? false
-        paths = Dictionary(uniqueKeysWithValues: SourceLocator.defaults().map { ($0.kind, $0.url) })
+    init(demonstrationPhase: QueryPhase? = nil) {
+        query = ViewQueries(demonstrationPhase: demonstrationPhase)
+        let defaults = DemoMode.defaults
+        islandEnabled = defaults.bool(forKey: "islandEnabled")
         cursorUserDirectory = defaults.string(forKey: "cursorUserDirectory").map { URL(fileURLWithPath: $0) }
-        if let data = defaults.data(forKey: "cursorPreference") {
-            cursorPreference = try? JSONDecoder().decode(CursorPreference.self, from: data)
-        }
-        for (key, raw) in (defaults.dictionary(forKey: "sourcePaths") as? [String: String] ?? [:]) {
-            if let kind = SourceKind(rawValue: key) { paths[kind] = URL(fileURLWithPath: raw) }
-        }
+        if let data = defaults.data(forKey: "cursorPreference") { cursorPreference = try? JSONDecoder().decode(CursorPreference.self, from: data) }
+        scans.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &links)
+        query.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &links)
+        let calendarChanges = NotificationCenter.default.publisher(for: .NSCalendarDayChanged)
+            .merge(with: NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange))
+        calendarChanges.sink { [weak self] _ in
+            Task { @MainActor in await self?.clockChanged() }
+        }.store(in: &links)
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
+            .sink { [weak self] _ in
+                Task { @MainActor in
+                    self?.refresh()
+                    await self?.clockChanged()
+                }
+            }.store(in: &links)
     }
 
     func bootstrap() async {
         guard !booted else { return }
         booted = true
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil && !DemoMode.isEnabled { return }
         do {
-            let data = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                                   appropriateFor: nil, create: true)
-                .appendingPathComponent("TokenDog", isDirectory: true)
-            try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
-            service = try TokenDogService(databaseURL: data.appendingPathComponent("usage.sqlite"))
-            try await reload()
-            refresh()
-            clockTask = Task { [weak self] in
-                while !Task.isCancelled {
-                    do { try await Task.sleep(for: .seconds(120)) } catch { break }
-                    guard let self else { break }
-                    await self.tick()
+            let demo = DemoMode.isEnabled
+            let url = (demo ? DemoMode.folder : URL.applicationSupportDirectory.appending(path: "TokenDog")).appending(path: "usage.sqlite")
+            let service = try await Task.detached(priority: .userInitiated) {
+                if demo { try DemoMode.populate(at: url) }
+                return try TokenDogService(databaseURL: url)
+            }.value
+            queryService = service
+            if !demo {
+                let aliases = DemoMode.defaults.dictionary(forKey: "projectAliases") as? [String:String] ?? [:]
+                try await service.setProjectAliases(aliases)
+                do { try await configureCursor() }
+                catch {
+                    try? await service.configureCursor(userDirectory: nil, preferredCSV: cursorPreference?.file, coverage: cursorPreference?.interval)
+                    scans.note("Cursor 工作区索引不可读。其他来源继续工作，请在设置中重新选择目录。", for: .cursor)
                 }
             }
-        } catch { self.error = error.localizedDescription }
-    }
-
-    func enable(_ kind: SourceKind, _ value: Bool) {
-        if value { enabled.insert(kind) } else { enabled.remove(kind) }
-        persistSettings()
-        if value { refresh([kind]) }
-    }
-
-    func setLocation(_ kind: SourceKind, url: URL) {
-        paths[kind] = url
-        persistSettings()
-        if enabled.contains(kind) { refresh([kind]) }
-    }
-
-    func setCursorUserDirectory(_ url: URL?) async {
-        cursorUserDirectory = url
-        if let url { UserDefaults.standard.set(url.path, forKey: "cursorUserDirectory") }
-        else { UserDefaults.standard.removeObject(forKey: "cursorUserDirectory") }
-        do { try await reload() } catch { self.error = error.localizedDescription }
-    }
-
-    func pendingCursorRows() async -> [UsageEvent] {
-        guard let service else { return [] }
-        return await service.cursorPending()
-    }
-
-    func saveCursorPreference(_ rule: CursorPreference?) async throws {
-        guard let service else { throw ImportError.unreadable }
-        if let rule {
-            let report = try await service.refresh(LocalSource(kind: .cursor, url: rule.file))
-            guard report.filesFailed == 0, report.filesRead + report.filesSkipped > 0 else { throw ImportError.incompatibleFormat }
-            UserDefaults.standard.set(try JSONEncoder().encode(rule), forKey: "cursorPreference")
-        } else {
-            UserDefaults.standard.removeObject(forKey: "cursorPreference")
-        }
-        cursorPreference = rule
-        try await reload()
-    }
-
-    private func persistSettings() {
-        UserDefaults.standard.set(enabled.map(\.rawValue).sorted(), forKey: "enabledSources")
-        var stored: [String: String] = [:]
-        for (kind, path) in paths { stored[kind.rawValue] = path.path }
-        UserDefaults.standard.set(stored, forKey: "sourcePaths")
-    }
-
-    func refresh(_ only: [SourceKind]? = nil) {
-        guard !isScanning, let service else { return }
-        let inputs = (only ?? SourceKind.allCases).filter { enabled.contains($0) }
-        guard !inputs.isEmpty else { return }
-        isScanning = true
-        scanTask = Task {
-            defer { isScanning = false; activeSource = nil; scanTask = nil }
-            for kind in inputs {
-                if Task.isCancelled { break }
-                guard let url = paths[kind] else {
-                    statuses[kind] = "请先选择文件或目录"
-                    continue
-                }
-                activeSource = kind
-                do {
-                    let result = try await service.refresh(LocalSource(kind: kind, url: url))
-                    if result.filesFailed > 0 {
-                        statuses[kind] = "已读取 \(result.filesRead) 份，失败 \(result.filesFailed) 份 · \(result.firstFailure ?? "格式或权限异常")"
-                    } else {
-                        statuses[kind] = "\(Date.now.formatted(date: .omitted, time: .shortened)) · 已读取 \(result.filesRead) 份，沿用 \(result.filesSkipped) 份，处理 \(result.imported) 条"
-                    }
-                    if result.missingPreviouslySeen > 0 {
-                        statuses[kind, default: ""] += " · \(result.missingPreviouslySeen) 份来源已不可读，已保留历史"
-                    }
-                } catch is CancellationError { break }
-                catch { statuses[kind] = error.localizedDescription }
-            }
-            do { try await reload() } catch { self.error = error.localizedDescription }
-        }
-    }
-
-    func cancel() { scanTask?.cancel() }
-
-    func clear(_ kind: SourceKind) async {
-        guard !isScanning, let service else { return }
-        do {
-            try await service.clear(source: kind)
-            enable(kind, false)
-            if kind == .cursor {
-                cursorPreference = nil
-                UserDefaults.standard.removeObject(forKey: "cursorPreference")
-            }
-            statuses[kind] = "已清除本地索引"
             try await reload()
-        } catch { self.error = error.localizedDescription }
+            if !demo {
+                let reader = try await Task.detached { try TokenDogService(databaseURL: url) }.value
+                scans.start(scanner: reader) { [weak self] in try? await self?.reload() }
+                welcome = scans.needsSetup
+            }
+        } catch {
+            queryService = nil
+            booted = false
+            query.failedToOpen()
+            self.error = "无法准备本地账本。请检查应用支持目录的访问权限，然后点击页面中的「重试」。"
+        }
     }
 
     func reload() async throws {
-        guard let service else { return }
-        reloadGeneration += 1
-        let generation = reloadGeneration
-        let rule = cursorPreference
-        let events: [UsageEvent]
-        do {
-            events = try await service.events(cursorUserDirectory: cursorUserDirectory, preferredCursorCSV: rule?.file, cursorCoverage: rule?.interval)
-        } catch where cursorUserDirectory != nil {
-            statuses[.cursor] = "工作区索引不可读，无法通过它归属项目。"
-            events = try await service.events(preferredCursorCSV: rule?.file, cursorCoverage: rule?.interval)
+        guard let service = queryService else { return }
+        await query.reload(service: service, filter: filter)
+        await query.reloadCompact(service: service)
+        cursorReviewCount = try await service.cursorReviewCount()
+        sourceStats = Dictionary(uniqueKeysWithValues: try await service.sourceStats().map { ($0.source, $0) })
+        if !DemoMode.isEnabled {
+            let root = paths[.codex]
+            QuotaCenter.shared.activateCodexRoot(root)
+            if let root {
+                let windows = try await service.codexQuotaWindows(sourceRoot: root)
+                if paths[.codex] == root { QuotaCenter.shared.updateLocalCodex(windows) }
+            }
         }
-        let pendingCount = try await service.cursorReviewCount()
-        QuotaCenter.shared.updateLocalCodex(try await service.codexQuotaWindows())
-        let aliases = UserDefaults.standard.dictionary(forKey: "projectAliases") as? [String: String] ?? [:]
-        let updated = await Task.detached(priority: .utility) { Overview(events: events, aliases: aliases) }.value
-        guard reloadGeneration == generation else { return }
-        overview = updated
-        cursorReviewCount = pendingCount
         revision += 1
     }
-
-    func renameProject(_ old: String, to name: String?) async {
-        guard old != "未归属" else { return }
-        let target = name?.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard target == nil || (target != "" && target != "未归属") else { error = "请输入有效的项目名"; return }
-        var aliases = UserDefaults.standard.dictionary(forKey: "projectAliases") as? [String: String] ?? [:]
-        for entry in overview.entries where entry.project == old {
-            if let original = entry.event.project { aliases[original] = target }
-        }
-        UserDefaults.standard.set(aliases, forKey: "projectAliases")
-        if filter.project == old { filter.project = target }
-        selectedProject = target
-        do { try await reload() } catch { self.error = error.localizedDescription }
+    func useDemonstrationService(_ service: TokenDogService) async throws {
+        guard DemoMode.isEnabled || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil else { return }
+        queryService = service; booted = true
+        try await reload()
     }
-
-    func tick() async {
-        if !Calendar.current.isDateInToday(overview.day) {
-            let entries = overview.entries
-            overview = await Task.detached { Overview(entries: entries, now: .now) }.value
-            revision += 1
-        }
-        refresh()
-    }
-
     func updateReport() async {
-        let input = overview.entries
-        let selection = filter
-        let worker = Task.detached(priority: .userInitiated) { Report(input, filter: selection) }
-        let calculated = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
-        if !Task.isCancelled, selection == filter { report = calculated }
+        guard let service = queryService else { return }
+        await query.reload(service: service, filter: filter)
+    }
+    func retryReport() async {
+        if queryService == nil { await bootstrap() }
+        else { await updateReport() }
+    }
+    func refresh(_ only: [SourceKind]? = nil) { scans.refresh(only) }
+    func clockChanged() async {
+        do { try await reload() }
+        catch { self.error = "时间范围已变化，但账本暂时不可读。请重试。" }
+    }
+    func enable(_ kind: SourceKind, _ value: Bool) { scans.enable(kind, value) }
+    func setLocation(_ kind: SourceKind, url: URL) {
+        scans.setLocation(kind, url)
+        if kind == .codex, !DemoMode.isEnabled {
+            QuotaCenter.shared.activateCodexRoot(paths[.codex])
+            Task { await clockChanged() }
+        }
+    }
+    func cancel() { scans.cancel() }
+    func clear(_ kind: SourceKind) async {
+        guard !isScanning, !DemoMode.isEnabled, let service = queryService else { return }
+        do {
+            try await service.clear(source: kind)
+            scans.cleared(kind)
+            if kind == .codex {
+                QuotaCenter.shared.includeCodexHistory([], sourceRoot: paths[.codex])
+                QuotaCenter.shared.updateLocalCodex([])
+            }
+            if kind == .cursor { cursorPreference = nil; DemoMode.defaults.removeObject(forKey: "cursorPreference"); try await configureCursor() }
+            try await reload()
+        } catch { self.error = "未能清除该来源。请结束当前扫描后重试。" }
+    }
+    func pendingCursorRows(page: Int, limit: Int) async throws -> CursorReviewPage {
+        guard let service = queryService else { throw ImportError.noSource }
+        return try await CursorReviewPage.read(service, page: page, limit: limit)
+    }
+    private func configureCursor() async throws {
+        try await queryService?.configureCursor(userDirectory: cursorUserDirectory, preferredCSV: cursorPreference?.file, coverage: cursorPreference?.interval)
+    }
+    func setCursorUserDirectory(_ url: URL?) async {
+        guard !DemoMode.isEnabled else { return }
+        let old = cursorUserDirectory
+        cursorUserDirectory = url
+        do { try await configureCursor(); DemoMode.defaults.set(url?.path, forKey: "cursorUserDirectory"); try await reload() }
+        catch { cursorUserDirectory = old; self.error = "无法读取工作区索引。请重新选择 Cursor 的 User 目录。" }
+    }
+    func saveCursorPreference(_ rule: CursorPreference?) async throws {
+        guard !DemoMode.isEnabled, let service = queryService else { throw ImportError.unreadable }
+        if let rule {
+            let result = try await service.refresh(LocalSource(kind: .cursor, url: rule.file))
+            guard result.filesFailed == 0, result.filesRead + result.filesSkipped > 0 else { throw ImportError.incompatibleFormat }
+        }
+        let old = cursorPreference; cursorPreference = rule
+        do { try await configureCursor() } catch { cursorPreference = old; throw error }
+        DemoMode.defaults.set(try rule.map { try JSONEncoder().encode($0) }, forKey: "cursorPreference")
+        try await reload()
+    }
+    func renameProject(_ old: String, to name: String?) async {
+        guard old != "未归属", let service = queryService else { return }
+        let target = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard target == nil || (target != "" && target != "未归属") else { error = "请输入有效的项目名。"; return }
+        var aliases = DemoMode.defaults.dictionary(forKey: "projectAliases") as? [String:String] ?? [:]
+        let selection = Self.editAliases(&aliases, project: old, name: target)
+        do {
+            try await service.setProjectAliases(aliases)
+            DemoMode.defaults.set(aliases, forKey: "projectAliases")
+            if filter.project == old { filter.project = selection }
+            selectedProject = selection
+            try await reload()
+        } catch { self.error = "未能更改归属。请重试。" }
+    }
+    static func editAliases(_ aliases: inout [String:String], project: String, name: String?) -> String? {
+        let originals: [String]
+        if project.hasPrefix("alias:") {
+            let previous = String(project.dropFirst(6))
+            originals = aliases.filter { $0.value == previous }.keys.sorted()
+        } else { originals = [project] }
+        for key in originals { aliases[key] = name }
+        return name.map { "alias:" + $0 } ?? (originals.count == 1 ? originals.first : nil)
+    }
+    func reprice() async {
+        do { try await queryService?.reprice(); try await reload() }
+        catch { self.error = "价目已保存，本地估值未完成重算。请在价目设置中重试。" }
     }
 }

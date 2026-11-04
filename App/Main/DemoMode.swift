@@ -1,0 +1,71 @@
+import Foundation
+import TokenDogCore
+
+enum DemoMode {
+    enum State: String { case ready, empty, loading, failed }
+    static var isEnabled: Bool { ProcessInfo.processInfo.arguments.contains("-TokenDogDemo") }
+    static var state: State {
+        let args = ProcessInfo.processInfo.arguments
+        guard isEnabled, let i = args.firstIndex(of: "-TokenDogDemoState"), args.indices.contains(i + 1) else { return .ready }
+        return State(rawValue: args[i + 1]) ?? .ready
+    }
+    static let folder = FileManager.default.temporaryDirectory.appending(path: "TokenDogDemo-\(ProcessInfo.processInfo.processIdentifier)")
+    @MainActor static let defaults: UserDefaults = {
+        isEnabled || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            ? UserDefaults(suiteName: "TokenDog.demonstration.\(ProcessInfo.processInfo.processIdentifier)")! : .standard
+    }()
+
+    static func populate(at url: URL, now: Date = .now) throws {
+        let ledger = try UsageLedger(url: url)
+        guard state == .ready else { return }
+        let projects = ["TokenDog", "Atlas", "星图实验室", "设计系统", "Northwind"]
+        let topics = [
+            ["复核新增会话的计数", "查看本周模型费用", "给价目更新添加历史记录"],
+            ["为索引增加回归样例", "排查查询变慢的原因", "验证并发读取"],
+            ["整理观测数据的单位", "标出缺失的采样时段", "比较两次实验记录"],
+            ["检查深色模式下的文字", "调整表格的列宽", "核对按钮的键盘操作"],
+            ["汇总本周订单", "分析退货记录", "校验月度报表"],
+        ]
+        let tools: [(source: SourceKind, model: String, provider: String)] = [
+            (.codex, "gpt-5.6-sol", "openai"), (.dsh, "deepseek-flash", "deepseek"),
+            (.zcode, "glm-5.3", "account:bigmodel-individual-coding-plan"),
+            (.openCode, "实验模型", "opencode-go"), (.codex, "gpt-6.1-sol", "openai"),
+        ]
+        var events: [UsageEvent] = [], sessions: [SessionMetadata] = []
+        for day in 0..<365 {
+            if day % 11 == 8 || (day > 210 && day % 3 == 0) { continue }
+            for number in 0..<(day == 0 ? 3 : 1 + (day * 7) % 5) {
+                let n = day + number
+                let (source, model, provider) = tools[(day + 2 * number) % tools.count]
+                let projectIndex = (day * 3 + number) % projects.count
+                let project = projects[projectIndex]
+                let time = now.addingTimeInterval(-Double(day * 86_400 + number * (day == 0 ? 120 : 3_600) + 20))
+                let id = "demo-\(day)-\(number)"
+                let title = topics[projectIndex][(day / projects.count + number) % topics[projectIndex].count]
+                sessions.append(SessionMetadata(source: source, id: id, title: title,
+                    project: project, projectName: project, directory: "/demo/\(project)", startedAt: time.addingTimeInterval(-420), updatedAt: time,
+                    model: model, gitBranch: "main"))
+                if source == .codex && n.isMultiple(of: 5) {
+                    let child = id + "/review", stamp = time.addingTimeInterval(-15)
+                    sessions.append(SessionMetadata(source: source, id: child, title: "核对修改与测试结果",
+                        project: project, projectName: project, directory: "/demo/\(project)", startedAt: stamp,
+                        updatedAt: stamp, parentID: id, role: "guardian_review", model: "codex-auto-review"))
+                    events.append(UsageEvent(id: child + "/1", source: source, sessionID: child, project: project,
+                        model: "codex-auto-review", provider: provider, timestamp: stamp, input: 520, output: 94, cacheRead: 60))
+                }
+                for turn in 0..<(2 + (n % 7)) {
+                    events.append(UsageEvent(id: "\(id)/\(turn)", source: source, sessionID: id, project: project,
+                        model: model, provider: provider,
+                        timestamp: time.addingTimeInterval(Double(-turn * 60)), input: (230 + n % 37) * (turn + 1),
+                        output: 240 + n % 116, cacheRead: n % 6 * 950, cacheWrite: 0, durationMS: Double(2200 + n % 97 * 19),
+                        firstTokenMS: Double(160 + n % 191)))
+                }
+            }
+        }
+        try ledger.upsert(events)
+        for source in SourceKind.allCases {
+            let subset = sessions.filter { $0.source == source }
+            if !subset.isEmpty { try ledger.syncSessions(subset, source: source) }
+        }
+    }
+}

@@ -1,0 +1,90 @@
+import SwiftUI
+import ServiceManagement
+import TokenDogCore
+
+struct PreferencesWindow: View {
+    @ObservedObject var store: DesktopStore
+    @ObservedObject private var quotas = QuotaCenter.shared
+    @AppStorage("menuShowsTokens", store: DemoMode.defaults) private var menuNumbers = true
+    @AppStorage("islandLeftMetric", store: DemoMode.defaults) private var leftMetric = IslandMetric.today
+    @AppStorage("islandRightMetric", store: DemoMode.defaults) private var rightMetric = IslandMetric.cost
+    @State private var editingPrices = false
+    @State private var enabledLogin = false
+    @State private var loginInfo: String?
+    @State private var priceSearch = ""
+    @State private var priceVersion = ""
+    var body: some View {
+        TabView {
+            pane { SourcesView(store: store) }.tabItem { Label("数据来源", systemImage: "externaldrive") }
+            pane { QuotaConnections(center: quotas) }.tabItem { Label("联网额度", systemImage: "key") }
+            pane {
+                PageHeading(title: "显示", subtitle: "菜单栏与灵动岛读取同一份使用情况。")
+                Card { Toggle("在菜单栏图标旁显示今日 token", isOn: $menuNumbers) }
+                Card {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Toggle("显示灵动岛", isOn: $store.islandEnabled)
+                        if store.islandEnabled {
+                            Picker("左侧", selection: $leftMetric) { ForEach(IslandMetric.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+                            Picker("右侧", selection: $rightMetric) { ForEach(IslandMetric.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+                        }
+                    }
+                }
+                Card {
+                    Picker("关注的额度", selection: $quotas.pinned) {
+                        Text("自动选择").tag("")
+                        ForEach(QuotaProvider.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+                        Text("Codex").tag("codex"); Text("Cursor").tag("cursor")
+                    }
+                }
+            }.tabItem { Label("显示", systemImage: "menubar.rectangle") }
+            pane {
+                PageHeading(title: "模型价目", subtitle: "每百万 token 的标准价。先预览差异，再确认重算。")
+                HStack { TextField("搜索模型", text: $priceSearch).textFieldStyle(.roundedBorder)
+                    Button("更新公开价目…") { editingPrices = true }.disabled(DemoMode.isEnabled)
+                    Button("重算") { Task { await store.reprice() } }
+                }
+                Card {
+                    Grid(alignment: .leading, horizontalSpacing: 15, verticalSpacing: 8) {
+                        GridRow { Text("模型"); Text("输入"); Text("缓存读"); Text("输出"); Text("来源") }.font(Theme.small.bold())
+                        ForEach(PriceBook.catalogModels.filter { priceSearch.isEmpty || $0.localizedCaseInsensitiveContains(priceSearch) }.prefix(100), id: \.self) { model in
+                            if let price = PriceBook.rates(model: model) {
+                                GridRow {
+                                    Text(model).lineLimit(1); Text(price.inputPerMillion.formatted())
+                                    Text(price.cacheReadPerMillion?.formatted() ?? "—"); Text(price.outputPerMillion.formatted())
+                                    if price.sourceURL.scheme == "https" { Link(price.currency, destination: price.sourceURL) } else { Text("手动 · " + price.currency) }
+                                }.font(Theme.small).monospacedDigit()
+                            }
+                        }
+                    }.id(priceVersion)
+                }
+            }.tabItem { Label("价目", systemImage: "tag") }
+            pane {
+                PageHeading(title: "通用", subtitle: "账户额度的刷新独立于本地文件扫描。")
+                Card { Picker("刷新账户额度", selection: $quotas.minutes) {
+                    Text("仅手动").tag(0)
+                    ForEach([5,15,30], id: \.self) { Text("\($0) 分钟").tag($0) }
+                } }
+                Card {
+                    VStack(alignment: .leading) {
+                        Toggle("登录时启动 TokenDog", isOn: Binding(get: { enabledLogin }, set: { value in
+                            do {
+                                if value { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+                                enabledLogin = SMAppService.mainApp.status == .enabled
+                                loginInfo = SMAppService.mainApp.status == .requiresApproval ? "请在系统设置的「登录项」中允许启动。" : nil
+                            } catch { loginInfo = "无法修改登录项。请在系统设置中检查 TokenDog 的权限。" }
+                        })).disabled(DemoMode.isEnabled)
+                        if let loginInfo { Text(loginInfo).font(Theme.label) }
+                    }
+                }
+            }.tabItem { Label("通用", systemImage: "gearshape") }
+        }
+        .frame(width: 710, height: 565).tint(Theme.accent)
+        .onAppear { if !DemoMode.isEnabled { enabledLogin = SMAppService.mainApp.status == .enabled } }
+        .sheet(isPresented: $editingPrices) { PriceUpdateView { await store.reprice(); priceVersion = PriceBook.catalogVersion } }
+    }
+    private func pane<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Theme.spacing) { content() }.padding(Theme.pagePadding).frame(maxWidth: .infinity, alignment: .leading)
+        }.background(Theme.background)
+    }
+}

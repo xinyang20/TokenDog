@@ -2,16 +2,22 @@ import Foundation
 import SQLite3
 
 public final class UsageLedger: @unchecked Sendable {
-    private let db: SQLiteConnection
-    private let lock = NSLock()
+    let db: SQLiteConnection
+    let lock = NSLock()
+    let readDB: SQLiteConnection
+    private let readLock = NSLock()
 
     public init(url: URL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         db = try SQLiteConnection(url, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
+        try db.execute("PRAGMA busy_timeout=5000")
         try db.execute("PRAGMA journal_mode=WAL")
+        readDB = try SQLiteConnection(url, flags: SQLITE_OPEN_READONLY)
+        try readDB.execute("PRAGMA query_only=ON")
         try db.transaction {
             let version = try db.prepare("PRAGMA user_version")
-            guard try version.next(), let value = version.integer(0), value <= 2 else { throw DatabaseError.invalidLedger }
+            guard try version.next(), let value = version.integer(0), value <= 4 else { throw DatabaseError.invalidLedger }
+            _ = try version.next()
             if value == 0 {
                 try db.execute("""
                     CREATE TABLE events (
@@ -37,6 +43,36 @@ public final class UsageLedger: @unchecked Sendable {
                     PRAGMA user_version=2;
                     """)
             }
+            try LedgerProjection.install(db, upgrading: value < 3)
+            if value < 3 {
+                try rebuildAllFacts()
+                try db.execute("PRAGMA user_version=3")
+            } else if (try LedgerProjection.setting(db, "catalog", String.self)) != PriceBook.catalogVersion {
+                try rebuildAllFacts()
+            }
+            if value < 4 {
+                let columns = try db.prepare("SELECT 1 FROM pragma_table_info('codex_quota_windows') WHERE name='source_root'")
+                if try !columns.next() {
+                    try db.execute("""
+                        ALTER TABLE codex_quota_windows RENAME TO unscoped_codex_windows;
+                        CREATE TABLE codex_quota_windows (
+                            source_root TEXT NOT NULL, limit_id TEXT NOT NULL, slot TEXT NOT NULL, observed_at REAL NOT NULL,
+                            snapshot TEXT NOT NULL, PRIMARY KEY (source_root,limit_id,slot,observed_at)
+                        ) WITHOUT ROWID;
+                        INSERT INTO codex_quota_windows SELECT '',limit_id,slot,observed_at,snapshot FROM unscoped_codex_windows;
+                        DROP TABLE unscoped_codex_windows;
+                        """)
+                }
+                try db.execute("PRAGMA user_version=4")
+            }
+        }
+    }
+
+    func read<T>(_ action: () throws -> T) throws -> T {
+        try readLock.withLock {
+            try readDB.execute("BEGIN")
+            defer { try? readDB.execute("ROLLBACK") }
+            return try action()
         }
     }
 
@@ -44,16 +80,16 @@ public final class UsageLedger: @unchecked Sendable {
         try write(events, progress: nil)
     }
 
-    public func upsert(_ events: [UsageEvent], fileKey: String, stamp: String, quotas: [CodexQuotaWindow] = []) throws {
+    public func upsert(_ events: [UsageEvent], fileKey: String, stamp: String, quotas: [CodexQuotaWindow] = [], sessions: [SessionMetadata] = [], sourceRoot: URL? = nil) throws {
         guard let separator = fileKey.firstIndex(of: ":"),
               let source = SourceKind(rawValue: String(fileKey[..<separator])),
-              events.allSatisfy({ $0.source == source }), quotas.isEmpty || source == .codex else {
+              events.allSatisfy({ $0.source == source }), sessions.allSatisfy({ $0.source == source }), quotas.isEmpty || source == .codex else {
             throw DatabaseError.invalidLedger
         }
-        try write(events, progress: (fileKey, source, stamp), quotas: quotas)
+        try write(events, progress: (fileKey, source, stamp), quotas: quotas, sessions: sessions, sourceRoot: sourceRoot)
     }
 
-    private func write(_ events: [UsageEvent], progress: (String, SourceKind, String)?, quotas: [CodexQuotaWindow] = []) throws {
+    private func write(_ events: [UsageEvent], progress: (String, SourceKind, String)?, quotas: [CodexQuotaWindow] = [], sessions: [SessionMetadata] = [], sourceRoot: URL? = nil) throws {
         try lock.withLock {
             try db.transaction {
                 if let (key, source, _) = progress, source == .cursor {
@@ -89,15 +125,19 @@ public final class UsageLedger: @unchecked Sendable {
                     _ = try statement.next()
                     try statement.reset()
                 }
+                let changedMetadata = try mergeMetadata(sessions)
+                try refreshFacts(events, changedMetadata: changedMetadata, replaced: progress?.1)
                 if !quotas.isEmpty {
-                    let insert = try db.prepare("INSERT OR REPLACE INTO codex_quota_windows(limit_id,slot,observed_at,snapshot) VALUES(?,?,?,?)")
+                    let insert = try db.prepare("INSERT OR REPLACE INTO codex_quota_windows(limit_id,slot,observed_at,snapshot,source_root) VALUES(?,?,?,?,?)")
                     let encoder = JSONEncoder()
+                    let root = sourceRoot?.resolvingSymlinksInPath().standardizedFileURL.path ?? ""
                     for window in quotas {
                         try Task.checkCancellation()
                         try insert.bind(.text(window.limitID), at: 1)
                         try insert.bind(.text(window.slot), at: 2)
                         try insert.bind(.real(window.observedAt.timeIntervalSince1970), at: 3)
                         try insert.bind(.text(String(decoding: encoder.encode(window), as: UTF8.self)), at: 4)
+                        try insert.bind(.text(root), at: 5)
                         _ = try insert.next()
                         try insert.reset()
                     }
@@ -113,21 +153,58 @@ public final class UsageLedger: @unchecked Sendable {
         }
     }
 
-    public func codexQuotaWindows() throws -> [CodexQuotaWindow] {
-        try lock.withLock {
-            let query = try db.prepare("""
-                SELECT snapshot FROM codex_quota_windows q WHERE observed_at=(
-                  SELECT max(observed_at) FROM codex_quota_windows WHERE limit_id=q.limit_id AND slot=q.slot
-                ) ORDER BY limit_id,slot
-                """)
-            let decoder = JSONDecoder()
-            var windows: [CodexQuotaWindow] = []
-            while try query.next() {
-                guard let snapshot = query.text(0) else { throw DatabaseError.invalidLedger }
-                windows.append(try decoder.decode(CodexQuotaWindow.self, from: Data(snapshot.utf8)))
-            }
-            return windows
+    public func codexQuotaWindows(sourceRoot: URL? = nil) throws -> [CodexQuotaWindow] {
+        try read {
+            let root = sourceRoot?.resolvingSymlinksInPath().standardizedFileURL.path
+            let query = try readDB.statement("""
+                SELECT q.snapshot FROM (
+                    SELECT source_root,limit_id,slot,max(observed_at) AS last_seen
+                    FROM codex_quota_windows \(root == nil ? "" : "WHERE source_root=?") GROUP BY source_root,limit_id,slot
+                ) AS latest JOIN codex_quota_windows q
+                  ON q.source_root=latest.source_root AND q.limit_id=latest.limit_id AND q.slot=latest.slot AND q.observed_at=latest.last_seen
+                ORDER BY q.limit_id,q.slot
+                """, root.map { [.text($0)] } ?? [])
+            return try decodeQuotaSamples(query)
         }
+    }
+
+    /// The existing ledger already holds one observation per file/slot. New readers
+    /// retain both edges of every observed cycle even when a rollout spans several.
+    func codexQuotaHistory(sourceRoot: URL? = nil) throws -> [CodexQuotaWindow] {
+        try read {
+            let root = sourceRoot?.resolvingSymlinksInPath().standardizedFileURL.path
+            let args: [SQLiteValue] = [.real(Date.timeIntervalBetween1970AndReferenceDate)] + (root.map { [.text($0)] } ?? [])
+            let query = try readDB.statement("""
+                WITH observations AS (
+                    SELECT source_root,limit_id,slot,observed_at,snapshot,
+                           json_extract(snapshot,'$.resetsAt') + ? AS reset,
+                           json_extract(snapshot,'$.windowMinutes') AS duration
+                    FROM codex_quota_windows WHERE json_type(snapshot,'$.usedPercent') IN ('integer','real')
+                        AND json_extract(snapshot,'$.provider')='openai'
+                        \(root == nil ? "" : "AND source_root=?")
+                ), bounds AS (
+                    SELECT source_root,limit_id,slot,min(observed_at) AS first_seen,max(observed_at) AS last_seen
+                    FROM observations GROUP BY source_root,limit_id,slot,reset,duration,
+                        CASE WHEN reset IS NULL OR observed_at >= reset OR observed_at < reset - duration * 60
+                             THEN CAST(observed_at/86400 AS INTEGER) END
+                )
+                SELECT q.snapshot FROM bounds b JOIN codex_quota_windows q
+                  ON q.source_root=b.source_root AND q.limit_id=b.limit_id AND q.slot=b.slot AND q.observed_at IN (b.first_seen,b.last_seen)
+                ORDER BY q.observed_at
+                """, args)
+            return try decodeQuotaSamples(query)
+        }
+    }
+
+    private func decodeQuotaSamples(_ query: SQLiteStatement) throws -> [CodexQuotaWindow] {
+        let decoder = JSONDecoder()
+        var windows: [CodexQuotaWindow] = []
+        while try query.next() {
+            try Task.checkCancellation()
+            guard let snapshot = query.text(0) else { throw DatabaseError.invalidLedger }
+            windows.append(try decoder.decode(CodexQuotaWindow.self, from: Data(snapshot.utf8)))
+        }
+        return windows
     }
 
     public func stamp(for fileKey: String) throws -> String? {
@@ -177,11 +254,14 @@ public final class UsageLedger: @unchecked Sendable {
     public func clear(source: SourceKind) throws {
         try lock.withLock {
             try db.transaction {
-                for table in ["events", "scan_progress"] {
+                for table in ["events", "scan_progress", "sessions", "event_facts"] {
                     let delete = try db.prepare("DELETE FROM \(table) WHERE source=?")
                     try delete.bind(.text(source.rawValue), at: 1)
                     _ = try delete.next()
                 }
+                if source == .devinCLI || source == .devinDesktop { try rebuildDevin() }
+                if source == .cursor { try db.execute("DELETE FROM cursor_pending") }
+                try LedgerProjection.flush(db)
                 if source == .codex { try db.execute("DELETE FROM codex_quota_windows") }
             }
         }
