@@ -1,0 +1,7 @@
+PRODUCT_NAME = TokenDogAppTests
+PRODUCT_BUNDLE_IDENTIFIER = cn.xinyang20.TokenDog.AppTests
+GENERATE_INFOPLIST_FILE = YES
+CODE_SIGN_IDENTITY = -
+TEST_HOST = $(BUILT_PRODUCTS_DIR)/TokenDog.app/Contents/MacOS/TokenDog
+BUNDLE_LOADER = $(TEST_HOST)
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @loader_path/../Frameworks @executable_path/../Frameworks

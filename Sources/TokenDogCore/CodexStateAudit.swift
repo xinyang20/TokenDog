@@ -8,6 +8,7 @@ public struct CodexThreadAudit: Identifiable, Sendable {
         case incompleteDetails = "明细计量不完整"
         case noStateRow = "状态库无此线程"
         case noStateCount = "状态库无计数"
+        case neitherCountNorDetails = "状态计数与明细均缺失"
     }
 
     public let id: String
@@ -20,6 +21,7 @@ public struct CodexThreadAudit: Identifiable, Sendable {
 
     public var status: Status {
         guard stateRowPresent else { return .noStateRow }
+        if detailEvents == 0 && stateTokens == nil { return .neitherCountNorDetails }
         guard detailEvents > 0 else { return .noDetails }
         guard let stateTokens else { return .noStateCount }
         guard unknownEvents == 0, let detailTokens else { return .incompleteDetails }

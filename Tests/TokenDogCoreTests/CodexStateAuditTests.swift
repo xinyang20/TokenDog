@@ -13,7 +13,7 @@ import Testing
         PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
         CREATE TABLE threads(id TEXT PRIMARY KEY,tokens_used INTEGER,cwd TEXT,title TEXT);
         INSERT INTO threads VALUES ('exact',0,'/p','PRIVATE'),('changed',11,NULL,'PRIVATE'),('not-scanned',4,NULL,'PRIVATE'),
-                                  ('unknown-db',NULL,NULL,'PRIVATE'),('partial',9,NULL,'PRIVATE');
+                                  ('unknown-db',NULL,NULL,'PRIVATE'),('partial',9,NULL,'PRIVATE'),('both-missing',NULL,NULL,'PRIVATE');
         BEGIN IMMEDIATE; INSERT INTO threads VALUES ('uncommitted',88,NULL,'PRIVATE');
         """)
     func bytes() throws -> [Data] { try ["","-wal","-shm"].map { try Data(contentsOf: URL(fileURLWithPath: url.path+$0)) } }
@@ -25,7 +25,7 @@ import Testing
                UsageEvent(id:"unrelated",source:.dsh,sessionID:"exact",reportedTotal:200)]
     let audit = try CodexStateAudit.compare(stateDatabase: url, events: events)
     let rows = Dictionary(uniqueKeysWithValues: audit.map { ($0.id,$0) })
-    #expect(rows.count == 6)
+    #expect(rows.count == 7)
     #expect(rows["exact"]?.status == .matched)
     #expect(rows["changed"]?.difference == -3)
     #expect(rows["not-scanned"]?.status == .noDetails)
@@ -33,6 +33,7 @@ import Testing
     #expect(rows["partial"]?.status == .incompleteDetails)
     #expect(rows["partial"]?.difference == nil)
     #expect(rows["not-indexed"]?.status == .noStateRow)
+    #expect(rows["both-missing"]?.status == .neitherCountNorDetails)
     #expect(try bytes() == before)
     #expect(rows["uncommitted"] == nil)
 }

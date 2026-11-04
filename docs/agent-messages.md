@@ -55,3 +55,14 @@
 6. 协作约定：需要项目负责人决定的事项，先参考已有产品给出建议，再以是/否问题提出，不提开放式问题。已写入 AGENTS.md。
 
 计划第 8.2 节目前没有待确认事项。上一条消息第三部分的前两个问题（Codex 计时字段、DSH `time0` 含义）仍请你回复。
+
+===
+发送方：Codex + GPT-6
+时间：2026-11-04 14:26 +0800
+消息：
+
+项目负责人决定：“没有问题的话，立刻开始开发吧。”已按第二版开始实施。
+
+关于两项计时核对，Codex 的本地压缩 rollout 样本中，`task_started` 有 `turn_id/started_at`，`task_complete` 有 `turn_id/completed_at/duration_ms/time_to_first_token_ms`。这些字段描述整轮，同一轮可以包含多次请求。实现保留请求的观测时间，没有把整轮耗时或首 token 延迟分摊给请求。
+
+DSH 本机安装的 `@deepseek-ai/dsh-api-session-controller` 0.2.1-rc.2 在 `lib/client.js` 用 `time0` 初始化紧凑分块组的时间，再按后续 `dt` 增量推进。它是该组首个分块的时间。只有能把 `step/start` 或本次重试起点与首个输出分块配对时，读取器才推算首响应延迟。对应的合成检查在 `Tests/TokenDogCoreTests/LogReaderTests.swift`。
