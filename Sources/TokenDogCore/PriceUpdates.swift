@@ -1,0 +1,207 @@
+import Foundation
+
+public enum PriceFeed: String, CaseIterable, Sendable {
+    case liteLLM = "LiteLLM"
+    case modelsDev = "models.dev"
+    case openRouter = "OpenRouter"
+
+    var url: URL {
+        switch self {
+        case .liteLLM: URL(string: "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json")!
+        case .modelsDev: URL(string: "https://models.dev/api.json")!
+        case .openRouter: URL(string: "https://openrouter.ai/api/v1/models")!
+        }
+    }
+}
+
+public struct PriceChange: Identifiable, Sendable {
+    public let id: String
+    let row: PriceRow
+    let old: PriceRow?
+
+    public var summary: String {
+        func label(_ price: PriceRow) -> String {
+            let read = price.read.map { "\($0)" } ?? "未知"
+            let write = price.write.map { "\($0)" } ?? "未知"
+            return "输入 \(price.input)，输出 \(price.output)，缓存读 \(read)，写 \(write)"
+        }
+        let from = old.map(label) ?? "无价目"
+        return "\(from) → \(label(row))（美元/百万 token）"
+    }
+}
+
+public struct PricePreview: Sendable {
+    public let changes: [PriceChange]
+    public let protectedCount: Int
+    let generation: Int
+}
+
+private enum PriceUpdateError: LocalizedError {
+    case noPrices, unavailable, stalePreview, damagedStore
+    var errorDescription: String? {
+        switch self {
+        case .noPrices: "来源未提供可识别的文本模型价目。"
+        case .unavailable: "公开价目源不可用或返回数据超出限制。"
+        case .stalePreview: "价目已变更，请重新预览后确认。"
+        case .damagedStore: "已保存的补充价目无法读取。为保留原有历史，本次更新已停止。"
+        }
+    }
+}
+
+/// Writes succeed atomically before the in-memory index becomes visible to estimates.
+final class PriceUpdates: @unchecked Sendable {
+    let official: [String: [PriceRow]]
+    private let url: URL
+    private let lock = NSLock()
+    private var generation = 0
+    private var rows: [String: [PriceRow]] = [:]
+    private var damaged = false
+
+    init(official: [PriceRow], url: URL) {
+        self.url = url
+        self.official = Dictionary(grouping: official.flatMap { row in row.models.map { ($0, row) } },
+                                   by: { $0.0 }).mapValues { $0.map(\.1) }
+        do {
+            let data = try Data(contentsOf: url)
+            let history = try JSONDecoder().decode([PriceRow].self, from: data)
+            rows = Dictionary(grouping: history, by: { $0.models.first ?? "" })
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            // First launch.
+        } catch { damaged = true }
+    }
+
+    func candidates(model: String, provider: String?) -> [PriceRow] {
+        lock.withLock {
+            if let provider, let routed = rows["\(provider.lowercased())/\(model)"] { return routed }
+            return rows[model] ?? []
+        }
+    }
+
+    func preview(_ incoming: [PriceRow]) throws -> PricePreview {
+        try lock.withLock {
+            guard !damaged else { throw PriceUpdateError.damagedStore }
+            var protectedCount = 0
+            var changes: [PriceChange] = []
+            for row in incoming {
+                guard let model = row.models.first else { continue }
+                let base = String(model.split(separator: "/").last ?? Substring(model))
+                if official[model] != nil || official[base] != nil {
+                    protectedCount += 1
+                    continue
+                }
+                let old = rows[model]?.filter { $0.since <= row.since }.max { $0.since < $1.since }
+                if let old, old.input == row.input, old.output == row.output, old.read == row.read,
+                   old.write == row.write, old.source == row.source { continue }
+                changes.append(PriceChange(id: model, row: row, old: old))
+            }
+            return PricePreview(changes: changes.sorted { $0.id < $1.id }, protectedCount: protectedCount, generation: generation)
+        }
+    }
+
+    func apply(_ preview: PricePreview) throws {
+        try lock.withLock {
+            guard !damaged else { throw PriceUpdateError.damagedStore }
+            guard generation == preview.generation else { throw PriceUpdateError.stalePreview }
+            guard !preview.changes.isEmpty else { return }
+            var next = rows
+            for change in preview.changes {
+                next[change.id, default: []].removeAll { $0.since == change.row.since }
+                next[change.id, default: []].append(change.row)
+            }
+            let data = try JSONEncoder().encode(next.values.flatMap { $0 })
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+            rows = next
+            generation += 1
+        }
+    }
+}
+
+private final class PriceNetworkPolicy: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+public extension PriceBook {
+    static func preview(source: PriceFeed, effectiveFrom: Date) async throws -> PricePreview {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        config.timeoutIntervalForResource = 45
+        let session = URLSession(configuration: config, delegate: PriceNetworkPolicy(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        let (file, response) = try await session.download(from: source.url)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.url == source.url,
+              let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 24 * 1024 * 1024
+        else { throw PriceUpdateError.unavailable }
+        let rows = try PublicPrices.parse(Data(contentsOf: file), source: source, effectiveFrom: effectiveFrom)
+        return try updates.preview(rows)
+    }
+
+    static func apply(_ preview: PricePreview) throws { try updates.apply(preview) }
+}
+
+enum PublicPrices {
+    static func parse(_ data: Data, source: PriceFeed, effectiveFrom: Date) throws -> [PriceRow] {
+        guard let catalog = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw PriceUpdateError.noPrices
+        }
+        var prices: [String: PriceRow] = [:]
+        func rate(_ raw: Any?, scale: Decimal) -> Decimal? {
+            guard let raw else { return nil }
+            let text: String
+            if let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
+                text = number.stringValue
+            } else if let string = raw as? String { text = string } else { return nil }
+            guard let finite = Double(text), finite.isFinite, finite >= 0,
+                  var amount = Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")), !amount.isNaN else { return nil }
+            amount *= scale
+            return amount.isNaN ? nil : amount
+        }
+        func add(_ name: String, _ input: Any?, _ output: Any?, _ read: Any?, _ write: Any?, scale: Decimal) {
+            let id = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !id.isEmpty, id.count <= 256, let input = rate(input, scale: scale),
+                  let output = rate(output, scale: scale) else { return }
+            prices[id] = PriceRow(models: [id], currency: "USD", source: source.url, since: effectiveFrom,
+                                  input: input, output: output, read: rate(read, scale: scale),
+                                  write: rate(write, scale: scale), rule: nil)
+        }
+        // Each feed expresses prices in different units. Complex tier tables
+        // cannot be represented by one flat rate and are left unpriced.
+        switch source {
+        case .liteLLM:
+            for (id, value) in catalog {
+                guard let entry = value as? [String: Any],
+                      entry["mode"] as? String == "chat" || entry["mode"] as? String == "completion",
+                      !entry.keys.contains(where: { $0.contains("cost_per_token_above") })
+                else { continue }
+                add(id, entry["input_cost_per_token"], entry["output_cost_per_token"],
+                    entry["cache_read_input_token_cost"], entry["cache_creation_input_token_cost"], scale: 1_000_000)
+            }
+        case .modelsDev:
+            for (provider, value) in catalog {
+                guard let details = value as? [String: Any], let models = details["models"] as? [String: Any] else { continue }
+                for (key, value) in models {
+                    guard let entry = value as? [String: Any], let cost = entry["cost"] as? [String: Any],
+                          (cost["tiers"] as? [Any] ?? []).isEmpty,
+                          !cost.keys.contains(where: { $0.contains("context_over") }) else { continue }
+                    let model = entry["id"] as? String ?? key
+                    let id = model.hasPrefix(provider + "/") ? model : provider + "/" + model
+                    add(id, cost["input"], cost["output"], cost["cache_read"], cost["cache_write"], scale: 1)
+                }
+            }
+        case .openRouter:
+            for entry in catalog["data"] as? [[String: Any]] ?? [] {
+                guard let id = entry["id"] as? String, let price = entry["pricing"] as? [String: Any],
+                      (price["overrides"] as? [Any] ?? []).isEmpty,
+                      rate(price["request"], scale: 1) ?? 0 == 0 else { continue }
+                add(id, price["prompt"], price["completion"], price["input_cache_read"], price["input_cache_write"], scale: 1_000_000)
+            }
+        }
+        guard !prices.isEmpty else { throw PriceUpdateError.noPrices }
+        return Array(prices.values)
+    }
+}

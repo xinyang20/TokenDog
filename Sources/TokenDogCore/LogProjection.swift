@@ -1,0 +1,49 @@
+import Foundation
+
+/// Only metering fields cross the decoding boundary. Message text, tool arguments,
+/// reasoning strings, blob attachments and credential-like fields have no keys here.
+struct LogProjection: Decodable {
+    private enum Field: String, CodingKey {
+        case type, timestamp, id, cwd, model, model_provider, thread_source, turn_id, thread_id, response_id
+        case forked_from_id, provider, responseModel, attemptId, retryId, compactionId, limit_id, limit_name
+        case payload, info, last_token_usage, total_token_usage, usage, data, header, config, message, source
+        case replayState, response, chunk, rate_limits, primary, secondary, stream
+        case time, time0, turn, step, seq, seedLength, inputTokens, outputTokens, reasoningTokens, totalTokens
+        case cacheReadTokens, cacheWriteTokens, input_tokens, output_tokens, reasoning_output_tokens, total_tokens
+        case cached_input_tokens, cache_read_input_tokens, cache_write_input_tokens, window_minutes, resets_at, used_percent
+    }
+
+    let fields: LogFields
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: Field.self)
+        var result: LogFields = [:]
+        if decoder.codingPath.isEmpty {
+            guard let kind = try? values.decode(String.self, forKey: .type),
+                  Self.events.contains(kind) else { fields = [:]; return }
+        }
+        for key in values.allKeys {
+            switch key {
+            case .payload, .info, .last_token_usage, .total_token_usage, .usage, .data, .header,
+                 .config, .message, .source, .replayState, .response, .chunk, .rate_limits, .primary, .secondary:
+                result[key.rawValue] = (try? values.decode(Self.self, forKey: key))?.fields
+            case .stream:
+                result[key.rawValue] = (try? values.decode([Self].self, forKey: key))?.map(\.fields)
+            case .type, .timestamp, .id, .cwd, .model, .model_provider, .thread_source, .turn_id, .thread_id,
+                 .response_id, .forked_from_id, .provider, .responseModel, .attemptId, .retryId, .compactionId,
+                 .limit_id, .limit_name:
+                result[key.rawValue] = try? values.decode(String.self, forKey: key)
+            case .used_percent:
+                result[key.rawValue] = try? values.decode(Double.self, forKey: key)
+            default:
+                result[key.rawValue] = try? values.decode(Int.self, forKey: key)
+            }
+        }
+        fields = result
+    }
+
+    private static let events: Set<String> = [
+        "session_meta", "turn_context", "token_usage_record", "event_msg", "session", "request/header",
+        "step/start", "llm/retry-started", "assistant/message", "assistant/attempt", "compaction/summary"
+    ]
+}

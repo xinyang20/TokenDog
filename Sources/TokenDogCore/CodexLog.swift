@@ -1,0 +1,234 @@
+import Foundation
+
+public struct CodexQuotaWindow: Codable, Equatable, Sendable {
+    public let limitID: String
+    public let label: String?
+    public let slot: String
+    public let usedPercent: Double?
+    public let windowMinutes: Int?
+    public let resetsAt: Date?
+    public let observedAt: Date
+}
+
+private struct CodexUsage: Equatable {
+    let input: Int?
+    let output: Int?
+    let read: Int?
+    let write: Int?
+    let reasoning: Int?
+    let total: Int?
+
+    init?(_ fields: LogFields?) {
+        guard let fields else { return nil }
+        input = fields.count("input_tokens")
+        output = fields.count("output_tokens")
+        read = fields.count("cached_input_tokens") ?? fields.count("cache_read_input_tokens")
+        write = fields.count("cache_write_input_tokens")
+        reasoning = fields.count("reasoning_output_tokens")
+        total = fields.count("total_tokens")
+        guard [input, output, read, write, reasoning, total].contains(where: { $0 != nil }) else { return nil }
+    }
+
+    func delta(from old: Self) -> Self? {
+        var fields: LogFields = [:]
+        for (key, current, previous) in [
+            ("input_tokens", input, old.input), ("output_tokens", output, old.output),
+            ("cached_input_tokens", read, old.read), ("cache_write_input_tokens", write, old.write),
+            ("reasoning_output_tokens", reasoning, old.reasoning), ("total_tokens", total, old.total)
+        ] {
+            if let current, let previous {
+                guard current >= previous else { return nil }
+                fields[key] = current - previous
+            }
+        }
+        return Self(fields)
+    }
+
+    var uncached: Int? {
+        input.map { max(0, max(0, $0 - (read ?? 0)) - (write ?? 0)) }
+    }
+
+    // Compaction may report a context-size estimate in last.total_tokens
+    // while all usage counters are zero. It isn't another model response.
+    var isContextEstimate: Bool {
+        (total ?? 0) > 0 && [input, output, read, write, reasoning].allSatisfy { ($0 ?? 0) == 0 }
+    }
+}
+
+struct CodexLog {
+    private var session: String?
+    private var ownsHeader = false
+    private var model: String?
+    private var provider: String?
+    private var project: String?
+    private var turn: String?
+    private var previous: CodexUsage?
+    private var replaying = false
+    private var userFork = false
+    private var previousStamp: String?
+    private var stampOrdinal = 0
+    private var pending: (event: UsageEvent, usage: CodexUsage)?
+    private var events: [String: UsageEvent] = [:]
+    private var windows: [String: [String: CodexQuotaWindow]] = [:]
+    var quotas: [CodexQuotaWindow] { windows.values.flatMap { $0.values } }
+
+    mutating func consume(_ row: LogFields) {
+        guard let type = row.string("type"), let payload = row.field("payload") else { return }
+        switch type {
+        case "session_meta":
+            guard let id = payload.string("id") else { return }
+            // Archives may be renamed or copied under another rollout UUID.
+            // The first native header owns the stream, subsequent foreign
+            // headers in a fork are inherited history.
+            if let session, id.caseInsensitiveCompare(session) != .orderedSame { return }
+            if !ownsHeader {
+                session = id
+                replaying = payload.string("forked_from_id") != nil
+                userFork = payload.string("thread_source") == "user"
+                ownsHeader = true
+            }
+            project = payload.string("cwd") ?? project
+            provider = payload.string("model_provider") ?? provider
+        case "turn_context":
+            let id = payload.string("turn_id")
+            if replaying && isOwnTurn(id, separator: false) { replaying = false }
+            if !replaying {
+                model = payload.string("model") ?? model
+                project = payload.string("cwd") ?? project
+                turn = id ?? turn
+            }
+        case "token_usage_record":
+            guard !replaying, let usage = CodexUsage(payload.field("usage")), !usage.isContextEstimate,
+                  payload.string("thread_id") == nil || payload.string("thread_id") == session else { return }
+            flushPending()
+            let key: String
+            if let id = payload.string("response_id") {
+                key = "\(session ?? "")|response|\(id)"
+            } else {
+                guard let stamp = row.string("timestamp") else { return }
+                let counters = [usage.input, usage.output, usage.read, usage.write, usage.reasoning].map {
+                    $0.map(String.init) ?? "-"
+                }.joined(separator: "/")
+                key = "\(session ?? "")|record|\(payload.string("turn_id") ?? turn ?? "")|\(stamp)|\(counters)"
+            }
+            pending = (event(key, row: row, usage: usage, model: payload.string("model") ?? model), usage)
+        case "event_msg":
+            switch payload.string("type") {
+            case "task_started":
+                let id = payload.string("turn_id")
+                if replaying && isOwnTurn(id, separator: true) { replaying = false }
+                if !replaying { turn = id ?? turn }
+            case "token_count":
+                if !replaying, let limits = payload.field("rate_limits"), let at = time(row) {
+                    observe(limits, at: at)
+                }
+                if let info = payload.field("info") { count(info, row: row) }
+            default: break
+            }
+        default: break
+        }
+    }
+
+    // Turn UUID v7 carries its creation millisecond. An inherited prefix's turn
+    // predates the child; a subagent's new task_started disambiguates a tie.
+    private func isOwnTurn(_ id: String?, separator: Bool) -> Bool {
+        guard let id, let session else { return false }
+        func creation(_ raw: String) -> UInt64? {
+            guard UUID(uuidString: raw) != nil, raw.dropFirst(14).first == "7" else { return nil }
+            return UInt64(raw.replacingOccurrences(of: "-", with: "").prefix(12), radix: 16)
+        }
+        guard let turnMS = creation(id), let sessionMS = creation(session) else { return separator }
+        return turnMS > sessionMS || (turnMS == sessionMS && (separator || userFork))
+    }
+
+    private mutating func flushPending() {
+        if let pending { events[pending.event.id] = pending.event }
+        pending = nil
+    }
+
+    private mutating func count(_ info: LogFields, row: LogFields) {
+        let cumulative = CodexUsage(info.field("total_token_usage"))
+        let last = CodexUsage(info.field("last_token_usage"))
+        if replaying {
+            previous = cumulative ?? previous
+            pending = nil
+            return
+        }
+        if last?.isContextEstimate == true {
+            if previous == nil { previous = cumulative }
+            flushPending()
+            return
+        }
+        var chosen: CodexUsage?
+        if let cumulative {
+            if previous == cumulative { return }
+            if let previous {
+                if let delta = cumulative.delta(from: previous) {
+                    chosen = delta
+                } else if cumulative == last || cumulative.total != nil && cumulative.total == last?.total {
+                    // A new counter epoch starts with the first call's own usage.
+                    chosen = last
+                } else {
+                    // Out-of-order or inherited counters must not lower the watermark.
+                    return
+                }
+            } else {
+                chosen = last ?? cumulative
+            }
+            previous = cumulative
+        } else {
+            chosen = last
+        }
+        guard let chosen else { return }
+        if let pending, let last, pending.usage.input == last.input, pending.usage.output == last.output {
+            // The request and the aggregate snapshot are two reports of one response.
+            events[pending.event.id] = pending.event
+            self.pending = nil
+            return
+        }
+        flushPending()
+        let stamp = row.string("timestamp") ?? ""
+        if previousStamp == stamp { stampOrdinal += 1 } else { stampOrdinal = 0; previousStamp = stamp }
+        let key = "\(session ?? "")|count|\(turn ?? "")|\(stamp)|\(stampOrdinal)"
+        events[key] = event(key, row: row, usage: chosen, model: model)
+    }
+
+    private func time(_ row: LogFields) -> Date? {
+        row.string("timestamp").flatMap { value in
+            (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(value))
+                ?? (try? Date.ISO8601FormatStyle().parse(value))
+        }
+    }
+
+    private mutating func observe(_ fields: LogFields, at timestamp: Date) {
+        let id = fields.string("limit_id") ?? "codex"
+        for slot in ["primary", "secondary"] {
+            guard let window = fields.field(slot) else { continue }
+            let raw = window["used_percent"] as? NSNumber
+            let percent = raw.flatMap { number -> Double? in
+                let value = number.doubleValue
+                return CFGetTypeID(number) != CFBooleanGetTypeID() && (0...100).contains(value) ? value : nil
+            }
+            let minutes = window.count("window_minutes").flatMap { $0 > 0 ? $0 : nil }
+            let reset = window.count("resets_at").flatMap { $0 > 0 ? Date(timeIntervalSince1970: Double($0)) : nil }
+            guard percent != nil || minutes != nil || reset != nil else { continue }
+            if let old = windows[id]?[slot], old.observedAt > timestamp { continue }
+            windows[id, default: [:]][slot] = CodexQuotaWindow(limitID: id, label: fields.string("limit_name"),
+                slot: slot, usedPercent: percent, windowMinutes: minutes, resetsAt: reset, observedAt: timestamp)
+        }
+    }
+
+    private func event(_ id: String, row: LogFields, usage: CodexUsage, model: String?) -> UsageEvent {
+        let timestamp = time(row)
+        return UsageEvent(id: id, source: .codex, sessionID: session ?? "", project: project,
+                          model: model, provider: provider, timestamp: timestamp, input: usage.uncached,
+                          output: usage.output, cacheRead: usage.read, cacheWrite: usage.write,
+                          reasoning: usage.reasoning, reportedTotal: usage.total)
+    }
+
+    mutating func finish() throws -> [UsageEvent] {
+        guard ownsHeader else { throw ImportError.incompatibleFormat }
+        flushPending()
+        return Array(events.values)
+    }
+}
