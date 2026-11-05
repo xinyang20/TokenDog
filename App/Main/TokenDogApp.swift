@@ -13,6 +13,7 @@ import TokenDogCore
 @main
 struct TokenDogApp: App {
     @NSApplicationDelegateAdaptor(ResidentAppDelegate.self) private var delegate
+    @AppStorage("islandShape", store: DemoMode.defaults) private var islandShape = IslandShape.automatic
     @StateObject private var store = DesktopStore()
     @Environment(\.openWindow) private var openWindow
     init() {
@@ -31,6 +32,7 @@ struct TokenDogApp: App {
             .onChange(of: store.hideDockIcon, initial: true) { _, hide in
                 NSApp.setActivationPolicy(hide ? .accessory : .regular)
             }
+            .onChange(of: islandShape, initial: true) { store.island.setShape(islandShape) }
             .onChange(of: store.islandEnabled, initial: true) {
                 store.island.configure(enabled: store.islandEnabled, store: store) {
                     store.page = .dashboard

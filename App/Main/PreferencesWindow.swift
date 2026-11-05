@@ -8,6 +8,7 @@ struct PreferencesWindow: View {
     @AppStorage("menuShowsTokens", store: DemoMode.defaults) private var menuNumbers = true
     @AppStorage("islandLeftMetric", store: DemoMode.defaults) private var leftMetric = IslandMetric.today
     @AppStorage("islandRightMetric", store: DemoMode.defaults) private var rightMetric = IslandMetric.cost
+    @AppStorage("islandShape", store: DemoMode.defaults) private var islandShape = IslandShape.automatic
     @State private var editingPrices = false
     @State private var enabledLogin = false
     @State private var loginInfo: String?
@@ -63,6 +64,7 @@ struct PreferencesWindow: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Toggle("显示灵动岛", isOn: $store.islandEnabled)
                         if store.islandEnabled {
+                            Picker("形状", selection: $islandShape) { ForEach(IslandShape.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
                             Picker("左侧", selection: $leftMetric) { ForEach(IslandMetric.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
                             Picker("右侧", selection: $rightMetric) { ForEach(IslandMetric.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
                         }

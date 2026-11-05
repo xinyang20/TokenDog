@@ -1,0 +1,25 @@
+import SwiftUI
+import XCTest
+import TokenDogCore
+@testable import TokenDog
+
+@MainActor final class SourceColorTests: XCTestCase {
+    func testSourcePaletteInBothAppearances() {
+        let expected: [SourceKind: [UInt32]] = [
+            .codex: [0x236EA8, 0x79BEFF], .cursor: [0x191A1D, 0xF3F3F3],
+            .devinCLI: [0x83858B, 0xC0C3C9], .devinDesktop: [0x83858B, 0xC0C3C9],
+            .dsh: [0x193765, 0x6489C1], .zcode: [0x484C54, 0x858994],
+            .openCode: [0x7952A5, 0xC3A1ED]
+        ]
+        XCTAssertEqual(Set(expected.keys), Set(SourceKind.allCases))
+        for (source, values) in expected {
+            for (index, scheme) in [ColorScheme.light, .dark].enumerated() {
+                var env = EnvironmentValues()
+                env.colorScheme = scheme
+                let rgb = Theme.toolColor(source).resolve(in: env)
+                let parts = [rgb.red, rgb.green, rgb.blue].map { UInt32(($0 * 255).rounded()) }
+                XCTAssertEqual(parts[0] << 16 | parts[1] << 8 | parts[2], values[index], source.label)
+            }
+        }
+    }
+}

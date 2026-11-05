@@ -12,10 +12,25 @@ final class IslandPanelTests: XCTestCase {
     let open = IslandLayout(screen: screen, topInset: 0, left: nil, right: nil, expanded: true)
     XCTAssertEqual(plain.frame, open.frame)
     XCTAssertEqual(plain.frame.midX, screen.midX)
-    XCTAssertEqual(plain.frame.maxY, screen.maxY)
+    XCTAssertEqual(plain.frame.maxY, screen.maxY - 6)
+    XCTAssertEqual(plain.gap, 0)
+    XCTAssertTrue(plain.pill)
     XCTAssertLessThan(plain.visibleRect.width, open.visibleRect.width)
     XCTAssertLessThan(plain.visibleRect.height, open.visibleRect.height)
     XCTAssertFalse(plain.visibleRect.contains(CGPoint(x: open.visibleRect.midX, y: 10)))
+  }
+
+  func testActiveScreenFollowsFrontWindowAndSpaceMode() {
+    let screens = [CGRect(x: 0, y: 0, width: 1000, height: 700), CGRect(x: -900, y: 0, width: 900, height: 600)]
+    let front = CGRect(x: -800, y: 50, width: 1000, height: 400)
+    XCTAssertEqual(IslandDisplaySelection.index(screens: screens, separateSpaces: true, frontWindow: front, fallback: 0), 1)
+    XCTAssertEqual(IslandDisplaySelection.index(screens: screens, separateSpaces: false, frontWindow: front, fallback: 1), 0)
+    XCTAssertEqual(IslandDisplaySelection.index(screens: screens, separateSpaces: true, frontWindow: nil, fallback: 1), 1)
+    XCTAssertEqual(IslandDisplaySelection.index(screens: [screens[0]], separateSpaces: true, frontWindow: nil, fallback: 1), 0)
+    let pill = IslandLayout(screen: screens[0], topInset: 32, left: screens[0], right: screens[0], expanded: false, shape: .pill, menuInset: 34)
+    XCTAssertEqual(pill.frame.maxY, screens[0].maxY - 40)
+    XCTAssertEqual(pill.barHeight, 32)
+    XCTAssertFalse(IslandLayout(screen: screens[0], topInset: 0, left: nil, right: nil, expanded: false, shape: .notch).pill)
   }
 
   func testNotchOnSecondaryDisplayUsesActualSafeAreas() {

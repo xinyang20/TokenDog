@@ -30,6 +30,7 @@ enum DemoMode {
             (.codex, "gpt-5.6-sol", "openai"), (.dsh, "deepseek-flash", "deepseek"),
             (.zcode, "glm-5.3", "account:bigmodel-individual-coding-plan"),
             (.openCode, "实验模型", "opencode-go"), (.codex, "gpt-6.1-sol", "openai"),
+            (.cursor, "composer-2", "cursor"), (.devinCLI, "swe", "devin"), (.devinDesktop, "swe", "devin"),
         ]
         var events: [UsageEvent] = [], sessions: [SessionMetadata] = []
         for day in 0..<365 {

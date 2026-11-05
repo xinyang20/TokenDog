@@ -33,9 +33,9 @@ struct IslandContent: View {
       .frame(width: layout.visibleRect.width, height: layout.visibleRect.height, alignment: .top)
       .foregroundStyle(.white)
       .background(LinearGradient(colors: [.black, Color(red: 0.065, green: 0.094, blue: 0.086)],
-                                 startPoint: .top, endPoint: .bottom), in: IslandContour())
-      .overlay { IslandContour().stroke(Color.white.opacity(controller.expanded ? 0.16 : 0.04), lineWidth: 1) }
-      .clipShape(IslandContour()).contentShape(IslandContour())
+                                 startPoint: .top, endPoint: .bottom), in: IslandContour(pill: layout.pill))
+      .overlay { IslandContour(pill: layout.pill).stroke(Color.white.opacity(controller.expanded ? 0.16 : 0.04), lineWidth: 1) }
+      .clipShape(IslandContour(pill: layout.pill)).contentShape(IslandContour(pill: layout.pill))
       .environment(\.colorScheme, .dark)
       .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: controller.expanded)
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

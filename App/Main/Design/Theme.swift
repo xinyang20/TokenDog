@@ -40,15 +40,17 @@ enum Theme {
     static let mono = Font.system(size: 11, design: .monospaced)
     static let animation = Animation.easeOut(duration: 0.16)
 
+    // Vendor colors remain stable when the application theme changes.
+    static let reservedAnthropicColor = color(0xAD5329, 0xF3A377)
     static func toolColor(_ source: SourceKind?) -> Color {
-        guard let source else { return muted }
         switch source {
-        case .codex: return colors[0]
-        case .dsh: return colors[1]
-        case .devinCLI, .devinDesktop: return colors[2]
-        case .openCode: return colors[3]
-        case .zcode: return colors[4]
-        case .cursor: return colors[5]
+        case .codex: color(0x236EA8, 0x79BEFF)
+        case .dsh: color(0x193765, 0x6489C1)
+        case .devinCLI, .devinDesktop: color(0x83858B, 0xC0C3C9)
+        case .openCode: color(0x7952A5, 0xC3A1ED)
+        case .zcode: color(0x484C54, 0x858994)
+        case .cursor: color(0x191A1D, 0xF3F3F3)
+        case nil: muted
         }
     }
     static func symbol(_ source: SourceKind?) -> String {
@@ -284,12 +286,12 @@ struct ProviderTile: View {
     let key: String
     private var appearance: (String, Color) {
         switch key {
-        case "codex": ("terminal", Theme.colors[0])
-        case "cursor": ("cursorarrow", Theme.colors[5])
-        case "go": ("chevron.left.forwardslash.chevron.right", Theme.colors[3])
-        case "deepSeek": ("waveform", Theme.colors[1])
-        case "devin": ("command", Theme.colors[2])
-        default: ("cube.transparent", Theme.colors[4])
+        case "codex": ("terminal", Theme.toolColor(.codex))
+        case "cursor": ("cursorarrow", Theme.toolColor(.cursor))
+        case "go": ("chevron.left.forwardslash.chevron.right", Theme.toolColor(.openCode))
+        case "deepSeek": ("waveform", Theme.toolColor(.dsh))
+        case "devin": ("command", Theme.toolColor(.devinCLI))
+        default: ("cube.transparent", Theme.toolColor(.zcode))
         }
     }
     var body: some View {
