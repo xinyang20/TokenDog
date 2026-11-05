@@ -183,6 +183,56 @@ struct PricingRevisionTests {
     #expect(quote("cursor-grok-4.6-medium", input: 1_000_000, read: 0, output: 0)?.amount == 2)
     #expect(quote("grok-bot-default", input: 1_000, read: 0, output: 0) == nil)
   }
+
+  @Test func namedHarnessRatesRemainVisibleWhenTheRequestIsUnpriceable() throws {
+    let date = try instant("2026-11-05T12:00:00Z")
+    func event(_ model: String, _ source: SourceKind, _ provider: String, read: Int?, write: Int? = nil, total: Int? = nil) -> UsageEvent {
+      UsageEvent(id: "e", source: source, sessionID: "s", model: model, provider: provider,
+        timestamp: date, input: 800, output: 200, cacheRead: read, cacheWrite: write, reportedTotal: total)
+    }
+    let gemini = "gemini-2.5-flash"
+    #expect(PriceBook.rates(model: gemini, asOf: date, provider: "cursor")?.inputPerMillion == Decimal(string: "0.30"))
+    #expect(PriceBook.valuation(event(gemini, .cursor, "cursor", read: nil)).reason == "缺缓存读取计数")
+    #expect(PriceBook.estimate(event(gemini, .cursor, "cursor", read: nil, total: 1000)) != nil)
+    #expect(PriceBook.estimate(event(gemini, .cursor, "cursor", read: nil, total: 1100)) == nil)
+    #expect(PriceBook.rates(model: "composer-2.5", asOf: date, provider: "cursor")?.outputPerMillion == Decimal(string: "2.5"))
+    #expect(PriceBook.rates(model: "composer-2.5-fast", asOf: date, provider: "cursor")?.outputPerMillion == 15)
+    #expect(PriceBook.rates(model: "gpt-5.4-medium", asOf: date, provider: "cursor")?.inputPerMillion == Decimal(string: "2.5"))
+    #expect(PriceBook.rates(model: "gpt-6-astra-medium", asOf: date, provider: "devin")?.outputPerMillion == 50)
+    #expect(PriceBook.rates(model: "gpt-6-sol-medium", asOf: date, provider: "devin")?.outputPerMillion == 10)
+    #expect(PriceBook.valuation(event("gpt-6-astra-medium", .devinCLI, "devin", read: 20, write: 100)).estimate == nil)
+    #expect(PriceBook.valuation(event("gpt-6-sol-medium", .devinCLI, "devin", read: 20)).reason == "缺缓存写入计数")
+    #expect(PriceBook.estimate(event("gpt-6-sol-medium", .devinCLI, "devin", read: 20, total: 1020)) != nil)
+    #expect(PriceBook.rates(model: "gpt-6-astra-medium", asOf: date, provider: "unrelated") == nil)
+    #expect(PriceBook.estimate(event("minimax-m3.1-flash-free", .openCode, "opencode-go", read: 80))?.amount == 0)
+    #expect(PriceBook.estimate(event("minimax-m3.1-flash-free", .openCode, "other", read: 80)) == nil)
+  }
+
+  @Test func modelRatesUseEachObservedProviderWithinTheSelectedRange() throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let date = try instant("2026-11-05T12:00:00Z")
+    let ledger = try UsageLedger(url: dir.appending(path: "scope.sqlite"))
+    let model = "claude-sonnet-5-5-high"
+    let csv = dir.appending(path: "usage.csv")
+    try "Date,Model,Input (w/o Cache Write),Output Tokens,Cache Read,Input (w/ Cache Write),Total Tokens\n2026-11-05T12:00:00Z,\(model),100,100,0,20,220\n"
+      .write(to: csv, atomically: true, encoding: .utf8)
+    try ledger.upsert(CursorReader.read(csv), fileKey: "cursor:" + csv.path, stamp: "1")
+    try ledger.upsert([
+      UsageEvent(id: "b", source: .devinCLI, sessionID: "s", model: model, provider: "devin", timestamp: date,
+        input: 100, output: 100, cacheRead: 0, cacheWrite: 20),
+      UsageEvent(id: "c", source: .openCode, sessionID: "s", model: model, provider: "archived", timestamp: date.addingTimeInterval(-5000))
+    ])
+    var filter = LedgerFilter()
+    filter.interval = DateInterval(start: date.addingTimeInterval(-60), end: date.addingTimeInterval(60))
+    let lanes = try #require(ledger.modelRateRoutes(filter)[model])
+    #expect(lanes.map(\.provider) == ["cursor", "devin"])
+    let quotes = lanes.compactMap { PriceBook.rates(model: model, asOf: $0.lastActive!, provider: $0.provider, source: $0.source) }
+    #expect(quotes.count == 2 && quotes.allSatisfy { $0.inputPerMillion == 2 })
+    #expect(quotes.first?.cacheWritePerMillion == Decimal(string: "2.5") && quotes.last?.cacheWritePerMillion == nil)
+    #expect(try ledger.totals(filter).pricedEvents == 1)
+    #expect(try ledger.groups(.model, filter: filter).first?.unpricedReasons["缺适用的缓存写入单价或时长"] == 220)
+  }
 }
 
 final class PackagePriceStoreIsolation: XCTestCase {

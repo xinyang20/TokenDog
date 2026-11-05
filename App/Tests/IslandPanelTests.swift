@@ -1,4 +1,6 @@
 import AppKit
+import TokenDogCore
+import Vision
 import XCTest
 
 @testable import TokenDog
@@ -57,5 +59,84 @@ final class IslandPanelTests: XCTestCase {
     XCTAssertTrue(island.expanded)
     XCTAssertFalse(panel.ignoresMouseEvents)
     XCTAssertEqual(panel.frame, frame)
+  }
+}
+
+extension IslandPanelTests {
+  func testWingsRespectOffCenterNotchAndSmallScreen() {
+    let screen = CGRect(x: 820, y: -80, width: 420, height: 300)
+    let left = CGRect(x: 820, y: 188, width: 70, height: 32)
+    let right = CGRect(x: 1010, y: 188, width: 230, height: 32)
+    for open in [false, true] {
+      let shape = IslandLayout(screen: screen, topInset: 32, left: left, right: right,
+                               expanded: open, preferredWing: 150, bodyHeight: 370)
+      XCTAssertTrue(screen.contains(shape.frame))
+      XCTAssertEqual(shape.frame.minX + shape.visibleRect.minX + shape.leftWing + shape.gap / 2,
+                     (left.maxX + right.minX) / 2)
+      XCTAssertEqual(shape.leftWing + shape.gap + shape.rightWing, shape.visibleRect.width)
+      XCTAssertLessThanOrEqual(shape.visibleRect.height, shape.frame.height)
+    }
+  }
+
+  @MainActor
+  func testEntireCostRemainsVisibleInBothHeaders() async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let url = folder.appending(path: "synthetic.sqlite")
+    let ledger = try UsageLedger(url: url)
+    try ledger.upsert([UsageEvent(id: "large", source: .codex, sessionID: "synthetic", model: "gpt-5.3-codex",
+                                  provider: "openai", timestamp: .now, input: 0, output: 87_535_714,
+                                  cacheRead: 0, cacheWrite: 0)])
+    let service = try TokenDogService(databaseURL: url)
+    removeFixture(folder, after: service)
+    let store = DesktopStore()
+    try await store.useDemonstrationService(service)
+    let cost = store.query.compact.today.costText
+    XCTAssertEqual(store.query.compact.today.usd, 1225.5, accuracy: 0.01)
+    let defaults = DemoMode.defaults
+    let previous = defaults.object(forKey: "islandRightMetric")
+    defaults.set(IslandMetric.cost.rawValue, forKey: "islandRightMetric")
+    defer { defaults.set(previous, forKey: "islandRightMetric") }
+    var pointer = CGPoint(x: -10000, y: -10000)
+    let island = IslandController(pointerLocation: { pointer })
+    let previousWindows = Set(NSApp.windows.map(ObjectIdentifier.init))
+    island.configure(enabled: true, store: store, quotas: QuotaCenter(demoState: .ready), onOpen: {})
+    defer { island.configure(enabled: false, store: store, onOpen: {}) }
+    let panel = try XCTUnwrap(NSApp.windows.first {
+      $0.identifier?.rawValue == "TokenDog.Island" && !previousWindows.contains(ObjectIdentifier($0))
+    })
+    guard panel.isVisible else { throw XCTSkip("全屏空间隐藏面板") }
+    let host = try XCTUnwrap(panel.contentView)
+    for expanded in [false, true] {
+      if expanded {
+        pointer = CGPoint(x: panel.frame.midX, y: panel.frame.maxY - 7)
+        island.pointerChanged()
+      }
+      try await Task.sleep(for: .milliseconds(300))
+      XCTAssertEqual(island.expanded, expanded)
+      let geometry = try XCTUnwrap(island.layout)
+      let surface = geometry.visibleRect
+      let wing = CGRect(x: surface.maxX - geometry.rightWing, y: surface.maxY - geometry.barHeight,
+                        width: geometry.rightWing, height: geometry.barHeight)
+      let rect = host.isFlipped ? NSRect(x: wing.minX, y: host.bounds.height - wing.maxY,
+                                         width: wing.width, height: wing.height) : wing
+      host.layoutSubtreeIfNeeded()
+      let surfaceRect = host.isFlipped ? NSRect(x: surface.minX, y: host.bounds.height - surface.maxY,
+                                                width: surface.width, height: surface.height) : surface
+      let full = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: surfaceRect))
+      host.cacheDisplay(in: surfaceRect, to: full)
+      let screenshot = NSImage(size: surface.size)
+      screenshot.addRepresentation(full)
+      let attachment = XCTAttachment(image: screenshot)
+      attachment.name = expanded ? "island-expanded-cost" : "island-collapsed-cost"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+      let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: rect))
+      host.cacheDisplay(in: rect, to: bitmap)
+      let request = VNRecognizeTextRequest()
+      request.recognitionLevel = .accurate
+      try VNImageRequestHandler(cgImage: XCTUnwrap(bitmap.cgImage)).perform([request])
+      let labels = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+      XCTAssertTrue(labels.joined().replacingOccurrences(of: " ", with: "").contains(cost), "右侧金额不完整：\(labels)")
+    }
   }
 }

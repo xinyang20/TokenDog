@@ -5,7 +5,7 @@ import XCTest
 @testable import TokenDog
 
 @MainActor final class PresentationStateTests: XCTestCase {
-    func testAllFivePagesHaveLoadingEmptyAndFailureStates() async throws {
+    func testWorkspacePagesHaveLoadingEmptyAndFailureStates() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "TokenDog-presentation-\(UUID())")
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let service = try TokenDogService(databaseURL: root.appending(path: "synthetic.sqlite"))
@@ -16,7 +16,7 @@ import XCTest
             let quotas = QuotaCenter(demoState: DemoMode.State(rawValue: phase.rawValue))
             for page in Page.allCases {
                 store.page = page
-                let name = ["dashboard","projects","sessions","models","quota"][Page.allCases.firstIndex(of: page)!]
+                let name = String(describing: page)
                 try await capture(MainWindow(store: store, quotaCenter: quotas), name: "\(phase.rawValue)-\(name)")
             }
         }

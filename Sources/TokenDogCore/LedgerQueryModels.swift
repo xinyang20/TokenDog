@@ -20,12 +20,31 @@ public struct LedgerFilter: Equatable, Sendable {
   }
 }
 
-public enum LedgerBucket: Sendable { case hour, day, month }
+public enum LedgerBucket: Sendable {
+  case hour, day, month
+
+  public func period(containing date: Date, calendar: Calendar) -> DateInterval? {
+    let component: Calendar.Component = switch self {
+    case .hour: .hour
+    case .day: .day
+    case .month: .month
+    }
+    guard let period = calendar.dateInterval(of: component, for: date) else { return nil }
+    // A half-hour clock change can split a civil hour. The axis and ledger use the same boundaries.
+    guard self == .hour,
+      let transition = calendar.timeZone.nextDaylightSavingTimeTransition(after: period.start),
+      transition < period.end, transition > period.start
+    else { return period }
+    return date < transition
+      ? DateInterval(start: period.start, end: transition)
+      : DateInterval(start: transition, end: period.end)
+  }
+}
 public enum LedgerDimension: String, CaseIterable, Sendable {
   case source, project, model, provider
 }
 
-public struct LedgerTotals: Sendable {
+public struct LedgerTotals: Equatable, Sendable {
   public var events = 0, known = 0, tokens = 0
   public var input = 0, output = 0, cacheRead = 0, cacheWrite = 0, reasoning = 0
   public var usd: Double = 0, cny: Double = 0
@@ -43,7 +62,13 @@ public struct LedgerSeriesPoint: Sendable {
   public let key: String
   public let totals: LedgerTotals
 }
-public struct LedgerGroup: Sendable {
+
+public struct ModelRateRoute: Sendable {
+  public let source: SourceKind
+  public let provider: String?
+  public let lastActive: Date?
+}
+public struct LedgerGroup: Equatable, Sendable {
   public let displayName: String
   public let key: String
   public let totals: LedgerTotals

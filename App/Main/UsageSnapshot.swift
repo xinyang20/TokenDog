@@ -25,7 +25,6 @@ enum Bucket: String, CaseIterable {
 
 struct UsageFilter: Equatable {
     var preset = DatePreset.month
-    var bucket = Bucket.day
     var source: SourceKind?
     var model: String?
     var billingChannel: String?
@@ -34,6 +33,12 @@ struct UsageFilter: Equatable {
     var start = Date()
     var end = Date()
     var focusedDate: DateInterval?
+
+    func summaryBucket(now: Date) -> LedgerBucket {
+        guard let range = interval(now: now, calendar: .current) else { return .month }
+        if range.duration <= 25 * 3600 { return .hour }
+        return range.duration > 90 * 86400 ? .month : .day
+    }
 
     func interval(now: Date, calendar: Calendar) -> DateInterval? {
         if let focusedDate { return focusedDate }

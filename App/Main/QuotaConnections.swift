@@ -45,6 +45,7 @@ struct QuotaConnectionSheet: View {
     @State private var key = ""
     @State private var org = ""
     @State private var issue: String?
+    @State private var saving = false
     private var steps: [String] {
         switch provider {
         case .devin: [
@@ -83,15 +84,25 @@ struct QuotaConnectionSheet: View {
                 }
                 if center.hasStoredConfiguration(provider) {
                     Button("移除凭据", role: .destructive) {
-                        do { try center.forget(provider); dismiss() } catch { issue = "无法更改钥匙串，请解锁后重试。" }
+                        updateCredential { try await center.forget(provider) }
                     }
                 }
                 Spacer(); Button("关闭") { dismiss() }
                 Button("连接并查询") {
-                    do { try center.configure(provider, key: key, org: org); key = ""; dismiss() }
-                    catch { issue = "连接设置未保存。请核对输入格式并检查钥匙串权限。" }
+                    updateCredential { try await center.configure(provider, key: key, org: org) }
                 }.buttonStyle(.borderedProminent).disabled(key.isEmpty || validation != nil || center.demoState != nil)
             }
         }.textFieldStyle(.roundedBorder).padding(24).frame(width: 510).tint(Theme.accent)
+            .disabled(saving).interactiveDismissDisabled(saving)
+    }
+
+    private func updateCredential(_ action: @escaping @MainActor () async throws -> Void) {
+        guard !saving else { return }
+        saving = true
+        Task {
+            defer { saving = false }
+            do { try await action(); key = ""; dismiss() }
+            catch { issue = "无法更改连接设置，请核对输入并检查钥匙串权限。" }
+        }
     }
 }

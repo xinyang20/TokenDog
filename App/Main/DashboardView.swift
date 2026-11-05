@@ -6,6 +6,7 @@ struct DashboardView: View {
     @ObservedObject var store: DesktopStore
     @ObservedObject private var query: ViewQueries
     @State private var dollars = false
+    @State private var trendRange = TrendRange()
     init(store: DesktopStore) {
         self.store = store
         query = store.query
@@ -25,6 +26,8 @@ struct DashboardView: View {
                     QueryNotice(phase: query.phase, retry: retry)
                 } else if let data = query.dashboard {
                     UsageSummaryBanner(data: data)
+                }
+                if query.dashboard != nil && (query.phase == .ready || query.phase == .empty) {
                     Card {
                         VStack(alignment: .leading, spacing: 13) {
                             HStack {
@@ -36,41 +39,28 @@ struct DashboardView: View {
                                 data: query.daily, dollars: dollars, selected: store.filter.focusedDate?.start
                             ) { day in
                                 store.filter.focusedDate = Calendar.current.dateInterval(of: .day, for: day)
-                                store.filter.bucket = .hour
+                                trendRange = TrendRange(bucket: .hour, focus: store.filter.focusedDate)
                             }
                         }
                     }
-                    Card {
-                        VStack(spacing: 12) {
-                            HStack {
-                                SectionHeading(title: "用量趋势", detail: "按\(store.filter.bucket.rawValue)汇总")
-                                Spacer()
-                                SegmentStrip(options: [LedgerDimension.source, .model], value: $query.stackBy) { $0 == .source ? "工具" : "模型" }
-                                .onChange(of: query.stackBy) { _, _ in retry() }
-                                SegmentStrip(options: Bucket.allCases, value: $store.filter.bucket) { $0.rawValue }
-                            }
-                            StackedTrend(
-                                points: query.stacks, bucket: store.filter.bucket, by: query.stackBy,
-                                dollars: dollars
-                            ) { date in
-                                store.filter.focusedDate = Calendar.current.dateInterval(
-                                    of: store.filter.bucket.component, for: date)
-                                if store.filter.bucket == .month {
-                                    store.filter.bucket = .day
-                                } else if store.filter.bucket == .day {
-                                    store.filter.bucket = .hour
-                                }
-                            }
-                        }
+                    UsageTrendCard(service: store.queryService, filter: store.filter, revision: store.revision,
+                                   dollars: dollars, range: $trendRange) { hour in
+                        store.filter.focusedDate = hour
+                        store.selectedSession = nil
+                        store.page = .sessions
                     }
+                }
+                if query.phase == .ready, let data = query.dashboard {
                     LazyVGrid(
                         columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 2), spacing: 12
                     ) {
                         DistributionCard(
                             title: "项目分布", groups: data.projects, dimension: .project, total: data.totals.tokens
                         ) { row in
-                            store.selectedProject = row.key
-                            store.page = .projects
+                            store.filter.project = row.key
+                            store.selectedProject = nil
+                            store.selectedSession = nil
+                            store.page = .sessions
                         }
                         DistributionCard(
                             title: "模型分布", groups: data.models, dimension: .model, total: data.totals.tokens

@@ -26,7 +26,7 @@ extension XCTestCase {
 }
 
 @MainActor final class WorkspaceAppearanceTests: XCTestCase {
-    func testFivePagesSettingsMenuAndIslandInBothAppearances() async throws {
+    func testWorkspaceSettingsMenuAndIslandInBothAppearances() async throws {
         let previousPaths = DemoMode.defaults.object(forKey: "sourcePaths")
         let paths = Dictionary(uniqueKeysWithValues: SourceKind.allCases.map { ($0.rawValue, "/Demo/sources/" + $0.rawValue) })
         DemoMode.defaults.set(paths, forKey: "sourcePaths")
@@ -39,10 +39,10 @@ extension XCTestCase {
         let quotas = QuotaCenter(demoState: .ready)
         for dark in [false, true] {
             let mode = dark ? "dark" : "light"
-            for (index,page) in Page.allCases.enumerated() {
+            for page in Page.allCases {
                 store.page = page
-                if page == .projects { store.selectedProject = store.query.dashboard?.projects.first?.key }
-                try await capture(MainWindow(store: store, quotaCenter: quotas), name: mode + "-" + ["dashboard","projects","sessions","models","quota"][index],
+
+                try await capture(MainWindow(store: store, quotaCenter: quotas), name: mode + "-" + String(describing: page),
                     size: CGSize(width: 1180,height: 800), dark: dark)
             }
             try await capture(PreferencesWindow(store: store), name: mode + "-settings", size: nil, dark: dark)

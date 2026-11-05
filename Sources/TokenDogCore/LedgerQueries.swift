@@ -8,8 +8,9 @@ private struct Selection {
     clauses.append("(" + sql + ")")
     parameters += values
   }
-  init(_ filter: LedgerFilter, timeColumn: String? = nil) {
+  init(_ filter: LedgerFilter, timeColumn: String? = nil, session: (SourceKind, String)? = nil) {
     if let source = filter.source { predicate("source=?", .text(source.rawValue)) }
+    if let session { predicate("source=? AND session_id=?", .text(session.0.rawValue), .text(session.1)) }
     if let project = filter.project { predicate("project_key=?", .text(project)) }
     if let model = filter.model { predicate("model_key=?", .text(model)) }
     if let channel = filter.provider { predicate("channel=?", .text(channel)) }
@@ -25,8 +26,8 @@ private struct Selection {
 private struct Slices {
   let sql: String
   let parameters: [SQLiteValue]
-  init(_ filter: LedgerFilter) {
-    var selected = Selection(filter)
+  init(_ filter: LedgerFilter, session: (SourceKind, String)? = nil) {
+    var selected = Selection(filter, session: session)
     let dims = LedgerProjection.dimensions
     let metrics = LedgerProjection.metrics
     let columns = dims + "," + metrics.map(\.0).joined(separator: ",") + ",first_at,last_at"
@@ -45,7 +46,7 @@ private struct Slices {
     // Half-hour time zones and partial-hour user ranges must not silently
     // include a complete hour. Read only the boundary requests in SQL.
     if fullStart != lo || fullEnd != hi {
-      var edge = Selection(filter, timeColumn: "event_time")
+      var edge = Selection(filter, timeColumn: "event_time", session: session)
       edge.predicate("(hour<? OR hour>=?)", .real(fullStart), .real(fullEnd))
       statements.append(
         "SELECT " + dims + ","
@@ -98,21 +99,6 @@ private func dim(_ d: LedgerDimension) -> String {
   }
 }
 
-private func civilPeriod(
-  containing date: Date, component: Calendar.Component, calendar: Calendar
-) -> DateInterval? {
-  guard let period = calendar.dateInterval(of: component, for: date) else { return nil }
-  // A 30-minute clock change can split a wall-clock hour. Foundation's nominal
-  // hour may extend across the transition and overlap the adjacent period.
-  guard component == .hour,
-    let transition = calendar.timeZone.nextDaylightSavingTimeTransition(after: period.start),
-    transition < period.end, transition > period.start
-  else { return period }
-  return date < transition
-    ? DateInterval(start: period.start, end: transition)
-    : DateInterval(start: transition, end: period.end)
-}
-
 extension UsageLedger {
   public func totals(_ filter: LedgerFilter = .init()) throws -> LedgerTotals {
     try read { try readTotals(filter) }
@@ -140,12 +126,6 @@ extension UsageLedger {
   private func seriesRanges(_ filter: LedgerFilter, bucket: LedgerBucket, timeZone: TimeZone) throws
     -> (whole: [[Double]], edges: [[Double]])
   {
-    let component: Calendar.Component =
-      switch bucket {
-      case .hour: .hour
-      case .day: .day
-      case .month: .month
-      }
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = timeZone
 
@@ -173,8 +153,7 @@ extension UsageLedger {
       let until = min(hour + 3600, filter.interval?.end.timeIntervalSince1970 ?? hour + 3600)
       while at < until {
         guard
-          let period = civilPeriod(
-            containing: Date(timeIntervalSince1970: at), component: component, calendar: calendar),
+          let period = bucket.period(containing: Date(timeIntervalSince1970: at), calendar: calendar),
           period.end.timeIntervalSince1970 > at
         else { throw DatabaseError.invalidLedger }
         let key = period.start.timeIntervalSince1970
@@ -255,10 +234,33 @@ extension UsageLedger {
   {
     try read { try readGroups(dimension, filter: filter) }
   }
-  private func readGroups(_ dimension: LedgerDimension, filter: LedgerFilter) throws
+
+  public func sessionProjects(source: SourceKind, id: String, filter: LedgerFilter = .init()) throws
     -> [LedgerGroup]
   {
-    let slices = Slices(filter)
+    try read { try readGroups(.project, filter: filter, session: (source, id)) }
+  }
+
+  // Historical provider IDs are kept in the facts; the hourly channel is only a display label.
+  // Run this query when the model page requests tariffs, outside the dashboard's startup path.
+  public func modelRateRoutes(_ filter: LedgerFilter) throws -> [String: [ModelRateRoute]] {
+    try read {
+      let selection = Selection(filter, timeColumn: "event_time")
+      let q = try readDB.statement(
+        "SELECT model_key,source,provider,max(event_time) FROM event_facts" + selection.sql
+          + " GROUP BY model_key,source,provider ORDER BY model_key,source,provider", selection.parameters)
+      var result: [String: [ModelRateRoute]] = [:]
+      while try q.next() {
+        guard let key = q.text(0), let source = q.text(1).flatMap(SourceKind.init(rawValue:)) else { continue }
+        result[key, default: []].append(ModelRateRoute(source: source, provider: q.text(2), lastActive: q.real(3).map(Date.init(timeIntervalSince1970:))))
+      }
+      return result
+    }
+  }
+  private func readGroups(_ dimension: LedgerDimension, filter: LedgerFilter, session: (SourceKind, String)? = nil) throws
+    -> [LedgerGroup]
+  {
+    let slices = Slices(filter, session: session)
     let field = dim(dimension)
     let display = dimension == .project ? "min(display_name)" : field
     // Each group reads its winning model below. Compute the ranking once for
@@ -322,17 +324,14 @@ extension UsageLedger {
     _ filter: LedgerFilter, search: String, sort: LedgerSessionSort, limit: Int, offset: Int,
     identity: (SourceKind, String)? = nil
   ) throws -> [LedgerSession] {
-    let slices = Slices(filter)
-    var predicates: [String] = []
+    let slices = Slices(filter, session: identity)
+    let searchClause: String
     var params = slices.parameters
-    if let identity {
-      predicates.append("d.source=? AND d.session_id=?")
-      params += [.text(identity.0.rawValue), .text(identity.1)]
-    }
-    if !search.isEmpty {
-      predicates.append(
-        "(instr(lower(coalesce(s.title,'')),lower(?))>0 OR instr(lower(d.display_name),lower(?))>0)"
-      )
+    if search.isEmpty {
+      searchClause = ""
+    } else {
+      // Find a folder by any matching project, but keep every project in its displayed totals.
+      searchClause = "HAVING instr(lower(coalesce(s.title,'')),lower(?))>0 OR max(instr(lower(d.display_name),lower(?)))>0"
       params += [.text(search), .text(search)]
     }
     let order =
@@ -342,7 +341,6 @@ extension UsageLedger {
       case .cost: "sum(d.usd) DESC"
       case .title: "coalesce(s.title,'') COLLATE NOCASE"
       }
-    let whereSQL = predicates.isEmpty ? "" : " WHERE " + predicates.joined(separator: " AND ")
     let q = try readDB.statement(
       """
       WITH d AS (\(slices.sql))
@@ -353,7 +351,7 @@ extension UsageLedger {
                   ELSE max(s.updated_at,max(d.last_at)) END AS last,
              s.parent_id,s.role,coalesce(s.model,nullif(min(d.model_key),'')),s.git_origin,s.git_branch,s.title_updated_at,
              \(sums("d.")) FROM d LEFT JOIN sessions s ON s.source=d.source AND s.id=d.session_id
-      \(whereSQL) GROUP BY d.source,d.session_id ORDER BY \(order),d.source,d.session_id LIMIT ? OFFSET ?
+      GROUP BY d.source,d.session_id \(searchClause) ORDER BY \(order),d.source,d.session_id LIMIT ? OFFSET ?
       """, params + [.integer(max(0, min(limit, 500))), .integer(max(0, offset))])
     var result: [LedgerSession] = []
     while try q.next() {

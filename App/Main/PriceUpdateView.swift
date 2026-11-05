@@ -18,7 +18,7 @@ struct PriceUpdateView: View {
             Picker("公开价目源", selection: $source) {
                 ForEach(PriceFeed.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.disabled(busy)
-            DatePicker("适用起始时间", selection: $since, in: ...Date(), displayedComponents: [.date, .hourAndMinute])
+            CalendarField("适用起始时间", selection: $since, latest: .now)
                 .disabled(busy)
             if let preview {
                 Text("可更新 \(preview.changes.count) 项 · 内置价优先 \(preview.protectedCount) 项")

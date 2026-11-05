@@ -146,9 +146,9 @@ final class DashboardTests: XCTestCase {
         try await store.useDemonstrationService(service)
         XCTAssertEqual(store.query.phase, .ready)
         for dark in [false, true] {
-            for page in [Page.dashboard, .projects, .sessions, .models] {
+            for page in [Page.dashboard, .sessions, .models] {
                 store.page = page
-                if page == .projects { store.selectedProject = store.query.dashboard?.projects.first?.key }
+
                 let view = screen(store, page).environment(\.colorScheme, dark ? .dark : .light)
                 let host = NSHostingView(rootView: view.frame(width: 1090, height: 790))
                 let frame = CGRect(x: 0, y: 0, width: 1090, height: 790)
@@ -168,7 +168,7 @@ final class DashboardTests: XCTestCase {
                 let attachment = XCTAttachment(image: img)
                 let name =
                     page == .dashboard
-                    ? "dashboard" : page == .projects ? "projects" : page == .sessions ? "sessions" : "models"
+                    ? "dashboard" : page == .sessions ? "sessions" : "models"
                 attachment.name = "R2-\(dark ? "dark" : "light")-\(name)"
                 attachment.lifetime = .keepAlways
                 add(attachment)
@@ -180,7 +180,6 @@ final class DashboardTests: XCTestCase {
     @MainActor @ViewBuilder private func screen(_ store: DesktopStore, _ page: Page) -> some View {
         switch page {
         case .dashboard: DashboardView(store: store)
-        case .projects: ProjectView(store: store)
         case .sessions: SessionsView(store: store)
         case .models: ModelsView(store: store)
         case .quota: EmptyView()

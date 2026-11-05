@@ -76,8 +76,8 @@ struct CursorReview: View {
         Text(csv?.lastPathComponent ?? "尚未选择").foregroundStyle(.secondary)
       }
       HStack {
-        DatePicker("开始", selection: $start)
-        DatePicker("结束（不含）", selection: $end)
+        CalendarField("开始", selection: $start)
+        CalendarField("结束（不含）", selection: $end)
       }
       if let message { Text(message).foregroundStyle(.secondary) }
       HStack {

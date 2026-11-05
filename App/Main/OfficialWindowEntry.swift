@@ -94,7 +94,7 @@ struct OfficialWindowEntry: View {
                         ForEach(SubscriptionCycle.allCases, id: \.self) { Text($0.windowTitle).tag($0) }
                     }
                     TextField("官网窗口名称", text: $draft.label, prompt: Text("例如每周额度或指定模型额度"))
-                    DatePicker("观测时间", selection: $draft.observed, in: ...Date.now)
+                    CalendarField("观测时间", selection: $draft.observed, latest: .now)
                     boundary("已知起始时间", selection: $draft.start, initial: draft.observed.addingTimeInterval(-3600))
                     boundary("已知重置时间", selection: $draft.end, initial: draft.observed.addingTimeInterval(3600))
                 }
@@ -123,7 +123,7 @@ struct OfficialWindowEntry: View {
             Toggle(name, isOn: Binding(get: { selection.wrappedValue != nil },
                 set: { selection.wrappedValue = $0 ? initial : nil }))
             if selection.wrappedValue != nil {
-                DatePicker(name, selection: Binding(get: { selection.wrappedValue ?? initial }, set: { selection.wrappedValue = $0 })).labelsHidden()
+                CalendarField(name, selection: Binding(get: { selection.wrappedValue ?? initial }, set: { selection.wrappedValue = $0 }), showsLabel: false)
             }
         }
     }

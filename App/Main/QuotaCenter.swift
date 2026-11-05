@@ -1,8 +1,9 @@
 import SwiftUI
 import Security
+import LocalAuthentication
 import TokenDogCore
 
-private struct Login: Codable {
+struct Login: Codable, Sendable {
     let key: String
     let organization: String
 }
@@ -32,22 +33,27 @@ struct QuotaProblem: Equatable {
         } else if error is URLError {
             (label, action) = ("网络不可用", "请检查网络连接，然后点击「立即刷新」。")
         } else if (error as NSError).domain == NSOSStatusErrorDomain {
-            (label, action) = ("钥匙串不可读", "请解锁钥匙串并允许 TokenDog 读取此凭据，再重试。")
+            if (error as NSError).code == Int(errSecInteractionNotAllowed) {
+                (label, action) = ("钥匙串需要授权", "解锁钥匙串后，点「立即刷新」以允许本次读取。")
+            } else {
+                (label, action) = ("钥匙串不可读", "请解锁钥匙串并允许 TokenDog 读取此凭据，再重试。")
+            }
         } else {
             (label, action) = ("快照不可用", "未能读取或保存本次快照。请检查本机存储空间和数据目录权限，再刷新。")
         }
     }
 }
 
-private enum Vault {
-    static func query(_ provider: QuotaProvider) -> [String: Any] {
+actor QuotaVault {
+    static let shared = QuotaVault()
+    private static func query(_ provider: QuotaProvider) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "TokenDog.quota",
          kSecAttrAccount as String: provider.rawValue]
     }
 
-    static func save(_ login: Login, for provider: QuotaProvider) throws {
+    func save(_ login: Login, for provider: QuotaProvider) throws {
         let data = try JSONEncoder().encode(login)
-        let selector = query(provider)
+        let selector = Self.query(provider)
         let changes = [kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly] as [String : Any]
         var status = SecItemUpdate(selector as CFDictionary, changes as CFDictionary)
         if status == errSecItemNotFound {
@@ -56,9 +62,29 @@ private enum Vault {
         guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
 
-    static func load(_ provider: QuotaProvider) throws -> Login {
+    static func readQuery(_ provider: QuotaProvider, allowCredentialPrompt: Bool) -> [String: Any] {
         var selector = query(provider)
         selector[kSecReturnData as String] = true
+        let context = LAContext()
+        context.interactionNotAllowed = !allowCredentialPrompt
+        selector[kSecUseAuthenticationContext as String] = context
+        return selector
+    }
+
+    func load(_ provider: QuotaProvider, allowCredentialPrompt: Bool) throws -> Login {
+        let selector = Self.readQuery(provider, allowCredentialPrompt: allowCredentialPrompt)
+        // Legacy login-keychain ACLs can prompt independently of LAContext. Serialize the
+        // process-local legacy flag with this vault's writes, and always restore its prior value.
+        var previous: DarwinBoolean = false
+        if !allowCredentialPrompt {
+            guard SecKeychainGetUserInteractionAllowed(&previous) == errSecSuccess,
+                  SecKeychainSetUserInteractionAllowed(false) == errSecSuccess else {
+                throw NSError(domain: NSOSStatusErrorDomain, code: Int(errSecInteractionNotAllowed))
+            }
+        }
+        defer {
+            if !allowCredentialPrompt { _ = SecKeychainSetUserInteractionAllowed(previous.boolValue) }
+        }
         var result: CFTypeRef?
         let status = SecItemCopyMatching(selector as CFDictionary, &result)
         if status == errSecItemNotFound { throw QuotaFailure.credential }
@@ -66,14 +92,32 @@ private enum Vault {
         return try JSONDecoder().decode(Login.self, from: data)
     }
 
-    static func remove(_ provider: QuotaProvider) throws {
-        let status = SecItemDelete(query(provider) as CFDictionary)
+    func remove(_ provider: QuotaProvider) throws {
+        let status = SecItemDelete(Self.query(provider) as CFDictionary)
         guard [errSecSuccess, errSecItemNotFound].contains(status) else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
 }
 
 @MainActor
 final class QuotaCenter: ObservableObject {
+    static let providerKeys = ["codex", "cursor"] + QuotaProvider.allCases.map(\.rawValue)
+    private let visibilityDefaults: UserDefaults?
+    @Published private(set) var hiddenQuotaItems: Set<String> {
+        didSet { visibilityDefaults?.set(hiddenQuotaItems.sorted(), forKey: "quota.hiddenItems") }
+    }
+
+    func isVisible(_ provider: String, line: String? = nil) -> Bool {
+        !hiddenQuotaItems.contains(visibilityKey(provider, line))
+    }
+
+    func setVisible(_ visible: Bool, provider: String, line: String? = nil) {
+        let key = visibilityKey(provider, line)
+        if visible { hiddenQuotaItems.remove(key) } else { hiddenQuotaItems.insert(key) }
+    }
+
+    private func visibilityKey(_ provider: String, _ line: String?) -> String {
+        line.map { provider + "/" + $0 } ?? provider
+    }
     static let shared = QuotaCenter(demoState: DemoMode.isEnabled ? DemoMode.state :
         (ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil ? .empty : nil))
     let demoState: DemoMode.State?
@@ -108,6 +152,7 @@ final class QuotaCenter: ObservableObject {
     private var retryAfter: [QuotaProvider: Date] = [:]
     private var scopes: [String: String]
     private var timer: Task<Void, Never>?
+    @Published private(set) var nextRefreshAt: Date?
     private var resetTask: Task<Void, Never>?
     private var started = false
     private let folder: URL
@@ -126,8 +171,11 @@ final class QuotaCenter: ObservableObject {
     private var activeCodexRoot: String?
     private var activeCodexScope: String?
 
-    init(demoState: DemoMode.State? = nil, historyDirectory: URL? = nil) {
+    init(demoState: DemoMode.State? = nil, historyDirectory: URL? = nil, visibilityDefaults: UserDefaults? = nil) {
         self.demoState = demoState
+        let displayStore = visibilityDefaults ?? (demoState == nil ? .standard : nil)
+        self.visibilityDefaults = displayStore
+        hiddenQuotaItems = Set(displayStore?.stringArray(forKey: "quota.hiddenItems") ?? [])
         self.folder = historyDirectory ?? URL.applicationSupportDirectory.appending(path: "TokenDog/quotas")
         self.usesDiskHistory = demoState == nil || historyDirectory != nil
         if let demoState {
@@ -297,25 +345,27 @@ final class QuotaCenter: ObservableObject {
         started = true
         schedule()
         scheduleResetDisplay()
-        if minutes > 0 { refreshAll() }
+        if minutes > 0 { refreshAll(allowCredentialPrompt: false) }
     }
 
     private func schedule() {
         timer?.cancel()
+        nextRefreshAt = nil
         guard started, [5, 15, 30].contains(minutes) else { return }
         let interval = minutes
         timer = Task { [weak self] in
             while !Task.isCancelled {
+                self?.nextRefreshAt = Date.now.addingTimeInterval(Double(interval * 60))
                 do { try await Task.sleep(for: .seconds(interval * 60)) } catch { return }
-                self?.refreshAll()
+                self?.refreshAll(allowCredentialPrompt: false)
             }
         }
     }
 
-    func configure(_ provider: QuotaProvider, key: String, org: String) throws {
+    func configure(_ provider: QuotaProvider, key: String, org: String) async throws {
         guard demoState == nil else { throw QuotaFailure.unavailable }
         let parsed = try QuotaClient.normalizedKey(key, for: provider)
-        try Vault.save(Login(key: parsed, organization: org), for: provider)
+        try await QuotaVault.shared.save(Login(key: parsed, organization: org), for: provider)
         tasks[provider]?.cancel()
         tasks[provider] = nil
         generations[provider] = UUID()
@@ -342,9 +392,9 @@ final class QuotaCenter: ObservableObject {
         }
     }
 
-    func forget(_ provider: QuotaProvider) throws {
+    func forget(_ provider: QuotaProvider) async throws {
         guard demoState == nil else { return }
-        try Vault.remove(provider)
+        try await QuotaVault.shared.remove(provider)
         setEnabled(false, provider)
         scopes.removeValue(forKey: provider.rawValue)
         defaults.set(scopes, forKey: "quota.scopes")
@@ -353,11 +403,11 @@ final class QuotaCenter: ObservableObject {
         status[provider] = "凭据已移除"
     }
 
-    func refreshAll() {
-        for provider in enabled { refresh(provider) }
+    func refreshAll(allowCredentialPrompt: Bool = true) {
+        for provider in enabled { refresh(provider, allowCredentialPrompt: allowCredentialPrompt) }
         for key in desktopEnabled { refreshDesktop(key) }
     }
-    func refresh(_ provider: QuotaProvider) {
+    func refresh(_ provider: QuotaProvider, allowCredentialPrompt: Bool = true) {
         guard demoState == nil, enabled.contains(provider), tasks[provider] == nil else { return }
         if let earliest = retryAfter[provider], earliest > .now { return }
         let version = UUID()
@@ -367,7 +417,8 @@ final class QuotaCenter: ObservableObject {
         tasks[provider] = Task {
             defer { if generations[provider] == version { tasks[provider] = nil } }
             do {
-                let login = try Vault.load(provider)
+                let login = try await QuotaVault.shared.load(provider, allowCredentialPrompt: allowCredentialPrompt)
+                guard generations[provider] == version, enabled.contains(provider), !Task.isCancelled else { return }
                 let snap = try await QuotaClient.fetch(provider, key: login.key, org: login.organization)
                 guard generations[provider] == version, enabled.contains(provider), !Task.isCancelled else { return }
                 try keep(snap, key: provider.rawValue)

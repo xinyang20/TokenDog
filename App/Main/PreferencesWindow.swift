@@ -44,7 +44,14 @@ struct PreferencesWindow: View {
             case .accounts: pane { QuotaConnections(center: quotas) }
             case .display: pane {
                 PageHeading(title: "显示", subtitle: "菜单栏与灵动岛读取同一份使用情况。")
-                Card { Toggle("在菜单栏图标旁显示今日 token", isOn: $menuNumbers) }
+                Card {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Toggle("显示菜单栏图标", isOn: $store.menuBarEnabled)
+                        if store.menuBarEnabled {
+                            Toggle("在图标旁显示今日 token", isOn: $menuNumbers)
+                        }
+                    }
+                }
                 Card {
                     VStack(alignment: .leading, spacing: 10) {
                         Toggle("显示灵动岛", isOn: $store.islandEnabled)

@@ -1,0 +1,84 @@
+import SwiftUI
+import TokenDogCore
+
+enum QuotaClock {
+    static func remaining(until reset: Date, now: Date) -> String {
+        let seconds = reset.timeIntervalSince(now)
+        guard seconds > 0 else { return "已重置" }
+        let hours = Int(seconds / 3600)
+        if hours >= 3 { return "\(hours / 24)天\(hours % 24)小时" }
+        let minutes = Int(seconds / 60)
+        if minutes == 0 { return "不足1分钟" }
+        return hours == 0 ? "\(minutes)分钟" : "\(hours)小时\(minutes % 60)分钟"
+    }
+
+    static func time(_ date: Date) -> String {
+        date.formatted(.dateTime.month(.twoDigits).day(.twoDigits).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)
+            .locale(Locale(identifier: "zh_CN")))
+    }
+
+    static func resetDescription(_ reset: Date, now: Date) -> String {
+        if reset <= now { return time(reset) + " 已重置，等待新数据" }
+        return remaining(until: reset, now: now) + "后重置 · " + time(reset)
+    }
+}
+
+/// Measure the tallest visible card at its actual column width; all rows share that size.
+struct QuotaCardGrid: Layout {
+    let minimumWidth: CGFloat = 255
+    let spacing = Theme.spacing
+
+    private func dimensions(_ available: CGFloat, _ subviews: Subviews) -> (columns: Int, size: CGSize) {
+        let columns = max(1, min(subviews.count, Int((available + spacing) / (minimumWidth + spacing))))
+        let width = max(0, (available - CGFloat(columns - 1) * spacing) / CGFloat(columns))
+        let proposal = ProposedViewSize(width: width, height: nil)
+        let height = subviews.map { $0.sizeThatFits(proposal).height }.max() ?? 0
+        return (columns, CGSize(width: width, height: height))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? minimumWidth
+        let (columns, cell) = dimensions(width, subviews)
+        let rows = (subviews.count + columns - 1) / columns
+        return CGSize(width: width, height: CGFloat(rows) * cell.height + CGFloat(max(0, rows - 1)) * spacing)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (columns, cell) = dimensions(bounds.width, subviews)
+        for (index, item) in subviews.enumerated() {
+            let x = bounds.minX + CGFloat(index % columns) * (cell.width + spacing)
+            let y = bounds.minY + CGFloat(index / columns) * (cell.height + spacing)
+            item.place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(cell))
+        }
+    }
+}
+
+struct QuotaVisibilitySheet: View {
+    @ObservedObject var center: QuotaCenter
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.spacing) {
+            PageHeading(title: "显示方案与窗口", subtitle: "选择额度页、菜单栏与灵动岛中可见的项目。历史观测仍可在窗口账本查看。")
+            ScrollView {
+                VStack(alignment: .leading, spacing: Theme.spacing) {
+                    ForEach(QuotaCenter.providerKeys, id: \.self) { key in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Toggle(QuotaProvider(rawValue: key)?.label ?? key.capitalized, isOn: binding(key))
+                                .font(Theme.heading)
+                            ForEach(center.lines(for: key)) { line in
+                                Toggle(line.label, isOn: binding(key, line.id))
+                                    .disabled(!center.isVisible(key)).padding(.leading, 20)
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+            HStack { Spacer(); Button("完成") { dismiss() }.keyboardShortcut(.defaultAction) }
+        }.padding(22).frame(width: 440, height: 510)
+    }
+
+    private func binding(_ provider: String, _ line: String? = nil) -> Binding<Bool> {
+        Binding(get: { center.isVisible(provider, line: line) },
+                set: { center.setVisible($0, provider: provider, line: line) })
+    }
+}

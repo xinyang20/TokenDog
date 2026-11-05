@@ -4,6 +4,7 @@ import TokenDogCore
 @main
 struct TokenDogApp: App {
     @StateObject private var store = DesktopStore()
+    @Environment(\.openWindow) private var openWindow
     init() {
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil { QuotaCenter.shared.start() }
     }
@@ -11,17 +12,37 @@ struct TokenDogApp: App {
         Window("TokenDog", id: "dashboard") {
             MainWindow(store: store).frame(minWidth: 880, minHeight: 590)
         }
-        .defaultSize(width: 1170, height: 780)
-        MenuBarExtra { StatusPanel(store: store) } label: { MenuLabel(store: store) }
+            .defaultSize(width: 1170, height: 780)
+            .onChange(of: true, initial: true) {
+                // A menu-bar scene can suppress automatic restoration even when the icon is hidden.
+                DispatchQueue.main.async { openWindow(id: "dashboard") }
+            }
+            .onChange(of: store.islandEnabled, initial: true) {
+                store.island.configure(enabled: store.islandEnabled, store: store) {
+                    store.page = .dashboard
+                    openWindow(id: "dashboard")
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+            }
+        MenuBarExtra(isInserted: menuBarInsertion) { StatusPanel(store: store) } label: { MenuLabel(store: store) }
             .menuBarExtraStyle(.window)
         Settings { PreferencesWindow(store: store) }
+    }
+
+    private var menuBarInsertion: Binding<Bool> {
+        Binding(get: { store.menuBarEnabled }, set: { visible in
+            // AppKit may echo the current insertion state while SwiftUI is updating its scene.
+            guard store.menuBarEnabled != visible else { return }
+            Task { @MainActor in
+                if store.menuBarEnabled != visible { store.menuBarEnabled = visible }
+            }
+        })
     }
 }
 
 struct MainWindow: View {
     @ObservedObject var store: DesktopStore
     var quotaCenter: QuotaCenter = .shared
-    @Environment(\.openWindow) private var openWindow
     var body: some View {
         NavigationSplitView {
             VStack(alignment: .leading, spacing: 5) {
@@ -49,7 +70,6 @@ struct MainWindow: View {
             Group {
                 switch store.page {
                 case .dashboard: DashboardView(store: store)
-                case .projects: ProjectView(store: store)
                 case .sessions: SessionsView(store: store)
                 case .models: ModelsView(store: store)
                 case .quota: QuotaView(center: quotaCenter, service: store.queryService, codexRoot: store.paths[.codex], ledgerRevision: store.revision)
@@ -58,22 +78,14 @@ struct MainWindow: View {
         }
         .toolbar { ToolbarItem { WindowFilterBar(store: store) } }
         .tint(Theme.accent)
-        .task { await store.bootstrap(); configureIsland() }
+        .task { await store.bootstrap() }
         .task(id: store.filter) { await store.updateReport() }
-        .onChange(of: store.islandEnabled) { _, _ in configureIsland() }
         .sheet(isPresented: $store.welcome) { WelcomeView(store: store) }
         .alert("TokenDog", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
             Button("好") { store.error = nil }
         } message: { Text(store.error ?? "") }
     }
 
-    private func configureIsland() {
-        store.island.configure(enabled: store.islandEnabled, store: store) {
-            store.page = .dashboard
-            openWindow(id: "dashboard")
-            NSApp.activate(ignoringOtherApps: true)
-        }
-    }
 }
 
 struct WelcomeView: View {

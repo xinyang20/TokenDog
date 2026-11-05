@@ -8,32 +8,37 @@ enum IslandMetric: String, CaseIterable {
   case quota = "订阅额度"
 }
 
-struct IslandLayout {
+struct IslandLayout: Equatable {
   let frame: CGRect
   let gap: CGFloat
   let barHeight: CGFloat
   let compactWidth: CGFloat
   let visibleRect: CGRect
 
-  init(screen: CGRect, topInset: CGFloat, left: CGRect?, right: CGRect?, expanded: Bool) {
+  let leftWing: CGFloat
+  let rightWing: CGFloat
+  static let shoulder: CGFloat = 16
+
+  init(screen: CGRect, topInset: CGFloat, left: CGRect?, right: CGRect?, expanded: Bool,
+       preferredWing: CGFloat = 94, bodyHeight: CGFloat = 285) {
     let notch = topInset > 0 && left != nil && right != nil
     let leftEdge = left?.maxX ?? screen.midX
     let rightEdge = right?.minX ?? screen.midX
     let center = notch ? (leftEdge + rightEdge) / 2 : screen.midX
     gap = notch ? max(0, rightEdge - leftEdge) + 4 : 8
     barHeight = max(26, topInset)
-    compactWidth = min(screen.width, gap + (notch ? 136 : 148))
-    let width = min(screen.width, max(360, compactWidth + 16))
-    let height = min(screen.height, barHeight + 214)
+    compactWidth = min(screen.width, gap + 2 * min(175, max(94, preferredWing)))
+    let width = min(screen.width, max(510, compactWidth))
+    let height = min(screen.height, barHeight + 385)
     frame = CGRect(
       x: min(max(screen.minX, center - width / 2), screen.maxX - width),
       y: screen.maxY - height, width: width, height: height)
     let visibleWidth = expanded ? width : compactWidth
-    let visibleHeight = expanded ? height : barHeight
-    // Window coordinates are bottom-left based. The black surface remains top-anchored.
-    visibleRect = CGRect(
-      x: (width - visibleWidth) / 2, y: height - visibleHeight, width: visibleWidth,
-      height: visibleHeight)
+    let visibleHeight = expanded ? min(height, barHeight + bodyHeight) : min(height, barHeight)
+    let origin = min(max(0, center - frame.minX - visibleWidth / 2), width - visibleWidth)
+    visibleRect = CGRect(x: origin, y: height - visibleHeight, width: visibleWidth, height: visibleHeight)
+    leftWing = max(0, min(visibleWidth - gap, center - frame.minX - origin - gap / 2))
+    rightWing = max(0, visibleWidth - leftWing - gap)
   }
 }
 
@@ -103,9 +108,9 @@ private final class IslandPanel: NSPanel {
 
 @MainActor final class IslandController: ObservableObject {
   @Published private(set) var expanded = false
-  @Published private(set) var gap: CGFloat = 8
-  @Published private(set) var compactWidth: CGFloat = 156
-  @Published private(set) var barHeight: CGFloat = 26
+  @Published private(set) var layout: IslandLayout?
+  private var preferredWing: CGFloat = 94
+  private var bodyHeight: CGFloat = 285
   private var panel: IslandPanel?
   private var hitView: IslandHitView?
   private var onOpen: (() -> Void)?
@@ -123,7 +128,7 @@ private final class IslandPanel: NSPanel {
     self.onOpen = onOpen
     harnessMonitor = enabled ? store.scans.harnessMonitor : nil
     guard enabled else {
-      disable()
+      if panel != nil { disable() }
       return
     }
     if panel == nil {
@@ -248,10 +253,8 @@ private final class IslandPanel: NSPanel {
     guard let screen, let panel, let hitView else { return }
     let layout = IslandLayout(
       screen: screen.frame, topInset: screen.safeAreaInsets.top, left: screen.auxiliaryTopLeftArea,
-      right: screen.auxiliaryTopRightArea, expanded: expanded)
-    if gap != layout.gap { gap = layout.gap }
-    if barHeight != layout.barHeight { barHeight = layout.barHeight }
-    if compactWidth != layout.compactWidth { compactWidth = layout.compactWidth }
+      right: screen.auxiliaryTopRightArea, expanded: expanded, preferredWing: preferredWing, bodyHeight: bodyHeight)
+    if self.layout != layout { self.layout = layout }
     if panel.frame != layout.frame { panel.setFrame(layout.frame, display: true) }
     hitView.activeRect = layout.visibleRect
   }
@@ -271,98 +274,19 @@ private final class IslandPanel: NSPanel {
     if panel.ignoresMouseEvents != passthrough { panel.ignoresMouseEvents = passthrough }
   }
 
+  func fitWings(_ width: CGFloat) {
+    let next = min(175, max(94, ceil(width)))
+    guard next != preferredWing else { return }
+    preferredWing = next
+    updateGeometry()
+  }
+
+  func fitBody(_ height: CGFloat) {
+    let next = ceil(height)
+    guard next > 0, next != bodyHeight else { return }
+    bodyHeight = next
+    updateGeometry()
+  }
+
   func openMain() { onOpen?() }
-}
-
-private struct IslandContent: View {
-  @ObservedObject var store: DesktopStore
-  @ObservedObject var controller: IslandController
-  @ObservedObject var quotas: QuotaCenter
-  @AppStorage("islandLeftMetric", store: DemoMode.defaults) private var leftMetric = IslandMetric.today
-  @AppStorage("islandRightMetric", store: DemoMode.defaults) private var rightMetric = IslandMetric.cost
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-  var body: some View {
-    GeometryReader { bounds in
-      let width = controller.expanded ? bounds.size.width : controller.compactWidth
-      let height = controller.expanded ? bounds.size.height : controller.barHeight
-      VStack(spacing: 0) {
-        HStack(spacing: 0) {
-          metric(leftMetric)
-          Color.clear.frame(width: controller.gap)
-          metric(rightMetric)
-        }.font(.system(size: 10, weight: .semibold)).monospacedDigit().frame(
-          height: controller.barHeight)
-        if controller.expanded {
-          VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 6) {
-            row("今日", store.query.compact.today.tokenText, store.query.compact.today.costText)
-            row("近 7 天", store.query.compact.week.tokenText, store.query.compact.week.costText)
-            row("近 30 天", store.query.compact.month.tokenText, store.query.compact.month.costText)
-            }
-            ForEach(quotas.favorites.prefix(3)) { item in
-              VStack(spacing: 2) {
-                HStack {
-                  Text(item.label).lineLimit(1)
-                  Spacer()
-                  Text(item.value)
-                }
-                .font(.caption2)
-                if let percent = item.usedPercent {
-                  SignalBar(ratio: percent / 100, color: percent < 70 ? Theme.mint : (percent < 90 ? .orange : .red), height: 3)
-                }
-              }.help(item.observedAt.formatted())
-            }
-            HStack(spacing: 7) {
-              Image(systemName: "waveform.path.ecg").foregroundStyle(Theme.mint)
-              VStack(alignment: .leading, spacing: 1) {
-                Text(store.scans.live.headline).font(.system(size: 11, weight: .semibold))
-                Text(store.scans.live.detail).font(.system(size: 10)).foregroundStyle(.white.opacity(0.68)).lineLimit(1)
-              }
-            }
-          }.padding(.horizontal, 26).padding(.top, 5)
-        }
-      }
-      .frame(width: width, height: height, alignment: .top)
-      .foregroundStyle(.white).background(Color(red: 0.025, green: 0.049, blue: 0.040), in: IslandContour())
-      .overlay { IslandContour().stroke(Color.white.opacity(controller.expanded ? 0.16 : 0.04), lineWidth: 1) }
-      .clipShape(IslandContour()).contentShape(IslandContour())
-      .onTapGesture { controller.openMain() }
-      .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: controller.expanded)
-      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    }
-  }
-
-  private func row(_ title: String, _ tokens: String, _ cost: String) -> some View {
-    VStack(alignment: .leading, spacing: 3) {
-      Text(title).font(.system(size: 10)).foregroundStyle(.white.opacity(0.70))
-      Text(tokens).font(.system(size: 17, weight: .bold, design: .rounded)).monospacedDigit()
-      Text(cost).font(.system(size: 10)).foregroundStyle(Theme.mint)
-    }.lineLimit(1).minimumScaleFactor(0.65)
-      .frame(maxWidth: .infinity, alignment: .leading).padding(7)
-      .background(.white.opacity(0.085), in: RoundedRectangle(cornerRadius: 8))
-  }
-
-  private func metric(_ metric: IslandMetric) -> some View {
-    let value: String
-    let icon: String
-    switch metric {
-    case .today:
-      value = store.query.compact.today.tokenText
-      icon = "circle.grid.cross"
-    case .cost:
-      value = store.query.compact.today.costText
-      icon = "dollarsign.circle"
-    case .speed:
-      value = store.scans.live.compactValue
-      icon = "gauge.with.dots.needle.50percent"
-    case .quota:
-      value = quotas.favorites.first.map { ($0.retained ? "旧 " : "") + $0.value } ?? "—"
-      icon = "chart.bar.xaxis"
-    }
-    return HStack(spacing: 3) {
-      Image(systemName: icon).foregroundStyle(.mint)
-      Text(value).lineLimit(1).minimumScaleFactor(0.6)
-    }.frame(maxWidth: .infinity).accessibilityLabel(metric.rawValue)
-  }
 }

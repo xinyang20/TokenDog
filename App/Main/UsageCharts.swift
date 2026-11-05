@@ -8,8 +8,9 @@ struct ActivityWall: View {
     let selected: Date?
     let choose: (Date) -> Void
     @State private var hover: Date?
+    @State private var viewportWidth: CGFloat = 0
     private let calendar = Calendar.current
-    private let side: CGFloat = 11, pitch: CGFloat = 14
+    private let minimumSide: CGFloat = 11, gap: CGFloat = 3, monthHeader: CGFloat = 18
     private func amount(_ row: LedgerTotals?) -> Double? {
         guard let row else { return nil }
         return dollars
@@ -24,6 +25,8 @@ struct ActivityWall: View {
         let dates = (-364...0).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
         let leading = ((calendar.component(.weekday, from: dates.first ?? today) + 5) % 7)
         let columns = (leading + dates.count + 6) / 7
+        let pitch = max(minimumSide + gap, viewportWidth / CGFloat(columns))
+        let side = pitch - gap
         let positives = data.values.compactMap(amount).filter { $0 > 0 }.sorted()
         let cutoffs = (1..<5).compactMap { index in
             positives.isEmpty ? nil : positives[(positives.count - 1) * index / 5]
@@ -31,22 +34,21 @@ struct ActivityWall: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 6) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Color.clear.frame(height: 18)
+                    Color.clear.frame(height: monthHeader)
                     ForEach(0..<7, id: \.self) { i in
-                        Text(["一", "", "三", "", "五", "", ""][i]).frame(height: pitch)
+                        Text(["一", "", "三", "", "五", "", ""][i]).frame(height: side).padding(.bottom, gap)
                     }
                 }.frame(width: 15, alignment: .leading).font(Theme.small).foregroundStyle(Theme.muted)
-                GeometryReader { geometry in
-                    let columnPitch = max(pitch, geometry.size.width / CGFloat(columns))
-                    ScrollView(.horizontal) {
+                ScrollViewReader { scroll in
+                  ScrollView(.horizontal) {
                     Canvas { ctx, _ in
                         var previousMonth: Int?
                         for (i, date) in dates.enumerated() {
                             let n = leading + i
                             let col = n / 7
                             let row = n % 7
-                            let x = CGFloat(col) * columnPitch
-                            let y = CGFloat(row) * pitch + 18
+                            let x = CGFloat(col) * pitch
+                            let y = CGFloat(row) * pitch + monthHeader
                             let month = calendar.component(.month, from: date)
                             if month != previousMonth, col < columns - 1 {
                                 ctx.draw(
@@ -56,7 +58,7 @@ struct ActivityWall: View {
                             previousMonth = month
                             let value = amount(data[date])
                             let level = value.map { v in v > 0 ? 1 + cutoffs.filter { v > $0 }.count : 0 } ?? 0
-                            let rect = CGRect(x: x, y: y, width: columnPitch - (pitch - side), height: side)
+                            let rect = CGRect(x: x, y: y, width: side, height: side)
                             let path = Path(roundedRect: rect, cornerRadius: 2)
                             if data[date] != nil {
                                 ctx.fill(path, with: .color(color(level)))
@@ -73,20 +75,26 @@ struct ActivityWall: View {
                                 ctx.stroke(path, with: .color(Theme.ink), lineWidth: 1.5)
                             }
                         }
-                    }.frame(width: CGFloat(columns) * columnPitch, height: 18 + pitch * 7)
+                    }.frame(width: CGFloat(columns) * pitch, height: monthHeader + pitch * 7)
                         .contentShape(Rectangle())
                         .onContinuousHover { phase in
                             switch phase {
-                            case .active(let point): hover = date(at: point, dates: dates, leading: leading, columnPitch: columnPitch)
+                            case .active(let point): hover = date(at: point, dates: dates, leading: leading, pitch: pitch)
                             case .ended: hover = nil
                             }
                         }
                         .onTapGesture { point in
-                            if let d = date(at: point, dates: dates, leading: leading, columnPitch: columnPitch) { choose(d) }
+                            if let d = date(at: point, dates: dates, leading: leading, pitch: pitch) { choose(d) }
                         }
-                        .frame(minWidth: geometry.size.width, alignment: .leading)
-                    }.scrollIndicators(.hidden).defaultScrollAnchor(.trailing)
-                }.frame(height: 18 + pitch * 7)
+                        .id("activity-year")
+                  }
+                  .scrollIndicators(.hidden)
+                  .onChange(of: viewportWidth > 0 && viewportWidth < CGFloat(columns) * (minimumSide + gap), initial: true) { _, overflows in
+                      if overflows { scroll.scrollTo("activity-year", anchor: .trailing) }
+                  }
+                }
+                .frame(height: monthHeader + pitch * 7)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
             }
             HStack {
                 if let hover {
@@ -99,57 +107,87 @@ struct ActivityWall: View {
                 Spacer()
                 Text("少")
                 ForEach(1...5, id: \.self) { i in
-                    RoundedRectangle(cornerRadius: 2).fill(color(i)).frame(width: side, height: side)
+                    RoundedRectangle(cornerRadius: 2).fill(color(i)).frame(width: minimumSide, height: minimumSide)
                 }
                 Text("多")
             }.font(Theme.small).foregroundStyle(Theme.muted)
         }
     }
-    private func date(at point: CGPoint, dates: [Date], leading: Int, columnPitch: CGFloat) -> Date? {
-        guard point.x >= 0, point.y >= 18, point.y < 18 + pitch * 7 else { return nil }
-        let idx = Int(point.x / columnPitch) * 7 + Int((point.y - 18) / pitch) - leading
+    private func date(at point: CGPoint, dates: [Date], leading: Int, pitch: CGFloat) -> Date? {
+        let y = point.y - monthHeader
+        let side = pitch - gap
+        guard point.x >= 0, y >= 0, y < pitch * 7,
+              point.x.truncatingRemainder(dividingBy: pitch) < side,
+              y.truncatingRemainder(dividingBy: pitch) < side else { return nil }
+        let idx = Int(point.x / pitch) * 7 + Int(y / pitch) - leading
         return dates.indices.contains(idx) ? dates[idx] : nil
     }
 }
 
 struct StackedTrend: View {
     let points: [LedgerSeriesPoint]
+    let periods: [DateInterval]
     let bucket: Bucket
     let by: LedgerDimension
     let dollars: Bool
-    let choose: (Date) -> Void
-    @State private var selection: Date?
+    let choose: (DateInterval) -> Void
+    @State private var selection: String?
+
     private func label(_ key: String) -> String {
         by == .source ? SourceKind(rawValue: key)?.label ?? key : ShortFormat.model(key)
     }
+
     private func value(_ item: LedgerSeriesPoint) -> Double? {
         dollars
             ? (item.totals.usdEvents > 0 ? item.totals.usd : nil)
             : (item.totals.known > 0 ? Double(item.totals.tokens) : nil)
     }
+
+    private func tick(_ date: Date) -> String {
+        switch bucket {
+        case .hour: date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+        case .day: date.formatted(.dateTime.month(.twoDigits).day(.twoDigits))
+        case .month: date.formatted(.dateTime.month(.abbreviated))
+        }
+    }
+
     var body: some View {
         let keys = Array(Set(points.map(\.key))).sorted()
         let colors = keys.map {
             by == .source ? Theme.toolColor(SourceKind(rawValue: $0)) : Theme.modelColor($0)
         }
-        let selectedBin = selection.flatMap {
-            Calendar.current.dateInterval(of: bucket.component, for: $0)?.start
-        }
+        // A categorical domain gives every civil period one slot, even empty or short months.
+        // Bars, ticks, hover and drill-down all address the centre of that same slot.
+        let slots = periods.map { String(Int($0.start.timeIntervalSince1970)) }
+        let bins = Dictionary(uniqueKeysWithValues: zip(slots, periods))
+        let selected = selection.flatMap { bins[$0] }
+        let step = bucket == .month ? 1 : max(1, periods.count / 6)
+        let ticks = slots.indices.compactMap { $0.isMultiple(of: step) ? slots[$0] : nil }
         VStack(alignment: .leading, spacing: 8) {
             Chart {
                 ForEach(Array(points.enumerated()), id: \.offset) { _, point in
                     if let amount = value(point) {
-                        BarMark(x: .value("时间", point.date, unit: bucket.component), y: .value("用量", amount))
-                            .foregroundStyle(by: .value("系列", label(point.key)))
+                        BarMark(x: .value("时段", String(Int(point.date.timeIntervalSince1970))),
+                                y: .value("用量", amount), width: .ratio(0.72))
+                            .foregroundStyle(by: .value("系列", point.key))
+                            .accessibilityLabel(label(point.key) + " · " + tick(point.date))
                     }
                 }
-                if let selectedBin {
-                    RuleMark(x: .value("选中", selectedBin)).foregroundStyle(Theme.muted).lineStyle(
-                        StrokeStyle(lineWidth: 1, dash: [3]))
+                if selected != nil, let selection {
+                    RuleMark(x: .value("时段", selection))
+                        .foregroundStyle(Theme.ink).lineStyle(StrokeStyle(lineWidth: 1, dash: [3]))
                 }
             }
-            .chartForegroundStyleScale(domain: keys.map(label), range: colors)
+            .chartXScale(domain: slots)
+            .chartForegroundStyleScale(domain: keys, range: colors)
             .chartLegend(.hidden)
+            .chartXAxis {
+                AxisMarks(values: ticks) { mark in
+                    if let id = mark.as(String.self), let period = bins[id] {
+                        AxisValueLabel(centered: false, anchor: .top) { Text(tick(period.start)) }
+                    }
+                }
+            }
             .chartYAxis {
                 AxisMarks { tick in
                     AxisGridLine().foregroundStyle(Theme.border)
@@ -160,46 +198,38 @@ struct StackedTrend: View {
                     }
                 }
             }
-            .chartXSelection(value: $selection)
             .chartOverlay { proxy in
                 GeometryReader { geo in
+                    let slot: (CGPoint) -> String? = { point in
+                        guard let frame = proxy.plotFrame, geo[frame].contains(point) else { return nil }
+                        return proxy.value(atX: point.x - geo[frame].minX, as: String.self)
+                    }
                     Rectangle().fill(.clear).contentShape(Rectangle())
                         .onContinuousHover { phase in
                             switch phase {
-                            case .active(let point):
-                                if let frame = proxy.plotFrame, geo[frame].contains(point) {
-                                    selection = proxy.value(atX: point.x - geo[frame].minX)
-                                } else {
-                                    selection = nil
-                                }
+                            case .active(let point): selection = slot(point)
                             case .ended: selection = nil
                             }
                         }
                         .onTapGesture { point in
-                            if let frame = proxy.plotFrame, geo[frame].contains(point),
-                                let d: Date = proxy.value(atX: point.x - geo[frame].minX)
-                            {
-                                choose(d)
-                            }
+                            selection = slot(point)
+                            if let selection, let bin = bins[selection] { choose(bin) }
                         }
                 }
             }
             .frame(height: 152)
             .overlay {
                 if !points.contains(where: { value($0) != nil }) {
-                    Text(dollars ? "当前范围没有可核对的美元估值" : "当前范围没有可按时间归属的记录")
-                        .font(Theme.label).foregroundStyle(Theme.muted)
+                    Text(dollars ? "此时段没有可核对的美元估值" : "此时段没有可按时间归属的记录")
+                        .font(Theme.label).foregroundStyle(Theme.muted).allowsHitTesting(false)
                 }
             }
-            if let selectedBin {
-                Text(
-                    points.filter { $0.date == selectedBin }.compactMap { p in
-                        value(p).map {
-                            label(p.key) + " " + (dollars ? ShortFormat.money($0) : ShortFormat.tokens(Int($0)))
-                        }
-                    }.joined(separator: "   ·   ")
-                )
-                .lineLimit(2).font(Theme.small).foregroundStyle(Theme.muted)
+            if let selected {
+                let amounts = points.filter { $0.date == selected.start }.compactMap { p in
+                    value(p).map { label(p.key) + " " + (dollars ? ShortFormat.money($0) : ShortFormat.tokens(Int($0))) }
+                }
+                Text(tick(selected.start) + "  ·  " + (amounts.isEmpty ? "无可用观测" : amounts.joined(separator: "   ·   ")))
+                    .lineLimit(2).font(Theme.small).foregroundStyle(Theme.muted)
             } else {
                 ScrollView(.horizontal) {
                     HStack(spacing: 12) {

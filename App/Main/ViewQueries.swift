@@ -42,8 +42,11 @@ struct CompactSnapshot {
 
 extension UsageFilter {
     func ledger(now: Date = .now) -> LedgerFilter {
+        ledger(interval: interval(now: now, calendar: .current))
+    }
+    func ledger(interval: DateInterval?) -> LedgerFilter {
         LedgerFilter(
-            interval: interval(now: now, calendar: .current), source: source, project: project,
+            interval: interval, source: source, project: project,
             model: model, provider: billingChannel, grokBotOnly: grokBotOnly)
     }
 }
@@ -58,14 +61,17 @@ extension Bucket {
 }
 
 @MainActor final class ViewQueries: ObservableObject {
+    struct ReportKey: Equatable {
+        let filter: LedgerFilter
+        let generation: Int
+    }
     private let demonstrationPhase: QueryPhase?
     init(demonstrationPhase: QueryPhase? = nil) { self.demonstrationPhase = demonstrationPhase }
     @Published private(set) var phase: QueryPhase = .loading
     @Published private(set) var dashboard: LedgerDashboard?
+    private(set) var completedReport: ReportKey?
     @Published private(set) var daily: [Date: LedgerTotals] = [:]
-    @Published private(set) var stacks: [LedgerSeriesPoint] = []
     @Published private(set) var compact = CompactSnapshot()
-    @Published var stackBy: LedgerDimension = .source
     @Published private(set) var choices: [LedgerDimension: [LedgerGroup]] = [:]
     private var generation = 0
     private var compactGeneration = 0
@@ -91,14 +97,13 @@ extension Bucket {
             var yearQuery = q
             yearQuery.interval = DateInterval(
                 start: Calendar.current.date(byAdding: .day, value: -365, to: end)!, end: end)
-            let result = try await service.dashboard(q, bucket: filter.bucket.ledger)
+            let result = try await service.dashboard(q, bucket: filter.summaryBucket(now: .now))
             try Task.checkCancellation()
             let days = try await service.series(yearQuery, bucket: .day)
-            let series = try await service.series(q, bucket: filter.bucket.ledger, by: stackBy)
             guard version == generation, !Task.isCancelled else { return }
+            completedReport = ReportKey(filter: q, generation: version)
             dashboard = result
             daily = Dictionary(days.map { ($0.date, $0.totals) }, uniquingKeysWith: { first, _ in first })
-            stacks = series
             phase = result.totals.events == 0 ? .empty : .ready
         } catch is CancellationError {} catch {
             if version == generation { phase = .failed }
@@ -131,8 +136,9 @@ extension Bucket {
             snap.all = try await service.totals(.init())
             snap.latestTimed = try await service.latestTimed()
             let window = DateInterval(start: now.addingTimeInterval(-86400), end: now)
-            snap.trend = try await service.series(.init(interval: window), bucket: .hour).map {
-                CompactPoint(date: $0.date, tokens: Double($0.totals.tokens))
+            snap.trend = try await service.series(.init(interval: window), bucket: .hour).compactMap {
+                guard $0.totals.known > 0 else { return nil }
+                return CompactPoint(date: $0.date, tokens: Double($0.totals.tokens))
             }
             snap.updated = now
             if version == compactGeneration, !Task.isCancelled { compact = snap }

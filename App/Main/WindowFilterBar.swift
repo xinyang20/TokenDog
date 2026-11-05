@@ -9,7 +9,6 @@ struct WindowFilterBar: View {
             SegmentStrip(options: DatePreset.allCases, value: $store.filter.preset, name: label)
                 .onChange(of: store.filter.preset) { _, p in
                     store.filter.focusedDate = nil
-                    store.filter.bucket = p == .today ? .hour : ([.all, .year].contains(p) ? .month : .day)
                     if p == .custom { showing = true }
                 }
             Button {
@@ -33,6 +32,8 @@ struct WindowFilterBar: View {
 private struct FilterPanel: View {
     @ObservedObject var store: DesktopStore
     @ObservedObject var query: ViewQueries
+    private enum Boundary { case start, end }
+    @State private var editingDate: Boundary?
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("筛选用量").font(Theme.heading)
@@ -45,8 +46,26 @@ private struct FilterPanel: View {
             groupPicker("计费渠道", .provider, $store.filter.billingChannel)
             Toggle("只看 Grok Bot 活动", isOn: $store.filter.grokBotOnly)
             if store.filter.preset == .custom {
-                DatePicker("开始", selection: $store.filter.start, displayedComponents: .date)
-                DatePicker("结束", selection: $store.filter.end, displayedComponents: .date)
+                HStack {
+                    boundary(.start, title: "开始", date: store.filter.start)
+                    Spacer(minLength: 4)
+                    boundary(.end, title: "结束", date: store.filter.end)
+                }
+                if let editingDate {
+                    CalendarEditor(initial: editingDate == .start ? store.filter.start : store.filter.end) { day in
+                        var filter = store.filter
+                        if editingDate == .start {
+                            filter.start = day
+                            filter.end = max(filter.end, day)
+                        } else {
+                            filter.end = day
+                            filter.start = min(filter.start, day)
+                        }
+                        filter.focusedDate = nil
+                        store.filter = filter
+                        self.editingDate = nil
+                    }.id(editingDate)
+                }
             }
             Button("清除筛选") {
                 store.filter.source = nil
@@ -56,8 +75,16 @@ private struct FilterPanel: View {
                 store.filter.focusedDate = nil
                 store.filter.grokBotOnly = false
             }
-        }.padding(Theme.padding).frame(width: 300)
+        }.padding(Theme.padding).frame(width: 300).background(Theme.background)
             .task { if let service = store.queryService { await query.loadChoices(service: service) } }
+    }
+    private func boundary(_ side: Boundary, title: String, date: Date) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(Theme.small).foregroundStyle(Theme.muted)
+            CalendarFieldButton(title: title, date: date, showsLabel: false, active: editingDate == side) {
+                editingDate = editingDate == side ? nil : side
+            }
+        }
     }
     private func groupPicker(_ label: String, _ dim: LedgerDimension, _ selection: Binding<String?>)
         -> some View
@@ -99,7 +126,7 @@ struct FilterChips: View {
             if let time = store.filter.focusedDate {
                 chip(
                     time.start.formatted(
-                        date: .abbreviated, time: store.filter.bucket == .hour ? .shortened : .omitted)
+                        date: .abbreviated, time: time.duration <= 3600 ? .shortened : .omitted)
                 ) { store.filter.focusedDate = nil }
             }
         }

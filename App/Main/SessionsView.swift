@@ -56,12 +56,6 @@ private enum SessionOrdering: String, CaseIterable {
         }
     }
 }
-private struct SessionRow: Identifiable {
-    let value: LedgerSession
-    let depth: Int
-    var id: SessionSelection { value.stableID }
-}
-
 struct SessionsView: View {
     @ObservedObject var store: DesktopStore
     @ObservedObject private var query: ViewQueries
@@ -69,9 +63,14 @@ struct SessionsView: View {
     @State private var sort = SessionOrdering.recent
     @State private var page = 0
     @State private var hasMore = false
-    @State private var rows: [SessionRow] = []
+    @State private var rows: [LedgerSession] = []
     @State private var phase = QueryPhase.loading
+    @State private var expanded: Set<SessionSelection> = []
+    @State private var projectSession: SessionSelection?
+    @State private var showsProjectSummary = false
+    @State private var editingProject: ProjectRow?
     private let pageSize = 100
+
     init(store: DesktopStore) {
         self.store = store
         query = store.query
@@ -83,25 +82,47 @@ struct SessionsView: View {
         let offset: Int
         let revision: Int
     }
+    private struct DetailKey: Hashable {
+        let session: SessionSelection
+        let project: String?
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.spacing) {
             HStack {
-                PageHeading(title: "会话", subtitle: "按活动时间浏览请求及子代理，用量只计一次")
+                PageHeading(title: "会话与项目", subtitle: "展开会话查看关联项目，选择项目查看该会话内的请求。")
                 Spacer()
-                if store.selectedSession != nil { Button("返回列表") { store.selectedSession = nil } }
+                if let selected = store.selectedSession {
+                    if projectSession == selected, let key = store.selectedProject {
+                        if !key.isEmpty, key != "未归属", let group = query.dashboard?.projects.first(where: { $0.key == key }) {
+                            Button("更改归属…") { editingProject = ProjectRow(group: group) }
+                        }
+                        Button("整场会话") { openSession(selected) }
+                    }
+                    Button("返回列表") {
+                        store.selectedSession = nil
+                        store.selectedProject = nil
+                        projectSession = nil
+                    }
+                } else {
+                    Button { showsProjectSummary = true } label: { Label("项目汇总", systemImage: "chart.bar") }
+                        .buttonStyle(DashboardButton())
+                }
             }
             FilterChips(store: store)
             if query.phase != .ready {
-                QueryNotice(phase: query.phase, noun: "会话", retry: retry)
+                QueryNotice(phase: query.phase, noun: "会话与项目", retry: retry)
                 Spacer()
             } else if let selected = store.selectedSession {
-                SessionDetail(store: store, selected: selected).id(selected)
+                let project = projectSession == selected ? store.selectedProject : nil
+                SessionDetail(store: store, selected: selected, project: project)
+                    .id(DetailKey(session: selected, project: project))
             } else {
                 if let data = query.dashboard {
                     MetricRibbon(items: [
                         .init(label: "时段内会话", value: data.sessionCount.formatted(), icon: "bubble.left.and.bubble.right.fill"),
-                        .init(label: "用量记录", value: data.totals.events.formatted(), icon: "list.bullet.rectangle"),
-                        .init(label: "涉及项目", value: data.projectCount.formatted(), icon: "folder.fill")])
+                        .init(label: "涉及项目", value: data.projectCount.formatted(), icon: "doc"),
+                        .init(label: "用量记录", value: data.totals.events.formatted(), icon: "list.bullet.rectangle")])
                 }
                 HStack {
                     SearchBox(query: $search, prompt: "搜索会话标题或项目")
@@ -110,7 +131,7 @@ struct SessionsView: View {
                     }.frame(width: 160)
                 }
                 if phase == .ready {
-                    sessionTable.ledgerTableStyle()
+                    sessionTree
                     PagingControls(page: $page, hasMore: hasMore, count: rows.count)
                 } else {
                     QueryNotice(phase: phase, noun: "匹配的会话", retry: retry)
@@ -121,83 +142,151 @@ struct SessionsView: View {
             .onChange(of: search) { _, _ in page = 0 }
             .onChange(of: store.filter) { _, _ in page = 0 }
             .onChange(of: sort) { _, _ in page = 0 }
-            .task(
-                id: Key(
-                    filter: store.filter, search: search, sort: sort, offset: page, revision: store.revision)
-            ) { await load() }
+            .task(id: Key(filter: store.filter, search: search, sort: sort, offset: page, revision: store.revision)) {
+                await load()
+            }
+            .sheet(isPresented: $showsProjectSummary) {
+                ProjectView(store: store).frame(minWidth: 730, minHeight: 480)
+            }
+            .sheet(item: $editingProject) { project in
+                ProjectAssignmentSheet(store: store, row: project)
+            }
     }
-    private var sessionTable: some View {
-        Table(
-            rows, selection: Binding(get: { store.selectedSession }, set: { store.selectedSession = $0 })
-        ) {
-            TableColumn("会话") { row in
-                HStack(spacing: 5) {
-                    if row.depth > 0 {
-                        Image(systemName: "arrow.turn.down.right").font(Theme.small).foregroundStyle(
-                            Theme.muted)
+
+    private var sessionTree: some View {
+        List {
+            ForEach(rows, id: \.stableID) { session in
+                let id = session.stableID
+                let isOpen = expanded.contains(id)
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 10) {
+                        Button {
+                            if isOpen { expanded.remove(id) } else { expanded.insert(id) }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: isOpen ? "chevron.down" : "chevron.right")
+                                    .font(.caption2.bold()).foregroundStyle(Theme.muted).frame(width: 12)
+                                Image(systemName: isOpen ? "folder.fill" : "folder")
+                                    .foregroundStyle(Theme.accent)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(session.displayTitle).lineLimit(1).font(Theme.label.weight(.semibold))
+                                    Text(sessionSubtitle(session)).font(Theme.small).foregroundStyle(Theme.muted)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                            }.contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("session.folder.\(id.source.rawValue).\(id.id)")
+                        .accessibilityValue(isOpen ? "已展开" : "已折叠")
+                        VStack(alignment: .trailing, spacing: 3) {
+                            Text(session.totals.tokenText + " token").font(Theme.label).help(session.totals.tokens.formatted())
+                            Text(session.totals.costText + " · " + ShortFormat.speed(session.totals.speed))
+                                .font(Theme.small).foregroundStyle(Theme.muted)
+                        }.monospacedDigit()
+                        Button("会话详情") { openSession(id) }.buttonStyle(.borderless)
+                            .accessibilityIdentifier("session.detail.\(id.source.rawValue).\(id.id)")
+                    }.padding(.vertical, 6)
+                    if isOpen {
+                        SessionProjectRows(store: store, session: id, open: { project in
+                            projectSession = id
+                            store.selectedProject = project.key
+                            store.selectedSession = id
+                        }, edit: { editingProject = ProjectRow(group: $0) })
+                            .padding(.leading, 34)
                     }
-                    if row.value.metadata.role == "guardian_review" {
-                        Text("审查").font(Theme.small).foregroundStyle(Theme.warning)
-                    }
-                    Text(row.value.displayTitle).lineLimit(1)
-                }.padding(.leading, CGFloat(min(row.depth, 3)) * 7)
-            }.width(min: 175, ideal: 300)
-            TableColumn("工具") { r in
-                Label(r.value.metadata.source.label, systemImage: Theme.symbol(r.value.metadata.source))
-                    .foregroundStyle(Theme.toolColor(r.value.metadata.source))
-            }.width(min: 70, ideal: 100)
-            TableColumn("项目") { r in Text(r.value.projectLabel).lineLimit(1) }.width(min: 62, ideal: 110)
-            TableColumn("最近活动") { r in
-                Text(r.value.metadata.updatedAt?.formatted(date: .abbreviated, time: .shortened) ?? "—")
-            }.width(min: 85, ideal: 138)
-            TableColumn("Token") { r in
-                Text(r.value.totals.tokenText).help(r.value.totals.tokens.formatted())
-            }.width(min: 48, ideal: 75)
-            TableColumn("估值") { r in Text(r.value.totals.costText) }.width(min: 48, ideal: 82)
-            TableColumn("输出速度") { r in
-                Text(ShortFormat.speed(r.value.totals.speed))
-                    .help("所选范围，按有计时的请求加权 · \(r.value.totals.speedSamples) 条")
-            }.width(min: 66, ideal: 88)
+                }
+            }
         }
+        .listStyle(.plain).scrollContentBackground(.hidden)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius))
+        .clipShape(RoundedRectangle(cornerRadius: Theme.radius))
     }
+
+    private func sessionSubtitle(_ session: LedgerSession) -> String {
+        let meta = session.metadata
+        let role = meta.role == "guardian_review" ? "审查" : meta.parentID != nil ? "子会话" : nil
+        return [meta.source.label, role, meta.updatedAt?.formatted(date: .abbreviated, time: .shortened)]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private func openSession(_ id: SessionSelection) {
+        projectSession = nil
+        store.selectedProject = nil
+        store.selectedSession = id
+    }
+
     private func load() async {
-        guard let s = store.queryService else { return }
-        phase = .loading
+        guard let service = store.queryService else { return }
+        if rows.isEmpty { phase = .loading }
         if !search.isEmpty { try? await Task.sleep(for: .milliseconds(150)) }
         guard !Task.isCancelled else { return }
         do {
-            let all = try await s.sessions(
+            let all = try await service.sessions(
                 store.filter.ledger(), search: search, sort: sort.sql, limit: pageSize + 1,
                 offset: page * pageSize)
             guard !Task.isCancelled else { return }
+            if all.isEmpty, page > 0 { page -= 1; return }
             hasMore = all.count > pageSize
-            rows = Self.nested(Array(all.prefix(pageSize)))
+            rows = Array(all.prefix(pageSize))
+            expanded.formIntersection(rows.map(\.stableID))
             phase = rows.isEmpty ? .empty : .ready
         } catch { if !Task.isCancelled { phase = .failed } }
-    }
-    private static func nested(_ items: [LedgerSession]) -> [SessionRow] {
-        let ids = Set(items.map(\.stableID))
-        func parent(_ item: LedgerSession) -> SessionSelection? {
-            item.metadata.parentID.map { SessionSelection(source: item.metadata.source, id: $0) }
-        }
-        let children = Dictionary(grouping: items.filter { parent($0) != nil }, by: { parent($0)! })
-        var seen = Set<SessionSelection>()
-        var output: [SessionRow] = []
-        func append(_ item: LedgerSession, _ depth: Int) {
-            guard seen.insert(item.stableID).inserted else { return }
-            output.append(SessionRow(value: item, depth: depth))
-            for sub in children[item.stableID] ?? [] { append(sub, depth + 1) }
-        }
-        for item in items where parent(item).map({ !ids.contains($0) }) ?? true {
-            append(item, parent(item) == nil ? 0 : 1)
-        }
-        for item in items where !seen.contains(item.stableID) { append(item, 0) }
-        return output
     }
     private func retry() {
         Task {
             await store.retryReport()
             await load()
+        }
+    }
+}
+
+private struct SessionProjectRows: View {
+    @ObservedObject var store: DesktopStore
+    let session: SessionSelection
+    let open: (LedgerGroup) -> Void
+    let edit: (LedgerGroup) -> Void
+    @State private var projects: [LedgerGroup] = []
+    @State private var phase = QueryPhase.loading
+    @State private var attempt = 0
+    private struct Key: Equatable {
+        let filter: UsageFilter
+        let revision: Int
+        let attempt: Int
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            switch phase {
+            case .ready:
+                ForEach(projects, id: \.key) { project in
+                    Button { open(project) } label: {
+                        HStack {
+                            Label(ShortFormat.project(project.displayName), systemImage: "doc.text").lineLimit(1)
+                            Spacer()
+                            Text("\(project.totals.events.formatted()) 条用量记录").foregroundStyle(Theme.muted)
+                            Text(project.totals.tokenText + " token").monospacedDigit()
+                        }.font(Theme.label).padding(.vertical, 7).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    .accessibilityIdentifier("session.project.\(session.source.rawValue).\(session.id).\(project.key)")
+                    .contextMenu {
+                        if !project.key.isEmpty && project.key != "未归属" {
+                            Button("更改项目归属…") { edit(project) }
+                        }
+                    }
+                }
+            case .loading: ProgressView().controlSize(.small)
+            case .empty: Text("此筛选范围内没有项目记录。").font(Theme.small).foregroundStyle(Theme.muted)
+            case .failed: Button("项目读取失败，重试") { attempt += 1 }.buttonStyle(.link)
+            }
+        }.task(id: Key(filter: store.filter, revision: store.revision, attempt: attempt)) {
+            guard let service = store.queryService else { phase = .failed; return }
+            phase = .loading
+            do {
+                let groups = try await service.sessionProjects(source: session.source, id: session.id, filter: store.filter.ledger())
+                guard !Task.isCancelled else { return }
+                projects = groups
+                phase = groups.isEmpty ? .empty : .ready
+            } catch { if !Task.isCancelled { phase = .failed } }
         }
     }
 }
@@ -235,6 +324,7 @@ private struct RequestRow: Identifiable {
 private struct SessionDetail: View {
     @ObservedObject var store: DesktopStore
     let selected: SessionSelection
+    let project: String?
     @State private var session: LedgerSession?
     @State private var performance: SessionPerformance?
     @State private var performanceRevision: Int?
@@ -256,14 +346,16 @@ private struct SessionDetail: View {
             } else if let s = session {
                 Card {
                     VStack(alignment: .leading, spacing: 10) {
-                        HStack {
+                        HStack(alignment: .top) {
                             Text(s.displayTitle).font(Theme.heading)
+                                .lineLimit(2).truncationMode(.tail)
+                                .help(s.displayTitle).accessibilityLabel(s.displayTitle)
                             Spacer()
                             Text(s.totals.tokenText + " token").font(Theme.heading).help(
-                                s.totals.tokens.formatted())
+                                s.totals.tokens.formatted()).fixedSize()
                         }
                         Text(
-                            [s.metadata.source.label, ShortFormat.model(s.metadata.model), s.projectLabel].joined(
+                            [s.metadata.source.label, ShortFormat.model(s.metadata.model), project.map { _ in "项目 · " + s.projectLabel }].compactMap { $0 }.joined(
                                 separator: "  ·  ")
                         ).font(Theme.label)
                         Text(
@@ -272,7 +364,14 @@ private struct SessionDetail: View {
                             }.joined(separator: " — ")
                         ).font(Theme.small).foregroundStyle(Theme.muted)
                         TokenComposition(totals: s.totals, showLegend: false)
-                        if let p = performance {
+                        if project != nil {
+                            MetricRibbon(items: [
+                                .init(label: "项目记录", value: s.totals.events.formatted(), icon: "list.bullet.rectangle"),
+                                .init(label: "项目估值", value: s.totals.costText, icon: "banknote"),
+                                .init(label: "输出速度", value: ShortFormat.speed(s.totals.speed), icon: "speedometer",
+                                      help: "该项目在此会话和筛选范围内的计时记录 \(s.totals.speedSamples) 条")
+                            ])
+                        } else if let p = performance {
                             MetricRibbon(items: [
                                 .init(label: "整场会话 · 输出", value: ShortFormat.speed(p.outputPerSecond), icon: "speedometer",
                                       help: "有效输出 ÷ 对应请求总耗时；含计时 \(p.timedEvents) 条，缺计时 \(p.events - p.timedEvents) 条"),
@@ -306,6 +405,7 @@ private struct SessionDetail: View {
                     TableColumn("首 token") { r in Text(ShortFormat.latency(r.detail.event.firstTokenMS)) }
                         .width(min: 52, ideal: 78)
                 }
+                .modifier(RequestTableEdges())
                 PagingControls(page: $page, hasMore: hasMore, count: rows.count)
             }
         }
@@ -325,12 +425,17 @@ private struct SessionDetail: View {
     }
     private func load() async {
         guard let service = store.queryService else { return }
-        let f = store.filter.ledger()
+        var f = store.filter.ledger()
+        if let project {
+            guard f.project == nil || f.project == project else { phase = .empty; return }
+            f.project = project
+        }
         let revision = store.revision
         do {
             let s = try await service.session(source: selected.source, id: selected.id, filter: f)
-            let timing: SessionPerformance
-            if let performance, performanceRevision == revision { timing = performance }
+            let timing: SessionPerformance?
+            if project != nil { timing = nil }
+            else if let performance, performanceRevision == revision { timing = performance }
             else { timing = try await service.sessionPerformance(source: selected.source, id: selected.id) }
             let items = try await service.details(
                 source: selected.source, sessionID: selected.id, filter: f, limit: 101, offset: page * 100)
@@ -343,6 +448,16 @@ private struct SessionDetail: View {
             if !rows.contains(where: { $0.id == inspected }) { inspected = nil }
             phase = s == nil ? .empty : .ready
         } catch { if !Task.isCancelled { phase = .failed } }
+    }
+}
+
+private struct RequestTableEdges: ViewModifier {
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(macOS 26, *) {
+            content.scrollEdgeEffectHidden(true, for: .top).clipped()
+        } else {
+            content.clipped()
+        }
     }
 }
 

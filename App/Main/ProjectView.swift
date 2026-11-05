@@ -2,7 +2,7 @@ import Charts
 import SwiftUI
 import TokenDogCore
 
-private struct ProjectRow: Identifiable {
+struct ProjectRow: Identifiable {
     let group: LedgerGroup
     var id: String { group.key }
     var name: String { ShortFormat.project(group.displayName) }
@@ -14,12 +14,12 @@ private struct ProjectRow: Identifiable {
 }
 
 struct ProjectView: View {
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject var store: DesktopStore
     @ObservedObject private var query: ViewQueries
     @State private var search = ""
     @State private var sorts = [KeyPathComparator(\ProjectRow.token, order: .reverse)]
     @State private var editing: ProjectRow?
-    @State private var alias = ""
     init(store: DesktopStore) {
         self.store = store
         query = store.query
@@ -32,7 +32,11 @@ struct ProjectView: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.spacing) {
-            PageHeading(title: "项目", subtitle: "按仓库汇总用量，选择一项查看趋势与会话")
+            HStack {
+                PageHeading(title: "项目汇总", subtitle: "按项目汇总所选时段的用量，选择项目查看趋势与会话。")
+                Spacer()
+                Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
             FilterChips(store: store)
             if query.phase != .ready {
                 QueryNotice(phase: query.phase, noun: "项目", retry: refresh)
@@ -66,41 +70,63 @@ struct ProjectView: View {
                             }.width(min: 66, ideal: 100)
                             TableColumn("主要模型", value: \.model).width(min: 75, ideal: 135)
                         }.ledgerTableStyle().contextMenu(forSelectionType: String.self) { ids in
-                            if let row = rows.first(where: { ids.contains($0.id) }) {
-                                Button("更改归属…") {
-                                    editing = row
-                                    alias = row.name
-                                }
+                            if let row = rows.first(where: { ids.contains($0.id) }), !row.id.isEmpty, row.id != "未归属" {
+                                Button("更改归属…") { editing = row }
                             }
                         }
                         .overlay { if rows.isEmpty { Text("没有匹配的项目").foregroundStyle(Theme.muted) } }
                     }.frame(minWidth: 260)
                     if let row = rows.first(where: { $0.id == store.selectedProject }) {
-                        ProjectDetail(store: store, row: row, close: { store.selectedProject = nil })
+                        ProjectDetail(store: store, row: row, close: { store.selectedProject = nil }, openSessions: { dismiss() })
                             .frame(minWidth: 250, idealWidth: 330, maxWidth: 480)
                     }
                 }
             }
         }.padding(Theme.pagePadding).background(Theme.background)
             .sheet(item: $editing) { row in
-                VStack(alignment: .leading, spacing: Theme.spacing) {
-                    SectionHeading(title: "更改项目归属", detail: "输入已有项目名可合并统计，原始目录保留在详情中。")
-                    TextField("项目名", text: $alias)
-                    HStack {
-                        Button("取消") { editing = nil }
-                        Button("恢复原始归属") { apply(row, nil) }
-                        Spacer()
-                        Button("保存") { apply(row, alias) }
-                    }
-                }.padding(20).frame(width: 390)
+                ProjectAssignmentSheet(store: store, row: row)
             }
-    }
-    private func apply(_ row: ProjectRow, _ target: String?) {
-        editing = nil
-        Task { await store.renameProject(row.id, to: target) }
     }
     private func refresh() {
         Task { await store.retryReport() }
+    }
+}
+
+struct ProjectAssignmentSheet: View {
+    @ObservedObject var store: DesktopStore
+    let row: ProjectRow
+    @Environment(\.dismiss) private var dismiss
+    @State private var alias: String
+    @State private var saving = false
+
+    init(store: DesktopStore, row: ProjectRow) {
+        self.store = store
+        self.row = row
+        _alias = State(initialValue: row.name)
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.spacing) {
+            SectionHeading(title: "更改项目归属", detail: "同一项目在各会话中的记录一起更新。输入已有项目名可合并统计。")
+            TextField("项目名", text: $alias)
+            HStack {
+                Button("取消") { dismiss() }.buttonStyle(DashboardButton())
+                Button("恢复原始归属") { apply(nil) }.buttonStyle(DashboardButton())
+                Spacer()
+                Button("保存") { apply(alias) }.buttonStyle(DashboardButton(prominent: true))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(alias.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }.padding(20).frame(width: 390).background(Theme.background)
+        .disabled(saving).interactiveDismissDisabled(saving)
+    }
+    private func apply(_ target: String?) {
+        guard !saving else { return }
+        saving = true
+        Task {
+            await store.renameProject(row.id, to: target)
+            saving = false
+            if store.error == nil { dismiss() }
+        }
     }
 }
 
@@ -130,6 +156,7 @@ private struct ProjectDetail: View {
     @ObservedObject var store: DesktopStore
     let row: ProjectRow
     let close: () -> Void
+    let openSessions: () -> Void
     @State private var sessions: [LedgerSession] = []
     @State private var trend: [LedgerSeriesPoint] = []
     @State private var failure = false
@@ -167,6 +194,7 @@ private struct ProjectDetail: View {
                     Button {
                         store.selectedSession = SessionSelection(source: s.metadata.source, id: s.metadata.id)
                         store.page = .sessions
+                        openSessions()
                     } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(s.displayTitle).lineLimit(1).font(Theme.label)
@@ -188,6 +216,7 @@ private struct ProjectDetail: View {
                     store.filter.project = row.id
                     store.selectedSession = nil
                     store.page = .sessions
+                    openSessions()
                 }
             }.padding(.horizontal, 12)
         }.task(id: Key(project: row.id, filter: store.filter, revision: store.revision)) {

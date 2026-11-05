@@ -4,12 +4,11 @@ import SwiftUI
 import TokenDogCore
 
 enum Page: String, CaseIterable {
-    case dashboard = "总览", projects = "项目", sessions = "会话", models = "模型", quota = "额度"
+    case dashboard = "总览", sessions = "会话与项目", models = "模型", quota = "额度"
     var symbol: String {
         switch self {
         case .dashboard: "chart.bar.xaxis"
-        case .projects: "folder"
-        case .sessions: "text.bubble"
+        case .sessions: "folder"
         case .models: "cpu"
         case .quota: "gauge.with.dots.needle.50percent"
         }
@@ -34,6 +33,9 @@ struct CursorPreference: Codable {
     @Published private(set) var cursorUserDirectory: URL?
     @Published private(set) var cursorPreference: CursorPreference?
     @Published private(set) var queryService: TokenDogService?
+    @Published var menuBarEnabled: Bool {
+        didSet { DemoMode.defaults.set(menuBarEnabled, forKey: "menuBarEnabled") }
+    }
     @Published var islandEnabled: Bool {
         didSet {
             DemoMode.defaults.set(islandEnabled, forKey: "islandEnabled")
@@ -54,6 +56,7 @@ struct CursorPreference: Codable {
     init(demonstrationPhase: QueryPhase? = nil) {
         query = ViewQueries(demonstrationPhase: demonstrationPhase)
         let defaults = DemoMode.defaults
+        menuBarEnabled = defaults.bool(forKey: "menuBarEnabled")
         islandEnabled = defaults.bool(forKey: "islandEnabled")
         scans.observeHarnesses(islandEnabled)
         cursorUserDirectory = defaults.string(forKey: "cursorUserDirectory").map { URL(fileURLWithPath: $0) }

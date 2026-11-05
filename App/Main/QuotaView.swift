@@ -17,24 +17,28 @@ extension QuotaCenter {
             return codexWindows.map { window in
                 let percent = window.currentPercent(at: now)
                 return QuotaDisplayLine(id: "\(window.limitID)/\(window.slot)", label: window.displayName,
-                    usedPercent: percent, value: window.hasReset(at: now) ? "已重置，等待新数据" : percent.map { "\($0.formatted())%" } ?? "未知",
+                    usedPercent: percent, value: window.hasReset(at: now) ? "已重置，等待新数据" : percent.map(Self.percentText) ?? "未知",
                     reset: window.resetsAt, observedAt: window.observedAt)
             }
         }
         guard let snap = displayedSnapshot(key) else { return [] }
-        var lines = snap.metrics.enumerated().map { i, item in
-            QuotaDisplayLine(id: "\(key)/\(i)", label: item.label, usedPercent: item.unit == "%" ? item.value : nil,
-                value: item.unit == "%" ? "\(item.value.formatted())%" : "\(item.value.formatted(.number.precision(.fractionLength(2)))) \(item.unit)",
+        var occurrences: [String: Int] = [:]
+        var lines = snap.metrics.map { item in
+            let series = "\(key)/metric/\(item.unit)/\(item.label)"
+            let index = occurrences[series, default: 0]
+            occurrences[series] = index + 1
+            return QuotaDisplayLine(id: "\(series)/\(index)", label: item.label, usedPercent: item.unit == "%" ? item.value : nil,
+                value: item.unit == "%" ? Self.percentText(item.value) : "\(item.value.formatted(.number.precision(.fractionLength(2)))) \(item.unit)",
                 reset: item.reset, observedAt: snap.observedAt)
         }
         var matchedMetrics = Set<Int>()
         for sample in snap.windowSamples ?? [] {
-            let metric: (String, SubscriptionAmount)
+            let metric: (String, SubscriptionAmount)?
             if let cap = sample.resolvedCap { metric = (cap.isDerived ? "估计上限" : "上限", cap) }
             else if let used = sample.resolvedUsed { metric = ("已用", used) }
             else if let left = sample.resolvedRemaining { metric = ("剩余", left) }
-            else { continue }
-            let quantity = metric.0 + " " + metric.1.value.formatted() + " " + metric.1.unit
+            else { metric = nil }
+            let quantity = metric.map { $0.0 + " " + $0.1.value.formatted() + " " + $0.1.unit }
             let match = snap.metrics.indices.first { index in
                 let metric = snap.metrics[index]
                 return !matchedMetrics.contains(index) && metric.label == sample.label
@@ -42,8 +46,9 @@ extension QuotaCenter {
             }
             if let match { matchedMetrics.insert(match) }
             let existing = match.map { lines[$0] }
+            guard existing != nil || quantity != nil else { continue }
             let value = [existing?.value, quantity].compactMap { $0 }.joined(separator: " · ")
-            let line = QuotaDisplayLine(id: existing?.id ?? "\(key)/\(sample.windowKey)", label: sample.label,
+            let line = QuotaDisplayLine(id: "\(sample.plan.rawValue)/\(sample.pool.rawValue)/\(sample.windowKey)", label: sample.label,
                 usedPercent: sample.percentUsed, value: value, reset: sample.resetsAt, observedAt: sample.observedAt)
             if let match { lines[match] = line } else { lines.append(line) }
         }
@@ -53,17 +58,27 @@ extension QuotaCenter {
                                     reset: reset, observedAt: line.observedAt)
         }
     }
+    private static func percentText(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(0...2))) + "%"
+    }
+    func visibleLines(for key: String, now: Date = .now) -> [QuotaDisplayLine] {
+        guard isVisible(key) else { return [] }
+        return lines(for: key, now: now).filter { isVisible(key, line: $0.id) }
+    }
     var favorites: [QuotaDisplayLine] {
-        let keys = pinned.isEmpty ? ["codex", "cursor"] + QuotaProvider.allCases.map(\.rawValue) : [pinned]
-        return Array(keys.flatMap { key in
+        let keys = pinned.isEmpty ? Self.providerKeys : [pinned]
+        let groups = keys.map { key in
             let issue = displayedIssue(key)
-            return lines(for: key).map { line in
+            return visibleLines(for: key).map { line in
                 let name = (QuotaProvider(rawValue: key)?.label ?? key.capitalized) + " · " + line.label
                 let label = issue == nil ? name : name + " · 保留旧值"
                 return QuotaDisplayLine(id: line.id, label: label, usedPercent: line.usedPercent,
                     value: line.value, reset: line.reset, observedAt: line.observedAt, retained: issue != nil)
             }
-        }.prefix(3))
+        }
+        // With automatic selection, give each visible subscription a place before its second meter.
+        let first = groups.compactMap(\.first)
+        return first + groups.flatMap { $0.dropFirst() }
     }
 
     func displayedIssue(_ key: String) -> QuotaProblem? {
@@ -85,14 +100,13 @@ struct MeterLine: View {
             HStack { Text(item.label); Spacer(); Text(item.value).monospacedDigit().fontWeight(.semibold) }.font(Theme.label)
             if let used = item.usedPercent { SignalBar(ratio: used / 100, color: level) }
             if let reset = item.reset {
-                let minutes = Int(ceil(max(0, reset.timeIntervalSince(now)) / 60))
-                Text(minutes == 0 ? "已到重置时刻，等待新观测" : minutes < 60 ? "\(minutes) 分钟后重置" : "\(minutes / 60) 小时 \(minutes % 60) 分后重置")
-                    .font(Theme.small).foregroundStyle(.secondary)
+                Text(QuotaClock.resetDescription(reset, now: now))
+                    .font(Theme.small).foregroundStyle(.secondary).help(reset.formatted())
             } else if item.usedPercent != nil {
                 Text("重置时间未知").font(Theme.small).foregroundStyle(.secondary)
             }
             if showsObservation {
-                Text("本窗口观测于 " + item.observedAt.formatted(.relative(presentation:.numeric)))
+                Text("本窗口读取于 " + QuotaClock.time(item.observedAt))
                     .font(Theme.small).foregroundStyle(.secondary).help(item.observedAt.formatted())
             }
         }
@@ -144,12 +158,17 @@ struct QuotaView: View {
     @State private var cursor = false
     @State private var calculator: String?
     @State private var showsWindows = false
+    @State private var showsVisibility = false
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.spacing) {
                 HStack { PageHeading(title: "额度", subtitle: "按账户的服务窗口查看已用比例、余额和下次重置时间。"); Spacer()
+                    Button { showsVisibility = true } label: { Label("管理显示", systemImage: "slider.horizontal.3") }
                     Button { showsWindows = true } label: { Label("订阅窗口账本", systemImage: "calendar") }.buttonStyle(DashboardButton(prominent: true))
                     Button { center.refreshAll() } label: { Label("立即刷新", systemImage: "arrow.clockwise") }.disabled(center.enabled.isEmpty && center.desktopEnabled.isEmpty)
+                }
+                if let next = center.nextRefreshAt, !center.enabled.isEmpty || !center.desktopEnabled.isEmpty {
+                    Text("下次自动刷新 " + QuotaClock.time(next)).font(Theme.small).foregroundStyle(Theme.muted)
                 }
                 if center.demoState == .loading {
                     ProgressView("正在读取额度快照…")
@@ -162,8 +181,12 @@ struct QuotaView: View {
                         SectionHeading(title: "还没有额度快照", detail: "可立即读取已登录的 Codex 和 Cursor，或连接下方的服务。")
                     }
                     TimelineView(.periodic(from: .now, by: 60)) { timeline in
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 255), spacing: Theme.spacing)], alignment: .leading, spacing: Theme.spacing) {
-                            ForEach(["codex","cursor"] + QuotaProvider.allCases.map(\.rawValue), id: \.self) { key in
+                        let providers = QuotaCenter.providerKeys.filter { center.isVisible($0) }
+                        if providers.isEmpty {
+                            ContentUnavailableView("已隐藏所有方案", systemImage: "eye.slash", description: Text("在「管理显示」中可重新显示。"))
+                        }
+                        QuotaCardGrid {
+                            ForEach(providers, id: \.self) { key in
                                 quotaCard(key, now: max(timeline.date, .now))
                             }
                         }
@@ -173,6 +196,7 @@ struct QuotaView: View {
         }.background(Theme.background)
         .sheet(item: $connect) { provider in QuotaConnectionSheet(provider: provider, center: center) }
         .sheet(isPresented: $cursor) { CursorQuotaForm(center: center) }
+        .sheet(isPresented: $showsVisibility) { QuotaVisibilitySheet(center: center) }
         .sheet(isPresented: $showsWindows) { SubscriptionWindowsView(center: center, service: service, codexRoot: codexRoot, ledgerRevision: ledgerRevision) }
     }
     private func quotaCard(_ key: String, now: Date) -> some View {
@@ -199,12 +223,16 @@ struct QuotaView: View {
                     Button(center.showsManualCursor ? "查看官方读数" : "查看独立的手动快照") { center.showsManualCursor.toggle() }
                         .buttonStyle(.link)
                 }
-                ForEach(lines) { MeterLine(item: $0, now: now, showsObservation:Set(lines.map(\.observedAt)).count > 1) }
+                let visible = lines.filter { center.isVisible(key, line: $0.id) }
+                ForEach(visible) { MeterLine(item: $0, now: now, showsObservation: Set(visible.map(\.observedAt)).count > 1) }
+                if visible.isEmpty && !lines.isEmpty {
+                    Button("已隐藏额度窗口 · 管理显示") { showsVisibility = true }.buttonStyle(.link)
+                }
                 if let partial = presentation.partial { Text(partial).font(Theme.small).foregroundStyle(Theme.warning) }
+                Spacer(minLength: 0)
                 if let observed {
                     let source = center.currentSource(key) ?? provider?.label
-                    let stamp = presentation.stale ? observed.formatted(date: .abbreviated, time: .shortened) : observed.formatted(.relative(presentation: .numeric))
-                    Text([source, "观测于 " + stamp].compactMap { $0 }.joined(separator: " · "))
+                    Text([source, "最近读取 " + QuotaClock.time(observed)].compactMap { $0 }.joined(separator: " · "))
                         .font(Theme.small).foregroundStyle(Theme.muted).help(observed.formatted())
                 }
                 HStack {
@@ -256,7 +284,7 @@ private struct CursorQuotaForm: View {
             }.pickerStyle(.segmented)
             Toggle("录入另一账户，开启独立历史", isOn: $newAccount).font(Theme.small)
             Text("从 Usage / Spending 复制数字；百分比填写已用比例，未知项留空。").foregroundStyle(.secondary)
-            DatePicker("页面观测时间", selection: $observed, in: ...Date.now)
+            CalendarField("页面观测时间", selection: $observed, latest: .now)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     Toggle("展开绝对上限和窗口起始时间字段", isOn: $showBounds).font(Theme.label)
@@ -316,9 +344,9 @@ private struct CursorQuotaForm: View {
                 preview = nil
             })).font(Theme.small)
             if dates.wrappedValue[label] != nil {
-                DatePicker(title, selection: Binding(get: { dates.wrappedValue[label] ?? observed }, set: {
+                CalendarField(title, selection: Binding(get: { dates.wrappedValue[label] ?? observed }, set: {
                     dates.wrappedValue[label] = $0; preview = nil
-                })).labelsHidden()
+                }), showsLabel: false)
             }
         }
     }

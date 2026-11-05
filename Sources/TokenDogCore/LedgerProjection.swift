@@ -235,7 +235,7 @@ final class FactWriter {
       cacheWrite: e.cacheWrite, reasoning: e.reasoning,
       reportedTotal: e.reportedTotal, durationMS: e.durationMS, firstTokenMS: e.firstTokenMS,
       reportedSpeed: e.reportedSpeed)
-    let price = PriceBook.estimate(normalized)
+    let (price, reason) = PriceBook.valuation(normalized)
     let priceStatus: LedgerPriceStatus =
       price.map { $0.isCarriedForward ? .carried : .priced } ?? .unpriced
     let detail = try price.map {
@@ -244,20 +244,6 @@ final class FactWriter {
     let hour =
       e.timestamp.flatMap { Int(exactly: floor($0.timeIntervalSince1970 / 3600) * 3600) }
       ?? LedgerProjection.unknownHour
-    let reason: String
-    if price != nil {
-      reason = ""
-    } else if model == nil {
-      reason = "缺模型"
-    } else if model?.lowercased() == "codex-auto-review" {
-      reason = "自动审查未报告实际模型"
-    } else if e.timestamp == nil {
-      reason = "缺请求时间"
-    } else if e.input == nil || e.output == nil {
-      reason = "缺输入或输出计数"
-    } else {
-      reason = "无适用价目或计量不完整"
-    }
     let values =
       LedgerProjection.bindings(normalized) + [
         .text(key), .text(display), .text(model.map(PriceBook.canonicalModel) ?? ""),

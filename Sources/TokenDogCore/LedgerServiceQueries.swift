@@ -35,6 +35,9 @@ extension TokenDogService {
   public nonisolated func session(source: SourceKind, id: String, filter: LedgerFilter = .init())
     async throws -> LedgerSession?
   { try await queryWorker.perform { try $0.session(source: source, id: id, filter: filter) } }
+  public nonisolated func sessionProjects(source: SourceKind, id: String, filter: LedgerFilter = .init())
+    async throws -> [LedgerGroup]
+  { try await queryWorker.perform { try $0.sessionProjects(source: source, id: id, filter: filter) } }
   public nonisolated func details(
     source: SourceKind, sessionID: String, filter: LedgerFilter = .init(), limit: Int = 100,
     offset: Int = 0
@@ -46,6 +49,10 @@ extension TokenDogService {
   }
   public nonisolated func sourceStats() async throws -> [LedgerSourceStat] {
     try await queryWorker.perform { try $0.sourceStats() }
+  }
+
+  public nonisolated func modelRateRoutes(_ filter: LedgerFilter) async throws -> [String: [ModelRateRoute]] {
+    try await queryWorker.perform { try $0.modelRateRoutes(filter) }
   }
   public nonisolated func latestTimed() async throws -> (Date, Double, SourceKind)? {
     try await queryWorker.perform { try $0.latestTimed() }

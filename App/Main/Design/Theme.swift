@@ -246,9 +246,9 @@ struct MetricRibbon: View {
 }
 
 extension View {
-    func ledgerTableStyle() -> some View {
+    func ledgerTableStyle(minimumRowHeight: CGFloat = 36) -> some View {
         self.tableStyle(.inset(alternatesRowBackgrounds: false))
-            .environment(\.defaultMinListRowHeight, 36)
+            .environment(\.defaultMinListRowHeight, minimumRowHeight)
             .scrollContentBackground(.hidden)
             .background(Theme.surface)
             .clipShape(RoundedRectangle(cornerRadius: 11))

@@ -5,8 +5,8 @@ import Vision
 import XCTest
 @testable import TokenDog
 
-@MainActor final class WorkspaceInteractionTests: XCTestCase {
-    private func visibleLabels(in view: NSView) throws -> [(String, CGPoint)] {
+@MainActor extension XCTestCase {
+    func visibleLabels(in view: NSView) throws -> [(String, CGPoint)] {
         view.layoutSubtreeIfNeeded()
         let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: bitmap)
@@ -23,7 +23,7 @@ import XCTest
         }
     }
 
-    private func click(_ point: CGPoint, in window: NSWindow) throws {
+    func click(_ point: CGPoint, in window: NSWindow) throws {
         func event(_ type: NSEvent.EventType) throws -> NSEvent {
             try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
@@ -33,6 +33,9 @@ import XCTest
         window.sendEvent(try event(.leftMouseDown))
     }
 
+}
+
+@MainActor final class WorkspaceInteractionTests: XCTestCase {
     private func nativeTable(in view: NSView) -> NSTableView? {
         if let table = view as? NSTableView { return table }
         for child in view.subviews {
@@ -68,6 +71,40 @@ import XCTest
         XCTAssertTrue(text.contains(tpmValue), "弹层未显示当前筛选的 TPM：\(popover)")
     }
 
+    func testLongSessionHeaderRemainsLegibleAboveScrolledRequests() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "TokenDog-session-title-" + UUID().uuidString)
+        let file = folder.appending(path: "synthetic.sqlite")
+        let service = try TokenDogService(databaseURL: file)
+        removeFixture(folder, after: service)
+        let db = try UsageLedger(url: file)
+        let now = Date.now
+        let title = "Verify readable session title " + String(repeating: "long synthetic session name ", count: 36)
+        try db.upsert((0..<150).map { i in
+            UsageEvent(id: "\(i)", source: .codex, sessionID: "long", timestamp: now.addingTimeInterval(-Double(i)),
+                       input: 100, output: 50)
+        })
+        try db.syncSessions([.init(source: .codex, id: "long", title: title)], source: .codex)
+        let store = DesktopStore()
+        try await store.useDemonstrationService(service)
+        store.page = .sessions
+        store.selectedSession = .init(source: .codex, id: "long")
+        let host = NSHostingView(rootView: MainWindow(store: store, quotaCenter: QuotaCenter(demoState: .empty)))
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 1090, height: 760),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+        try await Task.sleep(for: .milliseconds(300))
+        let table = try XCTUnwrap(nativeTable(in: host))
+        XCTAssertGreaterThan(table.numberOfRows, 50)
+        table.scrollRowToVisible(50)
+        try await Task.sleep(for: .milliseconds(180))
+        let labels = try visibleLabels(in: host)
+        XCTAssertTrue(labels.contains { $0.0.lowercased().contains("readable session title") }, "滚动请求后应仍能读出标题首行")
+        XCTAssertLessThanOrEqual(labels.filter { $0.0.lowercased().contains("synthetic session") }.count, 2)
+        XCTAssertTrue(labels.contains { $0.0.contains("请求明细") })
+    }
+
     func testSidebarNavigationAndSessionDrillDown() async throws {
         let store = try await workspaceFixture()
         let host = NSHostingView(rootView: MainWindow(store: store, quotaCenter: QuotaCenter(demoState: .ready)))
@@ -78,29 +115,25 @@ import XCTest
         window.makeKeyAndOrderFront(nil)
         defer { window.orderOut(nil); window.contentView = nil }
         try await Task.sleep(for: .milliseconds(260))
-        for page in [Page.projects,.sessions,.models,.quota,.dashboard] {
+        for page in [Page.sessions,.models,.quota,.dashboard] {
             let labels = try visibleLabels(in: host)
             let target = try XCTUnwrap(labels.first { $0.1.x < 160 && $0.0.contains(page.rawValue) },
                                        "侧栏未显示 \(page.rawValue)：\(labels.filter { $0.1.x < 160 }.map(\.0))")
             try click(target.1, in: window)
             try await Task.sleep(for: .milliseconds(250))
             XCTAssertEqual(store.page, page)
-            if page == .projects || page == .sessions {
-                let table = try XCTUnwrap(nativeTable(in: host))
-                XCTAssertGreaterThan(table.numberOfRows, 0)
-                table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+            if page == .sessions {
+                let list = try visibleLabels(in: host)
+                let open = try XCTUnwrap(list.first { $0.0.contains("会话详情") })
+                try click(open.1, in: window)
                 try await Task.sleep(for: .milliseconds(250))
-                if page == .projects {
-                    XCTAssertNotNil(store.selectedProject)
-                } else {
-                    XCTAssertNotNil(store.selectedSession)
-                    let detail = try visibleLabels(in: host)
-                    XCTAssertTrue(detail.contains { $0.0.contains("首 token") || $0.0.contains("TPM") }, "未显示会话速度")
-                    let back = try XCTUnwrap(detail.first { $0.0.contains("返回列表") })
-                    try click(back.1, in: window)
-                    try await Task.sleep(for: .milliseconds(100))
-                    XCTAssertNil(store.selectedSession)
-                }
+                XCTAssertNotNil(store.selectedSession)
+                let detail = try visibleLabels(in: host)
+                XCTAssertTrue(detail.contains { $0.0.contains("首 token") || $0.0.contains("TPM") }, "未显示会话速度")
+                let back = try XCTUnwrap(detail.first { $0.0.contains("返回列表") })
+                try click(back.1, in: window)
+                try await Task.sleep(for: .milliseconds(100))
+                XCTAssertNil(store.selectedSession)
             }
         }
         try await verifyPeriodSpeed(in: window, view: host, store: store)
