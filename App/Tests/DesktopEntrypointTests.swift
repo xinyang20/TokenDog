@@ -82,6 +82,24 @@ import XCTest
         let settings = try XCTUnwrap(NSApp.windows.first { $0.isVisible && !windowsBefore.contains($0.windowNumber) && $0.frame.width >= 800 })
         defer { settings.close() }
         try await clickLabel("显示", in: settings)
+        let appearance = AppearanceSettings.shared
+        let originalPack = appearance.pack, originalMode = appearance.mode
+        let originalAccent = appearance.accentChoice
+        defer { appearance.pack = originalPack; appearance.mode = originalMode; appearance.accentChoice = originalAccent }
+        try await clickLabel("紫罗兰", in: settings)
+        XCTAssertEqual(appearance.accentChoice, .violet)
+        XCTAssertEqual(DemoMode.defaults.string(forKey: "accentChoice"), AccentChoice.violet.rawValue)
+        try await clickLabel("深色", in: settings)
+        XCTAssertEqual(NSApp.appearance?.name, .darkAqua)
+        try await clickLabel("Absolutely", in: settings)
+        XCTAssertEqual(appearance.pack, .absolutely)
+        XCTAssertEqual(appearance.accentChoice, .violet)
+        try await clickLabel("随主题", in: settings)
+        XCTAssertEqual(appearance.accentChoice, .automatic)
+        try await clickLabel("跟随系统", in: settings)
+        XCTAssertNil(NSApp.appearance)
+        try await clickLabel("浅色", in: settings)
+        XCTAssertEqual(NSApp.appearance?.name, .aqua)
         XCTAssertFalse(menuBarActive)
         XCTAssertFalse(islandActive)
         try await clickLabel("显示菜单栏图标", in: settings)

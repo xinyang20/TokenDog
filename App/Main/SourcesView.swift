@@ -26,7 +26,7 @@ struct SourcesView: View {
                 Card {
                     HStack(alignment: .top) {
                         VStack(alignment: .leading, spacing: 5) {
-                            Label(kind.label, systemImage: Theme.symbol(kind)).font(Theme.heading)
+                            Label { Text(kind.label) } icon: { Image(systemName: Theme.symbol(kind)).foregroundStyle(Theme.toolColor(kind)) }.font(Theme.heading)
                             Text(store.statuses[kind] ?? (store.enabled.contains(kind) ? "已启用" : "未启用"))
                                 .font(Theme.label).foregroundStyle(Theme.muted)
                             Text(store.paths[kind]?.path ?? "演示来源").font(Theme.mono).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
@@ -143,7 +143,7 @@ private struct CodexAuditSheet: View {
                     }.padding(.vertical, 3)
                 }
             } else if let error {
-                Text(error).foregroundStyle(.red)
+                Text(error).foregroundStyle(Theme.danger)
                 Spacer()
             } else {
                 ProgressView("正在读取状态库…")

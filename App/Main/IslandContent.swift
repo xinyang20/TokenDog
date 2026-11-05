@@ -10,6 +10,9 @@ struct IslandContent: View {
   @AppStorage("islandLeftMetric", store: DemoMode.defaults) private var leftMetric = IslandMetric.today
   @AppStorage("islandRightMetric", store: DemoMode.defaults) private var rightMetric = IslandMetric.cost
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.colorScheme) private var appScheme
+  private var foreground: Color { controller.layout?.pill == true ? Theme.ink : Theme.onHero }
+  private var highlight: Color { controller.layout?.pill == true ? Theme.accent : Theme.notchAccent }
   @State private var selected = Page.overview
   @State private var quotaAnchor: String?
 
@@ -31,12 +34,11 @@ struct IslandContent: View {
         }
       }
       .frame(width: layout.visibleRect.width, height: layout.visibleRect.height, alignment: .top)
-      .foregroundStyle(.white)
-      .background(LinearGradient(colors: [.black, Color(red: 0.065, green: 0.094, blue: 0.086)],
-                                 startPoint: .top, endPoint: .bottom), in: IslandContour(pill: layout.pill))
-      .overlay { IslandContour(pill: layout.pill).stroke(Color.white.opacity(controller.expanded ? 0.16 : 0.04), lineWidth: 1) }
+      .foregroundStyle(foreground)
+      .background(layout.pill ? Theme.surface : Theme.notchSurface, in: IslandContour(pill: layout.pill))
+      .overlay { IslandContour(pill: layout.pill).stroke(foreground.opacity(controller.expanded ? 0.16 : 0.04), lineWidth: 1) }
       .clipShape(IslandContour(pill: layout.pill)).contentShape(IslandContour(pill: layout.pill))
-      .environment(\.colorScheme, .dark)
+      .environment(\.colorScheme, layout.pill ? appScheme : .dark)
       .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: controller.expanded)
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       .offset(x: layout.visibleRect.minX)
@@ -64,9 +66,9 @@ struct IslandContent: View {
             HStack(spacing: 4) {
               Image(systemName: page.symbol)
               Text(page.rawValue)
-            }.font(.caption.weight(.semibold)).padding(.horizontal, 8).frame(height: 24)
-              .background(selected == page ? .white.opacity(0.15) : .clear, in: Capsule())
-          }.help(page.rawValue).accessibilityLabel(page.rawValue)
+            }.font(.caption.weight(.semibold)).frame(width: 56, height: 24)
+              .background(selected == page ? foreground.opacity(0.15) : .clear, in: Capsule())
+          }.help(page.rawValue).accessibilityLabel(page.rawValue).accessibilityIdentifier("island.tab." + page.rawValue)
             .accessibilityAddTraits(selected == page ? .isSelected : [])
         }
         Spacer()
@@ -79,12 +81,12 @@ struct IslandContent: View {
       case .breakdown:
         IslandLedgerDetail(service: store.queryService, revision: store.revision)
       }
-      Divider().overlay(.white.opacity(0.16))
+      Divider().overlay(foreground.opacity(0.16))
       HStack(spacing: 7) {
-        Image(systemName: "waveform.path.ecg").foregroundStyle(Theme.mint)
+        Image(systemName: "waveform.path.ecg").foregroundStyle(highlight)
         Text(store.scans.live.headline).lineLimit(1)
         Spacer(minLength: 4)
-        Text(store.scans.live.compactValue).foregroundStyle(Theme.mint)
+        Text(store.scans.live.compactValue).foregroundStyle(highlight)
       }.font(.caption.weight(.medium)).help(store.scans.live.detail)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -98,7 +100,7 @@ struct IslandContent: View {
         VStack(alignment: .leading, spacing: 2) {
           Text("今日 Token").font(.caption).foregroundStyle(.secondary)
           Text(snap.today.tokenText).font(.system(size: 32, weight: .semibold, design: .rounded)).monospacedDigit()
-          Text(snap.today.costText).font(.caption.monospacedDigit()).foregroundStyle(Theme.mint)
+          Text(snap.today.costText).font(.caption.monospacedDigit()).foregroundStyle(highlight)
         }
         Spacer(minLength: 0)
         VStack(alignment: .trailing, spacing: 5) {
@@ -107,7 +109,7 @@ struct IslandContent: View {
              let hour = Calendar.current.dateInterval(of: .hour, for: updated) {
             Chart(snap.trend) { point in
               BarMark(x: .value("小时", point.date, unit: .hour), y: .value("Token", point.tokens), width: .ratio(0.7))
-                .foregroundStyle(Theme.mint).cornerRadius(2)
+                .foregroundStyle(highlight).cornerRadius(2)
             }.chartXScale(domain: hour.end.addingTimeInterval(-86400)...hour.end)
               .chartXAxis(.hidden).chartYAxis(.hidden).frame(width: 136, height: 36)
           } else { Text("暂无记录").font(.caption) }
@@ -174,7 +176,7 @@ struct IslandContent: View {
                 }.padding(10)
                   .frame(width: 180, alignment: .topLeading)
                   .frame(maxHeight: .infinity, alignment: .topLeading)
-                  .background(.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 10))
+                  .background(foreground.opacity(0.065), in: RoundedRectangle(cornerRadius: 10))
                   .id(key)
               }
             }.fixedSize(horizontal: false, vertical: true)
@@ -190,13 +192,13 @@ struct IslandContent: View {
 
   private func period(_ title: String, _ totals: LedgerTotals) -> some View {
     VStack(alignment: .leading, spacing: 3) {
-      Text(title).font(.caption2).foregroundStyle(.white.opacity(0.74))
+      Text(title).font(.caption2).foregroundStyle(foreground.opacity(0.74))
       Text(totals.tokenText).font(.system(size: 19, weight: .bold, design: .rounded))
-      Text(totals.costText).font(.caption.monospacedDigit()).foregroundStyle(Theme.mint)
+      Text(totals.costText).font(.caption.monospacedDigit()).foregroundStyle(highlight)
         .fixedSize(horizontal: false, vertical: true)
     }
     .frame(maxWidth: .infinity, alignment: .leading).padding(9)
-    .background(.white.opacity(0.085), in: RoundedRectangle(cornerRadius: 8))
+    .background(foreground.opacity(0.085), in: RoundedRectangle(cornerRadius: 8))
   }
 
   private struct Reading {
@@ -249,7 +251,7 @@ struct IslandContent: View {
 
   private func metric(_ reading: Reading, width: CGFloat, label: String) -> some View {
     HStack(spacing: 4) {
-      Image(systemName: reading.symbol).foregroundStyle(Theme.mint).frame(width: 14)
+      Image(systemName: reading.symbol).foregroundStyle(highlight).frame(width: 14)
       ViewThatFits(in: .horizontal) {
         Text(reading.value).fixedSize()
         Text(reading.compact).lineLimit(1).minimumScaleFactor(0.7)

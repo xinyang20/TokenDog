@@ -75,9 +75,9 @@ import XCTest
 
     private func verifyPeriodSpeed(in window: NSWindow, view: NSView, store: DesktopStore) async throws {
         let labels = try visibleLabels(in: view)
-        let speed = try XCTUnwrap(labels.first { $0.0.contains("输出速度中位数") }, "总览未显示速度入口")
+        let speed = try XCTUnwrap(labels.first { $0.0.contains("中位数") || $0.0.contains("tok/s") }?.1, "总览未显示速度入口：\(labels.map(\.0))")
         let previous = Set(NSApp.windows.filter(\.isVisible).map(ObjectIdentifier.init))
-        try click(speed.1, in: window)
+        try click(speed, in: window)
         try await Task.sleep(for: .milliseconds(350))
         let visible = NSApp.windows.filter { $0.isVisible && !previous.contains(ObjectIdentifier($0)) }
         let surfaces = visible.compactMap(\.contentView) + [view]

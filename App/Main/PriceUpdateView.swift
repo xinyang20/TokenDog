@@ -39,7 +39,7 @@ struct PriceUpdateView: View {
                 Text("点击「预览差异」查看可更新的模型、价格和生效区间。")
                     .font(.callout).foregroundStyle(.secondary).frame(maxHeight: .infinity)
             }
-            if let error { Text(error).foregroundStyle(.red) }
+            if let error { Text(error).foregroundStyle(Theme.danger) }
             HStack {
                 Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()

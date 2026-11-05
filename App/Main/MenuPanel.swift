@@ -67,26 +67,26 @@ struct StatusPanel: View {
           "API 等价美元", value: snap.today.usdEvents > 0 ? ShortFormat.money(snap.today.usd) : "—")
       }
       VStack(alignment: .leading, spacing: 6) {
-        Text("近 24 小时").font(Theme.small).foregroundStyle(.white.opacity(0.74))
+        Text("近 24 小时").font(Theme.small).foregroundStyle(Theme.onHero.opacity(0.74))
         if snap.trend.isEmpty {
-          Text("暂无小时记录").font(Theme.small).foregroundStyle(.white.opacity(0.74)).frame(height: 36)
+          Text("暂无小时记录").font(Theme.small).foregroundStyle(Theme.onHero.opacity(0.74)).frame(height: 36)
         } else {
           Chart(snap.trend) { point in
             AreaMark(x: .value("小时", point.date), y: .value("Token", point.tokens))
               .foregroundStyle(
                 LinearGradient(
-                  colors: [Theme.mint.opacity(0.30), .clear], startPoint: .top, endPoint: .bottom)
+                  colors: [Theme.heroAccent.opacity(0.30), .clear], startPoint: .top, endPoint: .bottom)
               )
             LineMark(x: .value("小时", point.date), y: .value("Token", point.tokens))
-              .foregroundStyle(Theme.mint).lineStyle(StrokeStyle(lineWidth: 1.7))
+              .foregroundStyle(Theme.heroAccent).lineStyle(StrokeStyle(lineWidth: 1.7))
             if snap.trend.count == 1 {
               PointMark(x: .value("小时", point.date), y: .value("Token", point.tokens))
-                .foregroundStyle(Theme.mint)
+                .foregroundStyle(Theme.heroAccent)
             }
           }.chartXAxis(.hidden).chartYAxis(.hidden).frame(height: 36)
         }
       }
-      }.padding(14).foregroundStyle(.white).background(LinearGradient(colors:[Theme.heroStart,Theme.heroEnd], startPoint:.topLeading, endPoint:.bottomTrailing), in: RoundedRectangle(cornerRadius:12))
+      }.padding(14).foregroundStyle(Theme.onHero).background(LinearGradient(colors:[Theme.heroStart,Theme.heroEnd], startPoint:.topLeading, endPoint:.bottomTrailing), in: RoundedRectangle(cornerRadius:12))
       if quotas.favorites.isEmpty {
         Text("尚无关注的额度").font(Theme.small).foregroundStyle(Theme.muted)
       } else {
@@ -140,7 +140,7 @@ struct StatusPanel: View {
 
   private func metric(_ title: String, value: String) -> some View {
     VStack(alignment: .leading, spacing: 2) {
-      Text(title).font(Theme.small).foregroundStyle(.white.opacity(0.78))
+      Text(title).font(Theme.small).foregroundStyle(Theme.onHero.opacity(0.78))
       Text(value).font(.system(size: 26, weight: .bold, design: .rounded).monospacedDigit()).lineLimit(1)
         .minimumScaleFactor(0.65)
     }.frame(maxWidth: .infinity, alignment: .leading)

@@ -1,8 +1,57 @@
 import SwiftUI
 import TokenDogCore
 
+enum ThemePack: String, CaseIterable { case standard = "默认", absolutely = "Absolutely" }
+enum AccentChoice: String, CaseIterable {
+    case automatic, blue, terracotta, teal, violet, rose, amber
+    var label: String {
+        switch self {
+        case .automatic: "随主题"
+        case .blue: "海蓝"
+        case .terracotta: "陶橙"
+        case .teal: "青碧"
+        case .violet: "紫罗兰"
+        case .rose: "玫瑰"
+        case .amber: "琥珀"
+        }
+    }
+}
+
+enum DisplayAppearance: String, CaseIterable {
+    case light = "浅色", dark = "深色", system = "跟随系统"
+    var native: NSAppearance? {
+        switch self {
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        case .system: nil
+        }
+    }
+}
+
+@MainActor @Observable final class AppearanceSettings {
+    static let shared = AppearanceSettings()
+    var pack: ThemePack {
+        didSet { DemoMode.defaults.set(pack.rawValue, forKey: "themePack") }
+    }
+    var accentChoice: AccentChoice {
+        didSet { DemoMode.defaults.set(accentChoice.rawValue, forKey: "accentChoice") }
+    }
+    var mode: DisplayAppearance {
+        didSet {
+            DemoMode.defaults.set(mode.rawValue, forKey: "displayAppearance")
+            apply()
+        }
+    }
+    private init() {
+        pack = DemoMode.defaults.string(forKey: "themePack").flatMap(ThemePack.init(rawValue:)) ?? .standard
+        accentChoice = DemoMode.defaults.string(forKey: "accentChoice").flatMap(AccentChoice.init(rawValue:)) ?? .automatic
+        mode = DemoMode.defaults.string(forKey: "displayAppearance").flatMap(DisplayAppearance.init(rawValue:)) ?? .light
+    }
+    func apply() { NSApplication.shared.appearance = mode.native }
+}
+
 enum Theme {
-    private static func color(_ light: UInt32, _ dark: UInt32) -> Color {
+    nonisolated private static func color(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(
             nsColor: NSColor(name: nil) { appearance in
                 let value = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
@@ -11,21 +60,77 @@ enum Theme {
                     blue: CGFloat(value & 255) / 255, alpha: 1)
             })
     }
-    static let background = color(0xF2F5F2, 0x101916)
-    static let surface = color(0xFDFEFC, 0x1A2621)
-    static let layer = color(0xEAF0EB, 0x25342D)
-    static let border = color(0xD7E1D9, 0x34463A)
-    static let ink = color(0x142920, 0xE7F2EA)
-    static let muted = color(0x50665A, 0xA5BAAB)
-    static let accent = color(0x086B4B, 0x74E6A6)
-    static let selection = color(0xD7EEE0, 0x224A37)
-    static let rail = color(0xEAF0E9, 0x14201A)
-    static let good = color(0x08754A, 0x6BDBA0)
-    static let warning = color(0x965619, 0xF1B879)
-    static let danger = color(0xB33B4A, 0xFF92A1)
-    static let heroStart = color(0x103D30, 0x103B2B)
-    static let heroEnd = color(0x184B37, 0x1A513A)
-    static let mint = Color(red: 0.66, green: 0.96, blue: 0.75)
+    private struct Pair {
+        let standard: Color, absolutely: Color
+        init(_ l: UInt32, _ d: UInt32, _ al: UInt32, _ ad: UInt32) {
+            standard = Theme.color(l, d); absolutely = Theme.color(al, ad)
+        }
+        @MainActor var current: Color { AppearanceSettings.shared.pack == .standard ? standard : absolutely }
+    }
+    private static let backgroundPair = Pair(0xFFFFFF, 0x111720, 0xFAF9F5, 0x141413)
+    @MainActor static var background: Color { backgroundPair.current }
+    private static let surfacePair = Pair(0xFFFFFF, 0x1C2532, 0xFFFEF9, 0x20201E)
+    @MainActor static var surface: Color { surfacePair.current }
+    private static let layerPair = Pair(0xEDF2F8, 0x293545, 0xE8E6DC, 0x30302C)
+    @MainActor static var layer: Color { layerPair.current }
+    private static let borderPair = Pair(0xCED8E5, 0x404E60, 0xD6D2C6, 0x474640)
+    @MainActor static var border: Color { borderPair.current }
+    private static let inkPair = Pair(0x152336, 0xEBF2FC, 0x141413, 0xFAF9F5)
+    @MainActor static var ink: Color { inkPair.current }
+    private static let mutedPair = Pair(0x526276, 0xB5C2D2, 0x615D54, 0xB0AEA5)
+    @MainActor static var muted: Color { mutedPair.current }
+    struct AccentPalette {
+        let accent, selection, heroStart, heroEnd, heroAccent: Color
+        private init(_ light: UInt32, _ dark: UInt32, selection: (UInt32, UInt32),
+                     start: (UInt32, UInt32), end: (UInt32, UInt32), highlight: UInt32) {
+            accent = Theme.color(light, dark)
+            self.selection = Theme.color(selection.0, selection.1)
+            heroStart = Theme.color(start.0, start.1)
+            heroEnd = Theme.color(end.0, end.1)
+            heroAccent = Theme.color(highlight, highlight)
+        }
+        static let blue = Self(0x2458C6, 0x94B7FF, selection: (0xE4EDFF, 0x273C61),
+                               start: (0x122F63, 0x172B4E), end: (0x215297, 0x284574), highlight: 0xBAD7FF)
+        static let terracotta = Self(0x98432D, 0xF5AA8F, selection: (0xF4E2D9, 0x50362D),
+                                     start: (0x472D26, 0x372822), end: (0x774432, 0x57382C), highlight: 0xF6C2A8)
+        static let teal = Self(0x096662, 0x78D6CB, selection: (0xDCF2EE, 0x19433E),
+                               start: (0x123936, 0x112F30), end: (0x19615D, 0x184B49), highlight: 0x9CE9DA)
+        static let violet = Self(0x6541A8, 0xC8AEFF, selection: (0xEDE6FB, 0x403156),
+                                 start: (0x35244E, 0x2C233B), end: (0x5D4288, 0x4D396B), highlight: 0xDECBFF)
+        static let rose = Self(0x99375C, 0xF3A4BD, selection: (0xF8E1E9, 0x512C3B),
+                               start: (0x482536, 0x35232C), end: (0x803951, 0x603047), highlight: 0xFAC9D9)
+        static let amber = Self(0x80540B, 0xEBC378, selection: (0xF7ECD6, 0x493C26),
+                                start: (0x40311B, 0x30291F), end: (0x695128, 0x514029), highlight: 0xF4D79A)
+    }
+
+    @MainActor static func palette(for choice: AccentChoice) -> AccentPalette {
+        switch choice {
+        case .automatic: AppearanceSettings.shared.pack == .standard ? .blue : .terracotta
+        case .blue: .blue
+        case .terracotta: .terracotta
+        case .teal: .teal
+        case .violet: .violet
+        case .rose: .rose
+        case .amber: .amber
+        }
+    }
+    @MainActor private static var palette: AccentPalette { palette(for: AppearanceSettings.shared.accentChoice) }
+    @MainActor static var accent: Color { palette.accent }
+    @MainActor static var selection: Color { palette.selection }
+    @MainActor static var heroStart: Color { palette.heroStart }
+    @MainActor static var heroEnd: Color { palette.heroEnd }
+    @MainActor static var heroAccent: Color { palette.heroAccent }
+    private static let railPair = Pair(0xF4F7FB, 0x151E2A, 0xF3F1E9, 0x191918)
+    @MainActor static var rail: Color { railPair.current }
+    private static let goodPair = Pair(0x266897, 0x92BEDC, 0x586D45, 0xB1C89E)
+    @MainActor static var good: Color { goodPair.current }
+    private static let warningPair = Pair(0x965619, 0xF1B879, 0x8A521C, 0xEDB977)
+    @MainActor static var warning: Color { warningPair.current }
+    private static let dangerPair = Pair(0xB33B4A, 0xFF92A1, 0xA03F42, 0xF59896)
+    @MainActor static var danger: Color { dangerPair.current }
+    static let onHero = Color.white
+    static let notchSurface = Color.black
+    static let notchAccent = Color.white
     static let colors: [Color] = [
         color(0x316E99, 0x80C0EC), color(0x007D5C, 0x64D4AF),
         color(0xAD652D, 0xEDB07E), color(0x7860A5, 0xC2A6EB),
@@ -42,7 +147,7 @@ enum Theme {
 
     // Vendor colors remain stable when the application theme changes.
     static let reservedAnthropicColor = color(0xAD5329, 0xF3A377)
-    static func toolColor(_ source: SourceKind?) -> Color {
+    @MainActor static func toolColor(_ source: SourceKind?) -> Color {
         switch source {
         case .codex: color(0x236EA8, 0x79BEFF)
         case .dsh: color(0x193765, 0x6489C1)
@@ -175,7 +280,7 @@ struct BrandLockup: View {
             Image(nsImage: TokenDogMark.image)
                 .resizable().scaledToFit().padding(compact ? 5 : 8)
                 .frame(width: compact ? 26 : 36, height: compact ? 26 : 36)
-                .foregroundStyle(Theme.mint).background(Theme.heroStart, in: RoundedRectangle(cornerRadius: compact ? 8 : 11))
+                .foregroundStyle(Theme.heroAccent).background(Theme.heroStart, in: RoundedRectangle(cornerRadius: compact ? 8 : 11))
             Text("TokenDog").font(.system(size: compact ? 15 : 20, weight: .bold, design: .rounded))
                 .lineLimit(1).minimumScaleFactor(0.82).foregroundStyle(Theme.ink)
         }.accessibilityElement(children: .combine)
@@ -209,7 +314,7 @@ struct DashboardButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(Theme.label.weight(.semibold))
             .padding(.horizontal, 10).padding(.vertical, 6)
-            .foregroundStyle(prominent ? Theme.mint : Theme.ink)
+            .foregroundStyle(prominent ? Theme.heroAccent : Theme.ink)
             .background(prominent ? Theme.heroStart : Theme.layer, in: RoundedRectangle(cornerRadius: 8))
             .opacity(enabled ? (configuration.isPressed ? 0.68 : 1) : 0.45)
             .contentShape(Rectangle())

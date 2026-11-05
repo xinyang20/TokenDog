@@ -17,6 +17,7 @@ struct TokenDogApp: App {
     @StateObject private var store = DesktopStore()
     @Environment(\.openWindow) private var openWindow
     init() {
+        AppearanceSettings.shared.apply()
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil { QuotaCenter.shared.start() }
     }
     var body: some Scene {

@@ -55,7 +55,10 @@ enum DemoMode {
                         model: "codex-auto-review", provider: provider, timestamp: stamp, input: 520, output: 94, cacheRead: 60))
                 }
                 for turn in 0..<(2 + (n % 7)) {
-                    events.append(UsageEvent(id: "\(id)/\(turn)", source: source, sessionID: id, project: project,
+                    let requestID = "\(id)/\(turn)"
+                    // Synthetic cache lane and native request ID, as expected by Cursor reconciliation.
+                    let observedID = source == .cursor ? "cache:ZGVtbw==:" + Data(requestID.utf8).base64EncodedString() + ":" : requestID
+                    events.append(UsageEvent(id: observedID, source: source, sessionID: id, project: project,
                         model: model, provider: provider,
                         timestamp: time.addingTimeInterval(Double(-turn * 60)), input: (230 + n % 37) * (turn + 1),
                         output: 240 + n % 116, cacheRead: n % 6 * 950, cacheWrite: 0, durationMS: Double(2200 + n % 97 * 19),

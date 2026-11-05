@@ -322,7 +322,7 @@ private struct CursorQuotaForm: View {
                     Text(CursorWindowDraft.summary(sample)).font(Theme.small)
                 }
             }
-            if let error { Text(error).foregroundStyle(.red) }
+            if let error { Text(error).foregroundStyle(Theme.danger) }
             HStack {
                 Button("取消") { dismiss() }; Spacer()
                 Button("预览") { inspect() }

@@ -91,11 +91,14 @@ extension IslandPanelTests {
     let host = try XCTUnwrap(panel.contentView)
     pointer = CGPoint(x: panel.frame.midX, y: panel.frame.maxY - 6)
     controller.pointerChanged()
-    for (page, expected) in [("额度", "共享周池"), ("分布", "今日模型"), ("总览", "近 24 小时")] {
+    for (page, expected) in [("额度", "12.50 USD"), ("分布", "今日模型"), ("总览", "近 24 小时")] {
       try await Task.sleep(for: .milliseconds(250))
-      let labels = try visibleLabels(in: host)
-      let target = try XCTUnwrap(labels.first { $0.0.hasSuffix(page) }, "切页入口 \(page)：\(labels.map(\.0))")
-      try click(target.1, in: panel)
+      // Click the centre of the native tab rather than asking Vision to separate its icon from the label.
+      let layout = try XCTUnwrap(controller.layout)
+      let index = try XCTUnwrap(IslandContent.Page.allCases.firstIndex { $0.rawValue == page })
+      let target = CGPoint(x: layout.visibleRect.minX + 24 + 28 + CGFloat(index) * 59,
+                           y: layout.visibleRect.maxY - layout.barHeight - 3 - 12)
+      try click(target, in: panel)
       try await Task.sleep(for: .milliseconds(300))
       let contents = try visibleLabels(in: host).map(\.0)
       XCTAssertTrue(contents.contains { $0.replacingOccurrences(of: " ", with: "").contains(expected.replacingOccurrences(of: " ", with: "")) }, "\(page)：\(contents)")

@@ -194,11 +194,11 @@ struct UsageSummaryBanner: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .center, spacing: 20) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Label("总 Token", systemImage: "waveform.path.ecg").font(Theme.label.weight(.semibold)).foregroundStyle(Theme.mint)
+                    Label("总 Token", systemImage: "waveform.path.ecg").font(Theme.label.weight(.semibold)).foregroundStyle(Theme.heroAccent)
                     Button { showsExactTokens.toggle() } label: {
                         Text(showsExactTokens && data.totals.known > 0 ? data.totals.tokens.formatted() : data.totals.tokenText)
                             .font(.system(size: 43, weight: .bold, design: .rounded))
-                            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5).foregroundStyle(.white)
+                            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5).foregroundStyle(Theme.onHero)
                     }.buttonStyle(.plain).help(showsExactTokens ? "切回自动单位" : "查看完整 Token 数")
                 }
                 Spacer(minLength: 8)
@@ -209,17 +209,17 @@ struct UsageSummaryBanner: View {
                             if p.totals.known > 0 {
                                 AreaMark(x: .value("时间", p.date), y: .value("Token", p.totals.tokens))
                                     .interpolationMethod(.monotone)
-                                    .foregroundStyle(LinearGradient(colors: [Theme.mint.opacity(0.23), .clear], startPoint: .top, endPoint: .bottom))
+                                    .foregroundStyle(LinearGradient(colors: [Theme.heroAccent.opacity(0.23), .clear], startPoint: .top, endPoint: .bottom))
                                 LineMark(x: .value("时间", p.date), y: .value("Token", p.totals.tokens))
                                     .interpolationMethod(.monotone)
-                                    .foregroundStyle(Theme.mint).lineStyle(.init(lineWidth: 2))
+                                    .foregroundStyle(Theme.heroAccent).lineStyle(.init(lineWidth: 2))
                             }
                         }.chartXAxis(.hidden).chartYAxis(.hidden).frame(maxWidth: 230).frame(height: 42)
-                        Text("\(data.totals.events.formatted()) 条用量记录").font(Theme.small).foregroundStyle(.white.opacity(0.82))
+                        Text("\(data.totals.events.formatted()) 条用量记录").font(Theme.small).foregroundStyle(Theme.onHero.opacity(0.82))
                     }
                 }
             }
-            Rectangle().fill(.white.opacity(0.17)).frame(height: 1)
+            Rectangle().fill(Theme.onHero.opacity(0.17)).frame(height: 1)
             HStack(spacing: 14) {
                 fact("API 等价美元", ShortFormat.money(data.totals.usdEvents > 0 ? data.totals.usd : nil),
                      detail: "已定价覆盖 " + data.totals.coverage + (data.totals.cnyEvents > 0 ? " · 另有 " + ShortFormat.money(data.totals.cny, currency: "CNY") : ""))
@@ -227,6 +227,7 @@ struct UsageSummaryBanner: View {
                 Button { showsSpeed.toggle() } label: {
                     fact("输出速度中位数 ›", ShortFormat.speed(data.medianSpeed), detail: "首 token " + ShortFormat.latency(data.medianFirstTokenMS))
                 }.buttonStyle(.plain)
+                    .accessibilityIdentifier("dashboard.speed")
                     .help("查看所选时段的加权速度、TPM 和计时覆盖")
                     .popover(isPresented: $showsSpeed) {
                         VStack(alignment: .leading, spacing: 10) {
@@ -252,10 +253,10 @@ struct UsageSummaryBanner: View {
     }
     private func fact(_ title: String, _ value: String, detail: String, help: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(Theme.small).foregroundStyle(.white.opacity(0.83))
+            Text(title).font(Theme.small).foregroundStyle(Theme.onHero.opacity(0.83))
             Text(value).font(.system(size: 21, weight: .semibold, design: .rounded)).monospacedDigit().lineLimit(1)
-                .minimumScaleFactor(0.65).foregroundStyle(.white).help(help ?? value)
-            Text(detail).font(Theme.small).foregroundStyle(.white.opacity(0.78)).lineLimit(1).help(detail)
+                .minimumScaleFactor(0.65).foregroundStyle(Theme.onHero).help(help ?? value)
+            Text(detail).font(Theme.small).foregroundStyle(Theme.onHero.opacity(0.78)).lineLimit(1).help(detail)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }

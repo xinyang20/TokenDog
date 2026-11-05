@@ -56,34 +56,49 @@ extension XCTestCase {
         defer { DemoMode.defaults.set(previousRightMetric, forKey: "islandRightMetric") }
 
         let quotas = QuotaCenter(demoState: .ready)
-        for dark in [false, true] {
-            let mode = dark ? "dark" : "light"
-            for page in Page.allCases {
-                store.page = page
+        let appearance = AppearanceSettings.shared
+        let previousPack = appearance.pack, previousMode = appearance.mode
+        defer { appearance.pack = previousPack; appearance.mode = previousMode }
+        let service = try XCTUnwrap(store.queryService)
+        let days = TrendRange(bucket: .day).periods(now: .now, calendar: TrendRange.calendar)
+        let points = try await service.series(.init(interval: DateInterval(start: days.first!.start, end: days.last!.end)), bucket: .day, by: .source)
+        XCTAssertEqual(Set(points.map(\.key)), Set(SourceKind.allCases.map(\.rawValue)))
+        for pack in ThemePack.allCases {
+            appearance.pack = pack
+            for dark in [false, true] {
+                appearance.mode = dark ? .dark : .light
+                let mode = (pack == .standard ? "default-" : "absolutely-") + (dark ? "dark" : "light")
+                for page in Page.allCases {
+                    store.page = page
 
-                try await capture(MainWindow(store: store, quotaCenter: quotas), name: mode + "-" + String(describing: page),
-                    size: CGSize(width: 1180,height: 800), dark: dark)
+                    try await capture(MainWindow(store: store, quotaCenter: quotas), name: mode + "-" + String(describing: page),
+                        size: CGSize(width: 1180,height: 800), dark: dark)
+                }
+                try await capture(ProjectView(store: store), name: mode + "-projects", size: CGSize(width: 1000,height: 700), dark: dark)
+                try await capture(StackedTrend(points: points, periods: days, bucket: .day, by: .source, dollars: false) { _ in }
+                    .padding(18).background(Theme.surface), name: mode + "-trend", size: CGSize(width: 900, height: 240), dark: dark)
+                try await capture(PreferencesWindow(store: store, section: .display), name: mode + "-settings", size: nil, dark: dark)
+                try await capture(StatusPanel(store: store, quotas: quotas), name: mode + "-menu", size: nil, dark: dark)
+                var pointer = NSPoint.zero
+                let island = IslandController(pointerLocation: { pointer })
+                store.scans.harnessMonitor.configure(watching: true, sources: [.dsh], demo: true)
+                XCTAssertEqual(store.scans.live.compactValue, "48 tok/s")
+                let previousWindows = Set(NSApp.windows.map(ObjectIdentifier.init))
+                island.setShape(.pill)
+                island.configure(enabled: true, store: store, quotas: quotas, onOpen: {})
+                defer { island.configure(enabled: false, store: store, onOpen: {}) }
+                let panel = try XCTUnwrap(NSApp.windows.first {
+                    $0.identifier?.rawValue == "TokenDog.Island" && !previousWindows.contains(ObjectIdentifier($0))
+                })
+                let content = try XCTUnwrap(panel.contentView)
+                panel.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                pointer = NSPoint(x: panel.frame.midX, y: panel.frame.maxY - 6)
+                island.pointerChanged()
+                XCTAssertTrue(island.expanded)
+                try await Task.sleep(for: .milliseconds(260))
+                XCTAssertTrue(island.expanded)
+                try attach(content, name: mode + "-pill")
             }
-            try await capture(PreferencesWindow(store: store), name: mode + "-settings", size: nil, dark: dark)
-            try await capture(StatusPanel(store: store, quotas: quotas), name: mode + "-menu", size: nil, dark: dark)
-            var pointer = NSPoint.zero
-            let island = IslandController(pointerLocation: { pointer })
-            store.scans.harnessMonitor.configure(watching: true, sources: [.dsh], demo: true)
-            XCTAssertEqual(store.scans.live.compactValue, "48 tok/s")
-            let previousWindows = Set(NSApp.windows.map(ObjectIdentifier.init))
-            island.configure(enabled: true, store: store, quotas: quotas, onOpen: {})
-            defer { island.configure(enabled: false, store: store, onOpen: {}) }
-            let panel = try XCTUnwrap(NSApp.windows.first {
-                $0.identifier?.rawValue == "TokenDog.Island" && !previousWindows.contains(ObjectIdentifier($0))
-            })
-            let content = try XCTUnwrap(panel.contentView)
-            panel.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-            pointer = NSPoint(x: panel.frame.midX, y: panel.frame.maxY - 6)
-            island.pointerChanged()
-            XCTAssertTrue(island.expanded)
-            try await Task.sleep(for: .milliseconds(260))
-            XCTAssertTrue(island.expanded)
-            try attach(content, name: mode + "-island")
         }
     }
 

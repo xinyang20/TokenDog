@@ -15,7 +15,11 @@ struct PreferencesWindow: View {
     @State private var priceSearch = ""
     @State private var priceVersion = ""
     @State private var section = SettingSection.sources
-    private enum SettingSection: String, CaseIterable {
+    init(store: DesktopStore, section: SettingSection = .sources) {
+        self.store = store
+        _section = State(initialValue: section)
+    }
+    enum SettingSection: String, CaseIterable {
         case sources = "数据来源", accounts = "联网额度", display = "显示", prices = "价目", general = "通用"
         var icon: String {
             switch self {
@@ -44,7 +48,38 @@ struct PreferencesWindow: View {
             case .sources: pane { SourcesView(store: store) }
             case .accounts: pane { QuotaConnections(center: quotas) }
             case .display: pane {
-                PageHeading(title: "显示", subtitle: "菜单栏与灵动岛读取同一份使用情况。")
+                PageHeading(title: "显示", subtitle: "主题、外观与桌面入口")
+                Card {
+                    @Bindable var appearance = AppearanceSettings.shared
+                    VStack(alignment: .leading, spacing: 12) {
+                        Picker("主题包", selection: $appearance.pack) {
+                            ForEach(ThemePack.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }.pickerStyle(.segmented)
+                        HStack(spacing: 8) {
+                            Text("主题色")
+                            ForEach(AccentChoice.allCases, id: \.self) { choice in
+                                let selected = appearance.accentChoice == choice
+                                Button { appearance.accentChoice = choice } label: {
+                                    VStack(spacing: 3) {
+                                        Circle().fill(Theme.palette(for: choice).accent)
+                                            .frame(width: 16, height: 16)
+                                            .overlay {
+                                                if selected { Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.surface) }
+                                            }
+                                        Text(choice.label).font(Theme.small)
+                                    }
+                                    .padding(.vertical, 4).frame(minWidth: 44)
+                                    .background(selected ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: 7))
+                                    .contentShape(Rectangle())
+                                }.buttonStyle(.plain).accessibilityLabel(choice.label)
+                                    .accessibilityAddTraits(selected ? .isSelected : [])
+                            }
+                        }
+                        Picker("外观", selection: $appearance.mode) {
+                            ForEach(DisplayAppearance.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }.pickerStyle(.segmented)
+                    }
+                }
                 Card {
                     @Bindable var display = NumberDisplay.shared
                     Picker("数量单位", selection: $display.units) {

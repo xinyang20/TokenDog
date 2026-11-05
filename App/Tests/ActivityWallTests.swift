@@ -63,25 +63,25 @@ import XCTest
     // The only high-usage day precedes the legend on the x-axis. Measure the painted
     // horizontal and vertical diameters through its centre, avoiding rounded corners.
     private func highUsageCell(in bitmap: NSBitmapImageRep) -> CGRect? {
-        func green(_ x: Int, _ y: Int) -> Bool {
+        func isHighUsage(_ x: Int, _ y: Int) -> Bool {
             guard x >= 0, x < bitmap.pixelsWide, y >= 0, y < bitmap.pixelsHigh,
                   let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
-            return color.alphaComponent > 0.9 && color.redComponent < 0.5 && color.greenComponent - color.redComponent > 0.17
+            return color.alphaComponent > 0.9 && color.redComponent < 0.5 && color.blueComponent - color.redComponent > 0.17
         }
         for x in stride(from: 0, to: bitmap.pixelsWide, by: 5) {
-            for y in stride(from: 0, to: bitmap.pixelsHigh, by: 5) where green(x, y) {
+            for y in stride(from: 0, to: bitmap.pixelsHigh, by: 5) where isHighUsage(x, y) {
                 var top = y, bottom = y
-                while green(x, top - 1) { top -= 1 }
-                while green(x, bottom + 1) { bottom += 1 }
+                while isHighUsage(x, top - 1) { top -= 1 }
+                while isHighUsage(x, bottom + 1) { bottom += 1 }
                 let midY = (top + bottom) / 2
                 var left = x, right = x
-                while green(left - 1, midY) { left -= 1 }
-                while green(right + 1, midY) { right += 1 }
+                while isHighUsage(left - 1, midY) { left -= 1 }
+                while isHighUsage(right + 1, midY) { right += 1 }
                 let midX = (left + right) / 2
                 top = midY
                 bottom = midY
-                while green(midX, top - 1) { top -= 1 }
-                while green(midX, bottom + 1) { bottom += 1 }
+                while isHighUsage(midX, top - 1) { top -= 1 }
+                while isHighUsage(midX, bottom + 1) { bottom += 1 }
                 return CGRect(x: left, y: top, width: right - left + 1, height: bottom - top + 1)
             }
         }
