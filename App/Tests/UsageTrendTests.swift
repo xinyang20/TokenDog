@@ -5,6 +5,45 @@ import XCTest
 @testable import TokenDog
 
 @MainActor final class UsageTrendTests: XCTestCase {
+    func testDailyLabelsThinAsPlotNarrowsWithoutRemovingPeriods() async throws {
+        let periods = TrendRange(bucket: .day).periods(now: .now, calendar: TrendRange.calendar)
+        let directory = FileManager.default.temporaryDirectory.appending(path: "TokenDogAxis-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let ledger = try UsageLedger(url: directory.appending(path: "trend.sqlite"))
+        try ledger.upsert(periods.enumerated().map { i, period in
+            UsageEvent(id: String(i), source: .codex, sessionID: "axis", timestamp: period.start.addingTimeInterval(60), input: 100 + i, output: i)
+        })
+        let points = try ledger.series(bucket: .day, by: .source)
+        XCTAssertEqual(points.count, 30)
+        let chart = StackedTrend(points: points, periods: periods, bucket: .day, by: .source, dollars: false) { _ in }
+        let host = NSHostingView(rootView: chart.padding(12).background(.white).environment(\.colorScheme, .light))
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 730, height: 210), styleMask: [.resizable], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+        var counts: [Int] = []
+        for width in [730, 310] {
+            window.setContentSize(.init(width: width, height: 210))
+            try await Task.sleep(for: .milliseconds(220))
+            let labels = try visibleLabels(in: host)
+            let dates = labels.filter { $0.0.range(of: #"^\d{1,2}[/.-]\d{1,2}$"#, options: .regularExpression) != nil }
+                .sorted { $0.1.x < $1.1.x }
+            XCTAssertGreaterThan(dates.count, 1, "未识别到日期：\(labels.map(\.0))")
+            XCTAssertLessThan(dates.count, periods.count)
+            for pair in zip(dates, dates.dropFirst()) { XCTAssertGreaterThan(pair.1.1.x - pair.0.1.x, 34) }
+            counts.append(dates.count)
+            let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            let shot = NSImage(size: host.bounds.size)
+            shot.addRepresentation(bitmap)
+            let attachment = XCTAttachment(image: shot)
+            attachment.name = "day-axis-\(width)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        XCTAssertGreaterThan(counts[0], counts[1])
+    }
+
     func testNaturalMonthsPreserveGapsAndClampHistoryToFourThroughTwelve() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
@@ -80,6 +119,7 @@ import XCTest
         }
         let left = try XCTUnwrap(painted.first), right = try XCTUnwrap(painted.last)
         XCTAssertGreaterThan(right - left, 10)
+        XCTAssertLessThanOrEqual(CGFloat(right - left + 1) * host.bounds.width / CGFloat(bitmap.pixelsWide), 25)
         let x = CGFloat(left + right) / 2 * host.bounds.width / CGFloat(bitmap.pixelsWide)
         let point = host.convert(CGPoint(x: x, y: host.bounds.midY), to: nil)
         func event(_ type: NSEvent.EventType) throws -> NSEvent {

@@ -45,7 +45,14 @@ struct PreferencesWindow: View {
             case .display: pane {
                 PageHeading(title: "显示", subtitle: "菜单栏与灵动岛读取同一份使用情况。")
                 Card {
+                    @Bindable var display = NumberDisplay.shared
+                    Picker("数量单位", selection: $display.units) {
+                        ForEach(TokenUnits.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.pickerStyle(.segmented)
+                }
+                Card {
                     VStack(alignment: .leading, spacing: 10) {
+                        Toggle("隐藏 Dock 栏图标", isOn: $store.hideDockIcon)
                         Toggle("显示菜单栏图标", isOn: $store.menuBarEnabled)
                         if store.menuBarEnabled {
                             Toggle("在图标旁显示今日 token", isOn: $menuNumbers)
@@ -62,10 +69,14 @@ struct PreferencesWindow: View {
                     }
                 }
                 Card {
-                    Picker("关注的额度", selection: $quotas.pinned) {
-                        Text("自动选择").tag("")
-                        ForEach(QuotaProvider.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
-                        Text("Codex").tag("codex"); Text("Cursor").tag("cursor")
+                    @Bindable var display = NumberDisplay.shared
+                    VStack(alignment: .leading) {
+                        Picker("额度显示", selection: $display.showsRemaining) { Text("已使用").tag(false); Text("剩余").tag(true) }.pickerStyle(.segmented)
+                        Picker("关注的额度", selection: $quotas.pinned) {
+                            Text("自动选择").tag("")
+                            ForEach(QuotaProvider.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+                            Text("Codex").tag("codex"); Text("Cursor").tag("cursor")
+                        }
                     }
                 }
             }
@@ -92,6 +103,12 @@ struct PreferencesWindow: View {
             }
             case .general: pane {
                 PageHeading(title: "通用", subtitle: "账户额度的刷新独立于本地文件扫描。")
+                Card {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle("打开主窗口、菜单栏面板或灵动岛时刷新", isOn: $store.refreshOnOpen)
+                        Text("按平台分别计时：Devin 和 Cursor 超过 5 分钟，其他平台超过 1 分钟时刷新。").font(Theme.small).foregroundStyle(Theme.muted)
+                    }
+                }
                 Card { Picker("刷新账户额度", selection: $quotas.minutes) {
                     Text("仅手动").tag(0)
                     ForEach([5,15,30], id: \.self) { Text("\($0) 分钟").tag($0) }

@@ -10,6 +10,8 @@ struct IslandContent: View {
   @AppStorage("islandLeftMetric", store: DemoMode.defaults) private var leftMetric = IslandMetric.today
   @AppStorage("islandRightMetric", store: DemoMode.defaults) private var rightMetric = IslandMetric.cost
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var selected = Page.overview
+  @State private var quotaAnchor: String?
 
   var body: some View {
     if let layout = controller.layout {
@@ -20,93 +22,170 @@ struct IslandContent: View {
           Color.clear.frame(width: layout.gap)
           metric(right, width: layout.rightWing, label: rightMetric.rawValue)
         }
-        .frame(height: layout.barHeight)
+        .frame(height: layout.barHeight).contentShape(Rectangle())
+        .onTapGesture { controller.openMain() }
         if controller.expanded {
           ScrollView(.vertical) {
             expandedContent
-              .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { controller.fitBody($0) }
           }.scrollBounceBehavior(.basedOnSize)
         }
       }
       .frame(width: layout.visibleRect.width, height: layout.visibleRect.height, alignment: .top)
       .foregroundStyle(.white)
-      .background(Color(red: 0.025, green: 0.049, blue: 0.040), in: IslandContour())
+      .background(LinearGradient(colors: [.black, Color(red: 0.065, green: 0.094, blue: 0.086)],
+                                 startPoint: .top, endPoint: .bottom), in: IslandContour())
       .overlay { IslandContour().stroke(Color.white.opacity(controller.expanded ? 0.16 : 0.04), lineWidth: 1) }
       .clipShape(IslandContour()).contentShape(IslandContour())
-      .onTapGesture { controller.openMain() }
+      .environment(\.colorScheme, .dark)
       .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: controller.expanded)
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       .offset(x: layout.visibleRect.minX)
-      .onChange(of: max(left.idealWidth, right.idealWidth), initial: true) { _, width in controller.fitWings(width) }
+      .onChange(of: IslandWings(left: left.idealWidth, right: right.idealWidth), initial: true) { _, widths in controller.fitWings(widths) }
+    }
+  }
+
+  enum Page: String, CaseIterable {
+    case overview = "总览", quota = "额度", breakdown = "分布"
+
+    var symbol: String {
+      switch self {
+      case .overview: "chart.xyaxis.line"
+      case .quota: "gauge.with.dots.needle.50percent"
+      case .breakdown: "chart.bar.xaxis"
+      }
     }
   }
 
   private var expandedContent: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(spacing: 3) {
+        ForEach(Page.allCases, id: \.self) { page in
+          Button { selected = page } label: {
+            HStack(spacing: 4) {
+              Image(systemName: page.symbol)
+              Text(page.rawValue)
+            }.font(.caption.weight(.semibold)).padding(.horizontal, 8).frame(height: 24)
+              .background(selected == page ? .white.opacity(0.15) : .clear, in: Capsule())
+          }.help(page.rawValue).accessibilityLabel(page.rawValue)
+            .accessibilityAddTraits(selected == page ? .isSelected : [])
+        }
+        Spacer()
+        Button { controller.openMain() } label: { Image(systemName: "arrow.up.right.square") }
+          .help("打开主窗口").accessibilityLabel("打开主窗口")
+      }.buttonStyle(.plain)
+      switch selected {
+      case .overview: overview
+      case .quota: quotaPage
+      case .breakdown:
+        IslandLedgerDetail(service: store.queryService, revision: store.revision)
+      }
+      Divider().overlay(.white.opacity(0.16))
+      HStack(spacing: 7) {
+        Image(systemName: "waveform.path.ecg").foregroundStyle(Theme.mint)
+        Text(store.scans.live.headline).lineLimit(1)
+        Spacer(minLength: 4)
+        Text(store.scans.live.compactValue).foregroundStyle(Theme.mint)
+      }.font(.caption.weight(.medium)).help(store.scans.live.detail)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, 24).padding(.top, 3).padding(.bottom, 14)
+  }
+
+  private var overview: some View {
     let snap = store.query.compact
     return VStack(alignment: .leading, spacing: 12) {
-      HStack(alignment: .top, spacing: 8) {
-        period("今日", snap.today)
-        period("近 7 天", snap.week)
-        period("近 30 天", snap.month)
-      }
-      HStack(spacing: 12) {
+      HStack(alignment: .bottom, spacing: 18) {
         VStack(alignment: .leading, spacing: 2) {
-          Text("近 24 小时").font(.caption.weight(.semibold))
-          Text("逐小时 token").font(.caption2).foregroundStyle(.white.opacity(0.68))
+          Text("今日 Token").font(.caption).foregroundStyle(.secondary)
+          Text(snap.today.tokenText).font(.system(size: 32, weight: .semibold, design: .rounded)).monospacedDigit()
+          Text(snap.today.costText).font(.caption.monospacedDigit()).foregroundStyle(Theme.mint)
         }
-        if let updated = snap.updated, !snap.trend.isEmpty,
-           let hour = Calendar.current.dateInterval(of: .hour, for: updated) {
-          Chart(snap.trend) { point in
-            BarMark(x: .value("小时", point.date, unit: .hour), y: .value("Token", point.tokens), width: .ratio(0.75))
-              .foregroundStyle(Theme.mint)
-          }
-          .chartXScale(domain: hour.start.addingTimeInterval(-86400)...hour.end)
-          .chartXAxis(.hidden).chartYAxis(.hidden).frame(height: 34)
-          .accessibilityLabel("近 24 小时逐小时用量")
-        } else {
-          Text("暂无小时记录").font(.caption).foregroundStyle(.white.opacity(0.65))
-          Spacer()
-        }
-      }
-      HStack(spacing: 8) {
-        Image(systemName: "waveform.path.ecg").foregroundStyle(Theme.mint)
-        VStack(alignment: .leading, spacing: 2) {
-          Text(store.scans.live.headline).font(.caption.weight(.semibold))
-          Text(store.scans.live.detail).font(.caption2).foregroundStyle(.white.opacity(0.7))
-        }
-        Spacer(minLength: 4)
-        if let updated = snap.updated {
-          Text("账本更新 " + updated.formatted(date: .omitted, time: .shortened))
-            .font(.caption2).foregroundStyle(.white.opacity(0.65))
-            .help(updated.formatted())
+        Spacer(minLength: 0)
+        VStack(alignment: .trailing, spacing: 5) {
+          Text("近 24 小时").font(.caption2).foregroundStyle(.secondary)
+          if let updated = snap.updated, !snap.trend.isEmpty,
+             let hour = Calendar.current.dateInterval(of: .hour, for: updated) {
+            Chart(snap.trend) { point in
+              BarMark(x: .value("小时", point.date, unit: .hour), y: .value("Token", point.tokens), width: .ratio(0.7))
+                .foregroundStyle(Theme.mint).cornerRadius(2)
+            }.chartXScale(domain: hour.end.addingTimeInterval(-86400)...hour.end)
+              .chartXAxis(.hidden).chartYAxis(.hidden).frame(width: 136, height: 36)
+          } else { Text("暂无记录").font(.caption) }
         }
       }
-      if !quotas.favorites.isEmpty {
-        TimelineView(.periodic(from: .now, by: 60)) { clock in
-          VStack(alignment: .leading, spacing: 7) {
-            ForEach(quotas.favorites) { quota($0, now: max(clock.date, .now)) }
+      HStack(spacing: 9) { period("近 7 天", snap.week); period("近 30 天", snap.month); period("累计", snap.all) }
+      let groups = visibleQuotaProviders(at: .now)
+      if !groups.isEmpty {
+        ScrollView(.horizontal) {
+          HStack(spacing: 10) {
+            ForEach(groups, id: \.self) { key in
+              if let line = quotas.visibleLines(for: key).first {
+                Button {
+                  quotaAnchor = key
+                  selected = .quota
+                } label: {
+                  HStack(spacing: 4) {
+                    Text(QuotaProvider(rawValue: key)?.label ?? (key == "codex" ? "Codex" : "Cursor")).foregroundStyle(.secondary)
+                    Text((quotas.displayedIssue(key) == nil ? "" : "旧 ") + line.value).monospacedDigit()
+                  }.font(.caption2.weight(.medium))
+                }.buttonStyle(.plain).help(line.label)
+              }
+            }
           }
+        }.scrollIndicators(.hidden)
+      }
+    }
+  }
+
+  private func visibleQuotaProviders(at now: Date) -> [String] {
+    (quotas.pinned.isEmpty ? QuotaCenter.providerKeys : [quotas.pinned]).filter {
+      !quotas.visibleLines(for: $0, now: now).isEmpty
+    }
+  }
+
+  private var quotaPage: some View {
+    TimelineView(.periodic(from: .now, by: 60)) { timeline in
+      let now = max(timeline.date, .now)
+      let keys = visibleQuotaProviders(at: now)
+      if keys.isEmpty { Text("暂无可显示的额度窗口").font(.caption).foregroundStyle(.secondary) }
+      else {
+        ScrollViewReader { proxy in
+          ScrollView(.horizontal) {
+            HStack(alignment: .top, spacing: 10) {
+              ForEach(keys, id: \.self) { key in
+                VStack(alignment: .leading, spacing: 8) {
+                  HStack(spacing: 6) {
+                    ProviderTile(key: key)
+                    VStack(alignment: .leading, spacing: 2) {
+                      Text(QuotaProvider(rawValue: key)?.label ?? (key == "codex" ? "Codex" : "Cursor")).font(.headline)
+                      Text(quotas.displayedIssue(key) == nil ? NumberDisplay.shared.quotaLabel : "保留的旧值")
+                        .font(.caption2).foregroundStyle(.secondary)
+                    }
+                  }
+                  ForEach(quotas.visibleLines(for: key, now: now)) { line in
+                    VStack(alignment: .leading, spacing: 2) {
+                      Text(line.label).font(.caption2).foregroundStyle(.secondary)
+                      Text(line.value).font(.system(size: 18, weight: .semibold, design: .rounded)).monospacedDigit()
+                      if let end = line.reset {
+                        Text(QuotaClock.resetDescription(end, now: now)).font(.system(size: 9)).foregroundStyle(.secondary)
+                      }
+                    }.help("最近观测 " + QuotaClock.time(line.observedAt))
+                  }
+                }.padding(10)
+                  .frame(width: 180, alignment: .topLeading)
+                  .frame(maxHeight: .infinity, alignment: .topLeading)
+                  .background(.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 10))
+                  .id(key)
+              }
+            }.fixedSize(horizontal: false, vertical: true)
+          }.scrollBounceBehavior(.basedOnSize)
+            .onAppear {
+              if let quotaAnchor { proxy.scrollTo(quotaAnchor, anchor: .leading) }
+              quotaAnchor = nil
+            }
         }
       }
     }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.horizontal, 22).padding(.top, 6).padding(.bottom, 14)
-  }
-
-  private func quota(_ item: QuotaDisplayLine, now: Date) -> some View {
-    VStack(alignment: .leading, spacing: 3) {
-      HStack(alignment: .firstTextBaseline, spacing: 10) {
-        Text(item.label).fontWeight(.semibold)
-        Spacer(minLength: 4)
-        Text(item.value).monospacedDigit().multilineTextAlignment(.trailing)
-      }.font(.caption)
-      if let percent = item.usedPercent {
-        SignalBar(ratio: percent / 100, color: percent < 70 ? Theme.mint : (percent < 90 ? .orange : .red), height: 3)
-      }
-      Text(item.reset.map { QuotaClock.resetDescription($0, now: now) }
-           ?? ("观测于 " + item.observedAt.formatted(date: .abbreviated, time: .shortened)))
-        .font(.caption2).foregroundStyle(.white.opacity(0.68))
-    }.help("观测于 " + item.observedAt.formatted())
   }
 
   private func period(_ title: String, _ totals: LedgerTotals) -> some View {
@@ -124,6 +203,7 @@ struct IslandContent: View {
     let symbol: String
     let value: String
     let compact: String
+    var detail: String? = nil
     var idealWidth: CGFloat {
       let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
       return ceil((value as NSString).size(withAttributes: [.font: font]).width) + 18 + 2 * IslandLayout.shoulder
@@ -146,13 +226,22 @@ struct IslandContent: View {
                      totals.cnyEvents > 0 ? money(totals.cny, "¥") : nil].compactMap { $0 }
       compact = amounts.isEmpty ? value : amounts.joined(separator: " / ")
     case .speed:
-      symbol = "gauge.with.dots.needle.50percent"; value = store.scans.live.compactValue; compact = value
+      symbol = "gauge.with.dots.needle.50percent"
+      if let rate = store.scans.live.measuredRate {
+        value = ShortFormat.speed(rate)
+        return Reading(symbol: symbol, value: value, compact: value, detail: store.scans.live.detail)
+      }
+      if let (date, rate, source) = store.query.compact.latestTimed {
+        value = "上次 " + ShortFormat.speed(rate)
+        return Reading(symbol: symbol, value: value, compact: value, detail: source.label + " · " + date.formatted())
+      }
+      value = "暂无测速"; compact = value
     case .quota:
       symbol = "chart.bar.xaxis"
       if let item = quotas.favorites.first {
         let prefix = item.retained ? "旧 " : ""
         value = prefix + item.value
-        compact = prefix + (item.usedPercent.map { $0.formatted() + "%" } ?? item.value)
+        compact = prefix + (item.usedPercent.map { NumberDisplay.shared.quotaPercent($0).formatted() + "%" } ?? item.value)
       } else { value = "—"; compact = value }
     }
     return Reading(symbol: symbol, value: value, compact: compact)
@@ -170,6 +259,6 @@ struct IslandContent: View {
     .padding(.horizontal, IslandLayout.shoulder)
     .frame(width: width)
     .accessibilityElement(children: .ignore).accessibilityLabel(label).accessibilityValue(reading.value)
-    .help(label + " · " + reading.value)
+    .help([label, reading.value, reading.detail].compactMap { $0 }.joined(separator: " · "))
   }
 }

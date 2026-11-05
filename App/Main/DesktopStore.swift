@@ -33,6 +33,22 @@ struct CursorPreference: Codable {
     @Published private(set) var cursorUserDirectory: URL?
     @Published private(set) var cursorPreference: CursorPreference?
     @Published private(set) var queryService: TokenDogService?
+    @Published var hideDockIcon: Bool {
+        didSet { DemoMode.defaults.set(hideDockIcon, forKey: "hideDockIcon") }
+    }
+    @Published var refreshOnOpen: Bool {
+        didSet { DemoMode.defaults.set(refreshOnOpen, forKey: "refreshOnOpen") }
+    }
+    private var lastOpenScan: Date?
+    func refreshOpenedSurface(quotas: QuotaCenter) {
+        guard refreshOnOpen, booted, !DemoMode.isEnabled, quotas.demoState == nil,
+              ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        quotas.refreshOnPresentation()
+        guard lastOpenScan.map({ Date.now.timeIntervalSince($0) >= 3 }) ?? true else { return }
+        lastOpenScan = .now
+        refresh()
+    }
+
     @Published var menuBarEnabled: Bool {
         didSet { DemoMode.defaults.set(menuBarEnabled, forKey: "menuBarEnabled") }
     }
@@ -56,6 +72,8 @@ struct CursorPreference: Codable {
     init(demonstrationPhase: QueryPhase? = nil) {
         query = ViewQueries(demonstrationPhase: demonstrationPhase)
         let defaults = DemoMode.defaults
+        hideDockIcon = defaults.bool(forKey: "hideDockIcon")
+        refreshOnOpen = defaults.object(forKey: "refreshOnOpen") as? Bool ?? true
         menuBarEnabled = defaults.bool(forKey: "menuBarEnabled")
         islandEnabled = defaults.bool(forKey: "islandEnabled")
         scans.observeHarnesses(islandEnabled)
@@ -71,6 +89,7 @@ struct CursorPreference: Codable {
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
             .sink { [weak self] _ in
                 Task { @MainActor in
+                    if QuotaCenter.shared.nextRefreshAt.map({ $0 <= .now }) == true { QuotaCenter.shared.refreshAll(allowCredentialPrompt: false) }
                     self?.refresh()
                     await self?.clockChanged()
                 }

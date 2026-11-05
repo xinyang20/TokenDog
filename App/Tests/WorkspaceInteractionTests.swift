@@ -36,6 +36,35 @@ import XCTest
 }
 
 @MainActor final class WorkspaceInteractionTests: XCTestCase {
+    func testSummarySwitchesUnitsAndExactCountInPlace() async throws {
+        let store = try await workspaceFixture()
+        let data = try XCTUnwrap(store.query.dashboard)
+        let original = NumberDisplay.shared.units
+        defer { NumberDisplay.shared.units = original }
+        let host = NSHostingView(rootView: UsageSummaryBanner(data: data))
+        let window = NSWindow(contentRect: .init(x: 80, y: 80, width: 850, height: 210),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+        func locate(_ value: String) async throws -> CGPoint {
+            try await Task.sleep(for: .milliseconds(160))
+            let labels = try visibleLabels(in: host)
+            return try XCTUnwrap(labels.first { $0.0.replacingOccurrences(of: " ", with: "") == value }?.1,
+                                 "未找到 \(value)：\(labels.map(\.0))")
+        }
+        NumberDisplay.shared.units = .international
+        let compact = try await locate(data.totals.tokenText)
+        try click(compact, in: window)
+        let exact = try await locate(data.totals.tokens.formatted())
+        NumberDisplay.shared.units = .chinese
+        _ = try await locate(data.totals.tokens.formatted())
+        try click(exact, in: window)
+        _ = try await locate(data.totals.tokenText)
+        NumberDisplay.shared.units = .international
+        _ = try await locate(data.totals.tokenText)
+    }
+
     private func nativeTable(in view: NSView) -> NSTableView? {
         if let table = view as? NSTableView { return table }
         for child in view.subviews {

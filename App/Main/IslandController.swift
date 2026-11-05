@@ -8,6 +8,11 @@ enum IslandMetric: String, CaseIterable {
   case quota = "订阅额度"
 }
 
+struct IslandWings: Equatable {
+  var left: CGFloat
+  var right: CGFloat
+}
+
 struct IslandLayout: Equatable {
   let frame: CGRect
   let gap: CGFloat
@@ -17,25 +22,27 @@ struct IslandLayout: Equatable {
 
   let leftWing: CGFloat
   let rightWing: CGFloat
-  static let shoulder: CGFloat = 16
+  static let shoulder: CGFloat = 12
 
   init(screen: CGRect, topInset: CGFloat, left: CGRect?, right: CGRect?, expanded: Bool,
-       preferredWing: CGFloat = 94, bodyHeight: CGFloat = 285) {
+       preferredWing: CGFloat = 56, preferredRightWing: CGFloat? = nil, bodyHeight: CGFloat = 275) {
     let notch = topInset > 0 && left != nil && right != nil
     let leftEdge = left?.maxX ?? screen.midX
     let rightEdge = right?.minX ?? screen.midX
     let center = notch ? (leftEdge + rightEdge) / 2 : screen.midX
     gap = notch ? max(0, rightEdge - leftEdge) + 4 : 8
     barHeight = max(26, topInset)
-    compactWidth = min(screen.width, gap + 2 * min(175, max(94, preferredWing)))
-    let width = min(screen.width, max(510, compactWidth))
+    let leading = min(175, max(46, preferredWing))
+    let trailing = min(175, max(46, preferredRightWing ?? preferredWing))
+    compactWidth = min(screen.width, gap + leading + trailing)
+    let width = min(screen.width, max(450, compactWidth))
     let height = min(screen.height, barHeight + 385)
     frame = CGRect(
       x: min(max(screen.minX, center - width / 2), screen.maxX - width),
       y: screen.maxY - height, width: width, height: height)
     let visibleWidth = expanded ? width : compactWidth
     let visibleHeight = expanded ? min(height, barHeight + bodyHeight) : min(height, barHeight)
-    let origin = min(max(0, center - frame.minX - visibleWidth / 2), width - visibleWidth)
+    let origin = expanded ? 0 : min(max(0, center - frame.minX - leading - gap / 2), width - visibleWidth)
     visibleRect = CGRect(x: origin, y: height - visibleHeight, width: visibleWidth, height: visibleHeight)
     leftWing = max(0, min(visibleWidth - gap, center - frame.minX - origin - gap / 2))
     rightWing = max(0, visibleWidth - leftWing - gap)
@@ -109,10 +116,10 @@ private final class IslandPanel: NSPanel {
 @MainActor final class IslandController: ObservableObject {
   @Published private(set) var expanded = false
   @Published private(set) var layout: IslandLayout?
-  private var preferredWing: CGFloat = 94
-  private var bodyHeight: CGFloat = 285
+  private var preferredWings = IslandWings(left: 56, right: 56)
   private var panel: IslandPanel?
   private var hitView: IslandHitView?
+  private var onExpand: (() -> Void)?
   private var onOpen: (() -> Void)?
   private weak var harnessMonitor: HarnessMonitor?
   private var observers: [(NotificationCenter, NSObjectProtocol)] = []
@@ -126,6 +133,7 @@ private final class IslandPanel: NSPanel {
 
   func configure(enabled: Bool, store: DesktopStore, quotas: QuotaCenter = .shared, onOpen: @escaping () -> Void) {
     self.onOpen = onOpen
+    onExpand = { [weak store, weak quotas] in if let quotas { store?.refreshOpenedSurface(quotas: quotas) } }
     harnessMonitor = enabled ? store.scans.harnessMonitor : nil
     guard enabled else {
       if panel != nil { disable() }
@@ -253,7 +261,8 @@ private final class IslandPanel: NSPanel {
     guard let screen, let panel, let hitView else { return }
     let layout = IslandLayout(
       screen: screen.frame, topInset: screen.safeAreaInsets.top, left: screen.auxiliaryTopLeftArea,
-      right: screen.auxiliaryTopRightArea, expanded: expanded, preferredWing: preferredWing, bodyHeight: bodyHeight)
+      right: screen.auxiliaryTopRightArea, expanded: expanded, preferredWing: preferredWings.left,
+      preferredRightWing: preferredWings.right)
     if self.layout != layout { self.layout = layout }
     if panel.frame != layout.frame { panel.setFrame(layout.frame, display: true) }
     hitView.activeRect = layout.visibleRect
@@ -267,24 +276,16 @@ private final class IslandPanel: NSPanel {
     let inside = hitView.interactive(local)
     if expanded != inside {
       expanded = inside
-      if inside { harnessMonitor?.refreshProcesses() }
+      if inside { harnessMonitor?.refreshProcesses(); onExpand?() }
       updateGeometry()
     }
     let passthrough = !hitView.interactive(local)
     if panel.ignoresMouseEvents != passthrough { panel.ignoresMouseEvents = passthrough }
   }
 
-  func fitWings(_ width: CGFloat) {
-    let next = min(175, max(94, ceil(width)))
-    guard next != preferredWing else { return }
-    preferredWing = next
-    updateGeometry()
-  }
-
-  func fitBody(_ height: CGFloat) {
-    let next = ceil(height)
-    guard next > 0, next != bodyHeight else { return }
-    bodyHeight = next
+  func fitWings(_ widths: IslandWings) {
+    guard widths != preferredWings else { return }
+    preferredWings = widths
     updateGeometry()
   }
 

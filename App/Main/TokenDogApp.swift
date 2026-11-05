@@ -1,8 +1,18 @@
 import SwiftUI
 import TokenDogCore
 
+@MainActor final class ResidentAppDelegate: NSObject, NSApplicationDelegate {
+    var showDashboard: (() -> Void)?
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showDashboard?()
+        return false
+    }
+}
+
 @main
 struct TokenDogApp: App {
+    @NSApplicationDelegateAdaptor(ResidentAppDelegate.self) private var delegate
     @StateObject private var store = DesktopStore()
     @Environment(\.openWindow) private var openWindow
     init() {
@@ -15,7 +25,11 @@ struct TokenDogApp: App {
             .defaultSize(width: 1170, height: 780)
             .onChange(of: true, initial: true) {
                 // A menu-bar scene can suppress automatic restoration even when the icon is hidden.
+                delegate.showDashboard = { openWindow(id: "dashboard") }
                 DispatchQueue.main.async { openWindow(id: "dashboard") }
+            }
+            .onChange(of: store.hideDockIcon, initial: true) { _, hide in
+                NSApp.setActivationPolicy(hide ? .accessory : .regular)
             }
             .onChange(of: store.islandEnabled, initial: true) {
                 store.island.configure(enabled: store.islandEnabled, store: store) {
@@ -76,9 +90,15 @@ struct MainWindow: View {
                 }
             }.background(Theme.background)
         }
-        .toolbar { ToolbarItem { WindowFilterBar(store: store) } }
+        .toolbar {
+            if #available(macOS 26, *) {
+                ToolbarItem { WindowFilterBar(store: store) }.sharedBackgroundVisibility(.hidden)
+            } else {
+                ToolbarItem { WindowFilterBar(store: store) }
+            }
+        }
         .tint(Theme.accent)
-        .task { await store.bootstrap() }
+        .task { await store.bootstrap(); store.refreshOpenedSurface(quotas: quotaCenter) }
         .task(id: store.filter) { await store.updateReport() }
         .sheet(isPresented: $store.welcome) { WelcomeView(store: store) }
         .alert("TokenDog", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {

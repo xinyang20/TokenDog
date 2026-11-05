@@ -6,7 +6,43 @@ import XCTest
 @testable import TokenDog
 
 @MainActor final class QuotaDisplayTests: XCTestCase {
+    func testOpenRefreshRequiresMoreThanOneMinuteSinceLastAttempt() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertTrue(QuotaClock.shouldRefreshOnOpen(provider: "go", lastAttempt: nil, now: start))
+        for elapsed in [0.0, 3, 59.9, 60] {
+            XCTAssertFalse(QuotaClock.shouldRefreshOnOpen(provider: "go", lastAttempt: start, now: start.addingTimeInterval(elapsed)))
+        }
+        XCTAssertTrue(QuotaClock.shouldRefreshOnOpen(provider: "go", lastAttempt: start, now: start.addingTimeInterval(60.1)))
+    }
+
+    func testOpeningTenTimesDoesNotRepeatProviderRequests() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var requests = [String: [Date]]()
+        for elapsed in Array(stride(from: 0, through: 36, by: 4)) + [60, 61, 300, 301] {
+            let now = start.addingTimeInterval(Double(elapsed))
+            QuotaClock.dispatchOnOpen(["devin", "cursor", "go"], now: now, lastActivity: { requests[$0]?.last }) { provider in
+                requests[provider, default: []].append(now)
+            }
+        }
+        for key in ["devin", "cursor"] { XCTAssertEqual(requests[key], [start, start.addingTimeInterval(301)]) }
+        XCTAssertEqual(requests["go"], [start, start.addingTimeInterval(61), start.addingTimeInterval(300)])
+    }
+
+    func testScheduledDeadlineFollowsLastAttemptEvenAfterOpeningOrChangingInterval() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let later = start.addingTimeInterval(180)
+        XCTAssertEqual(QuotaClock.nextRefresh(after: start, minutes: 5, now: later), start.addingTimeInterval(300))
+        XCTAssertEqual(QuotaClock.nextRefresh(after: later, minutes: 5, now: later), later.addingTimeInterval(300))
+        XCTAssertEqual(QuotaClock.nextRefresh(after: start, minutes: 15, now: later), start.addingTimeInterval(900))
+        XCTAssertEqual(QuotaClock.nextRefresh(after: start, minutes: 5, now: start.addingTimeInterval(600)), start.addingTimeInterval(600))
+        XCTAssertNil(QuotaClock.nextRefresh(after: start, minutes: 0, now: later))
+    }
+
     func testAutomaticReadsDisableKeychainPrompts() throws {
+        let presence = QuotaVault.legacyPresenceQuery(.go)
+        XCTAssertNil(presence[kSecReturnData as String])
+        XCTAssertEqual(presence[kSecReturnAttributes as String] as? Bool, true)
+        XCTAssertTrue(try XCTUnwrap(presence[kSecUseAuthenticationContext as String] as? LAContext).interactionNotAllowed)
         for interactive in [false, true] {
             let selector = QuotaVault.readQuery(.go, allowCredentialPrompt: interactive)
             let context = try XCTUnwrap(selector[kSecUseAuthenticationContext as String] as? LAContext)
@@ -29,6 +65,20 @@ import XCTest
         }
     }
 
+    func testRemainingDisplayPreservesMeterInputsAndAbsoluteBalance() throws {
+        let center = QuotaCenter(demoState: .empty)
+        let display = NumberDisplay.shared, original = NumberDisplay.shared.showsRemaining
+        defer { display.showsRemaining = original }
+        try center.keep(.init(observedAt: .now, metrics: [QuotaMetric("周", 25, "%"), QuotaMetric("余额", 12, "USD")]), key: "go")
+        display.showsRemaining = false
+        let used = center.lines(for: "go")
+        XCTAssertEqual(used[0].value, "25%")
+        display.showsRemaining = true
+        let left = center.lines(for: "go")
+        XCTAssertEqual(left[0].value, "75%")
+        XCTAssertEqual(left[0].usedPercent, 25)
+        XCTAssertEqual(left[1].value, used[1].value)
+    }
     func testDisplayChoiceSurvivesReorderingRestartAndCanBeRestored() throws {
         let suite = "TokenDog-visibility-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

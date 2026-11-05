@@ -33,6 +33,29 @@ final class SQLiteConnection {
         try execute("PRAGMA trusted_schema=OFF")
     }
 
+    /// Open an in-memory SQLite image. SQLite owns the buffer after deserialization.
+    init(image: Data?) throws {
+        var db: OpaquePointer?
+        let status = sqlite3_open(":memory:", &db)
+        guard status == SQLITE_OK, let db else { sqlite3_close(db); throw DatabaseError.sqlite(status) }
+        handle = db
+        if let image {
+            guard !image.isEmpty, let buffer = sqlite3_malloc64(UInt64(image.count))?.assumingMemoryBound(to: UInt8.self) else { throw DatabaseError.invalidLedger }
+            image.copyBytes(to: buffer, count: image.count)
+            let size = Int64(image.count)
+            let rc = sqlite3_deserialize(db, "main", buffer, size, size, UInt32(SQLITE_DESERIALIZE_FREEONCLOSE | SQLITE_DESERIALIZE_RESIZEABLE))
+            guard rc == SQLITE_OK else { throw DatabaseError.sqlite(rc) }
+        }
+        try execute("PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; PRAGMA journal_mode=MEMORY")
+    }
+
+    func image() throws -> Data {
+        var size: Int64 = 0
+        guard let bytes = sqlite3_serialize(handle, "main", &size, 0) else { throw DatabaseError.invalidLedger }
+        defer { sqlite3_free(bytes) }
+        return Data(bytes: bytes, count: Int(size))
+    }
+
     deinit { sqlite3_close(handle) }
 
     func execute(_ sql: String) throws {

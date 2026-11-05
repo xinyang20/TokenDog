@@ -388,30 +388,34 @@ private struct SessionDetail: View {
                     }
                 }
                 SectionHeading(title: "请求明细", detail: "选择一行检查计量来源、价格与分项")
-                Table(rows, selection: $inspected) {
-                    TableColumn("时间") { r in
-                        Text(r.detail.event.timestamp?.formatted(date: .omitted, time: .standard) ?? "—")
-                    }.width(min: 52, ideal: 72)
-                    TableColumn("模型") { r in Text(ShortFormat.model(r.detail.event.model)).lineLimit(1) }
-                        .width(min: 75, ideal: 150)
-                    TableColumn("输入") { r in number(r.detail.event.input) }.width(min: 43, ideal: 72)
-                    TableColumn("输出") { r in number(r.detail.event.output) }.width(min: 43, ideal: 72)
-                    TableColumn("缓存读") { r in number(r.detail.event.cacheRead) }.width(min: 43, ideal: 72)
-                    TableColumn("缓存写") { r in number(r.detail.event.cacheWrite) }.width(min: 43, ideal: 72)
-                    TableColumn("估值") { r in Text(r.cost) }.width(min: 50, ideal: 78)
-                    TableColumn("tok/s") { r in
-                        Text(r.speed.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—")
-                    }.width(min: 43, ideal: 60)
-                    TableColumn("首 token") { r in Text(ShortFormat.latency(r.detail.event.firstTokenMS)) }
-                        .width(min: 52, ideal: 78)
+                HStack(spacing: 0) {
+                    Table(rows, selection: $inspected) {
+                        TableColumn("时间") { r in
+                            Text(r.detail.event.timestamp?.formatted(date: .omitted, time: .standard) ?? "—")
+                        }.width(min: 52, ideal: 72)
+                        TableColumn("模型") { r in Text(ShortFormat.model(r.detail.event.model)).lineLimit(1) }
+                            .width(min: 75, ideal: 150)
+                        TableColumn("输入") { r in number(r.detail.event.input) }.width(min: 43, ideal: 72)
+                        TableColumn("输出") { r in number(r.detail.event.output) }.width(min: 43, ideal: 72)
+                        TableColumn("缓存读") { r in number(r.detail.event.cacheRead) }.width(min: 43, ideal: 72)
+                        TableColumn("缓存写") { r in number(r.detail.event.cacheWrite) }.width(min: 43, ideal: 72)
+                        TableColumn("估值") { r in Text(r.cost) }.width(min: 50, ideal: 78)
+                        TableColumn("tok/s") { r in
+                            Text(r.speed.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—")
+                        }.width(min: 43, ideal: 60)
+                        TableColumn("首 token") { r in Text(ShortFormat.latency(r.detail.event.firstTokenMS)) }
+                            .width(min: 52, ideal: 78)
+                    }
+                    .modifier(RequestTableEdges())
+                    if let d = rows.first(where: { $0.id == inspected })?.detail {
+                        Divider()
+                        VStack(alignment: .trailing) {
+                            Button("关闭详情") { inspected = nil }.buttonStyle(DashboardButton())
+                            RequestInspector(detail: d)
+                        }.frame(width: 245)
+                    }
                 }
-                .modifier(RequestTableEdges())
                 PagingControls(page: $page, hasMore: hasMore, count: rows.count)
-            }
-        }
-        .inspector(isPresented: Binding(get: { inspected != nil }, set: { if !$0 { inspected = nil } })) {
-            if let d = rows.first(where: { $0.id == inspected })?.detail {
-                RequestInspector(detail: d).inspectorColumnWidth(min: 225, ideal: 275, max: 360)
             }
         }
         .onChange(of: store.filter) { _, _ in

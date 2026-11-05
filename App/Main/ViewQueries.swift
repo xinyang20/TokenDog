@@ -13,7 +13,7 @@ struct CompactPoint: Identifiable {
 }
 
 extension LedgerTotals {
-    var tokenText: String { ShortFormat.tokens(known == 0 ? nil : tokens) }
+    @MainActor var tokenText: String { ShortFormat.tokens(known == 0 ? nil : tokens) }
     var costText: String {
         let parts = [
             usdEvents > 0 ? ShortFormat.money(usd) : nil,

@@ -6,7 +6,7 @@ struct QuotaConnections: View {
     @State private var selected: QuotaProvider?
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.spacing) {
-            PageHeading(title: "联网额度", subtitle: "手动填写的凭据保存在系统钥匙串，每个平台可独立关闭。")
+            PageHeading(title: "联网额度", subtitle: "手动填写的凭据保存在本机加密凭据库，每个平台可独立关闭。")
             ForEach(["codex", "cursor"], id: \.self) { key in
                 Card {
                     HStack {
@@ -46,6 +46,8 @@ struct QuotaConnectionSheet: View {
     @State private var org = ""
     @State private var issue: String?
     @State private var saving = false
+    @State private var unreadable = false
+    @State private var confirmReset = false
     private var steps: [String] {
         switch provider {
         case .devin: [
@@ -75,6 +77,9 @@ struct QuotaConnectionSheet: View {
             if provider == .devin { TextField("组织 ID", text: $org) }
             SecureField(provider == .devin ? "Authorization 行或 Bearer 值" : "账户 API key", text: $key)
             if let problem = validation ?? issue { Text(problem).foregroundStyle(Theme.danger).font(Theme.label) }
+            if center.vaultNeedsReset || unreadable {
+                Button("重置无法解密的凭据库…", role: .destructive) { confirmReset = true }
+            }
             if center.demoState != nil { Text("演示模式使用合成快照，已关闭账户连接。").font(Theme.label) }
             HStack {
                 if center.enabled.contains(provider) {
@@ -94,6 +99,22 @@ struct QuotaConnectionSheet: View {
             }
         }.textFieldStyle(.roundedBorder).padding(24).frame(width: 510).tint(Theme.accent)
             .disabled(saving).interactiveDismissDisabled(saving)
+            .alert("重置全部手动配置的账户凭据？", isPresented: $confirmReset) {
+                Button("取消", role: .cancel) {}
+                Button("保留旧库并重置", role: .destructive) {
+                    Task {
+                        saving = true
+                        defer { saving = false }
+                        do {
+                            let backup = try await center.resetUnreadableCredentials()
+                            unreadable = false
+                            issue = "已保留 " + backup.lastPathComponent + "。请重新填写各账户凭据。"
+                        } catch { issue = "重置未完成。请检查凭据目录权限，或重新读取当前账户。" }
+                    }
+                }
+            } message: {
+                Text("旧加密文件将保留在原目录。新凭据库为空，所有手动配置的账户都需要重新连接。")
+            }
     }
 
     private func updateCredential(_ action: @escaping @MainActor () async throws -> Void) {
@@ -102,7 +123,8 @@ struct QuotaConnectionSheet: View {
         Task {
             defer { saving = false }
             do { try await action(); key = ""; dismiss() }
-            catch { issue = "无法更改连接设置，请核对输入并检查钥匙串权限。" }
+            catch CredentialRecoveryError.cannotDecrypt { unreadable = true; issue = "凭据库无法解密，需要重新填写凭据。" }
+            catch { issue = "无法更改连接设置，请核对输入并检查本机凭据库或旧凭据迁移权限。" }
         }
     }
 }

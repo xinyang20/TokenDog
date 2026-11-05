@@ -23,7 +23,7 @@ public enum CursorQuotaIssue: String, Error, LocalizedError, Sendable, CaseItera
   public var guidance: String {
     switch self {
     case .notSignedIn, .expired: "请打开 Cursor 完成登录，然后重新读取。"
-    case .accessDenied: "请检查 Cursor 桌面端和钥匙串访问权限。"
+    case .accessDenied: "请检查 Cursor 桌面端，或点「立即刷新」授权读取钥匙串。未能确认当前账户。"
     case .network, .rateLimited: "请稍后重新读取。"
     default: "可打开账户页面核对，或手动录入可见额度。"
     }
@@ -90,7 +90,8 @@ struct CursorQuotaResponse: Sendable {
 public actor CursorQuotaClient {
   typealias ReadAccess = @Sendable () throws -> String?
   typealias Send = @Sendable (URLRequest) async throws -> CursorQuotaResponse
-  private let desktop: ReadAccess, keychain: ReadAccess
+  private let desktop: ReadAccess
+  private let keychain: @Sendable (Bool) async throws -> String?
   private let send: Send
   private let now: @Sendable () -> Date
   private let scopeResolver: CursorQuotaScope
@@ -104,7 +105,7 @@ public actor CursorQuotaClient {
         path: "Cursor/User/globalStorage/state.vscdb")
       return try CursorQuotaCredential.database(file)
     }
-    keychain = CursorQuotaCredential.keychain
+    keychain = { try await CursorQuotaCredential.keychain(allowCredentialPrompt: $0) }
     let config = URLSessionConfiguration.ephemeral
     config.httpShouldSetCookies = false
     config.httpCookieStorage = nil
@@ -125,7 +126,7 @@ public actor CursorQuotaClient {
   }
 
   init(
-    desktop: @escaping ReadAccess, keychain: @escaping ReadAccess,
+    desktop: @escaping ReadAccess, keychain: @escaping @Sendable (Bool) async throws -> String?,
     scopeDirectory: URL? = nil, now: @escaping @Sendable () -> Date = { .now }, send: @escaping Send
   ) {
     self.scopeResolver = CursorQuotaScope(directory: scopeDirectory)
@@ -135,7 +136,7 @@ public actor CursorQuotaClient {
     self.send = send
   }
 
-  public func fetch() async throws -> CursorQuotaReading {
+  public func fetch(allowCredentialPrompt: Bool = false) async throws -> CursorQuotaReading {
     let token: String
     var desktopError: CursorQuotaIssue?
     do {
@@ -146,7 +147,7 @@ public actor CursorQuotaClient {
       }
       if let value {
         token = value
-      } else if let other = try keychain() {
+      } else if let other = try await keychain(allowCredentialPrompt) {
         token = other
       } else {
         throw desktopError ?? .notSignedIn
@@ -258,16 +259,19 @@ enum CursorQuotaCredential {
     }
   }
 
-  static func keychain() throws -> String? {
+  @QuotaKeychain static func keychain(allowCredentialPrompt: Bool) throws -> String? {
     let auth = LAContext()
-    auth.interactionNotAllowed = true
+    auth.interactionNotAllowed = !allowCredentialPrompt
     let query: [CFString: Any] = [
       kSecClass: kSecClassGenericPassword, kSecAttrService: "cursor-access-token",
       kSecMatchLimit: kSecMatchLimitOne, kSecReturnData: true,
       kSecUseAuthenticationContext: auth,
     ]
     var value: CFTypeRef?
-    switch SecItemCopyMatching(query as CFDictionary, &value) {
+    let status = try QuotaKeychain.withInteraction(allowed: allowCredentialPrompt) {
+      SecItemCopyMatching(query as CFDictionary, &value)
+    }
+    switch status {
     case errSecItemNotFound: return nil
     case errSecSuccess:
       guard let data = value as? Data, data.count <= 65536,

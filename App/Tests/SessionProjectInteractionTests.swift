@@ -70,6 +70,16 @@ import XCTest
         XCTAssertEqual(store.selectedSession?.id, "work")
         XCTAssertEqual(store.selectedProject, "Atlas")
         try await verifyRequests(2)
+        XCTAssertTrue(try labels().contains { $0.contains(title) })
+        XCTAssertTrue(try labels().contains { $0.lowercased().contains("390 token") })
+        let detailBitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: detailBitmap)
+        let detailImage = NSImage(size: host.bounds.size)
+        detailImage.addRepresentation(detailBitmap)
+        let detailAttachment = XCTAttachment(image: detailImage)
+        detailAttachment.name = "project-scoped-session-heading"
+        detailAttachment.lifetime = .keepAlways
+        add(detailAttachment)
         try await tap("更改归属")
         let sheet = try XCTUnwrap(window.attachedSheet)
         let sheetView = try XCTUnwrap(sheet.contentView)

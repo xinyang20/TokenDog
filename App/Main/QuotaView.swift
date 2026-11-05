@@ -12,6 +12,12 @@ struct QuotaDisplayLine: Identifiable {
 }
 
 extension QuotaCenter {
+    func isUnconfiguredProvider(_ key: String) -> Bool {
+        guard let provider = QuotaProvider(rawValue: key) else { return false }
+        return !enabled.contains(provider) && !hasStoredConfiguration(provider)
+            && displayedSnapshot(key) == nil && displayedIssue(key) == nil
+    }
+
     func lines(for key: String, now: Date = .now) -> [QuotaDisplayLine] {
         if key == "codex" {
             return codexWindows.map { window in
@@ -59,7 +65,7 @@ extension QuotaCenter {
         }
     }
     private static func percentText(_ value: Double) -> String {
-        value.formatted(.number.precision(.fractionLength(0...2))) + "%"
+        NumberDisplay.shared.quotaPercent(value).formatted(.number.precision(.fractionLength(0...2))) + "%"
     }
     func visibleLines(for key: String, now: Date = .now) -> [QuotaDisplayLine] {
         guard isVisible(key) else { return [] }
@@ -98,7 +104,7 @@ struct MeterLine: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack { Text(item.label); Spacer(); Text(item.value).monospacedDigit().fontWeight(.semibold) }.font(Theme.label)
-            if let used = item.usedPercent { SignalBar(ratio: used / 100, color: level) }
+            if let used = item.usedPercent { SignalBar(ratio: NumberDisplay.shared.quotaPercent(used) / 100, color: level) }
             if let reset = item.reset {
                 Text(QuotaClock.resetDescription(reset, now: now))
                     .font(Theme.small).foregroundStyle(.secondary).help(reset.formatted())
@@ -159,16 +165,17 @@ struct QuotaView: View {
     @State private var calculator: String?
     @State private var showsWindows = false
     @State private var showsVisibility = false
+    @State private var showsDisconnected = false
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.spacing) {
-                HStack { PageHeading(title: "额度", subtitle: "按账户的服务窗口查看已用比例、余额和下次重置时间。"); Spacer()
+                HStack { PageHeading(title: "额度", subtitle: "按账户的服务窗口查看\(NumberDisplay.shared.quotaLabel)、余额和下次重置时间。"); Spacer()
                     Button { showsVisibility = true } label: { Label("管理显示", systemImage: "slider.horizontal.3") }
                     Button { showsWindows = true } label: { Label("订阅窗口账本", systemImage: "calendar") }.buttonStyle(DashboardButton(prominent: true))
                     Button { center.refreshAll() } label: { Label("立即刷新", systemImage: "arrow.clockwise") }.disabled(center.enabled.isEmpty && center.desktopEnabled.isEmpty)
                 }
                 if let next = center.nextRefreshAt, !center.enabled.isEmpty || !center.desktopEnabled.isEmpty {
-                    Text("下次自动刷新 " + QuotaClock.time(next)).font(Theme.small).foregroundStyle(Theme.muted)
+                    Text([center.lastRefreshAttempt.map { "上次发起刷新 " + QuotaClock.time($0) }, "下次自动刷新 " + QuotaClock.time(next)].compactMap { $0 }.joined(separator: " · ")).font(Theme.small).foregroundStyle(Theme.muted)
                 }
                 if center.demoState == .loading {
                     ProgressView("正在读取额度快照…")
@@ -177,18 +184,33 @@ struct QuotaView: View {
                         Text("请检查联网权限或账户凭据后重试。上一次有效快照将保留。")
                     } actions: { Button("打开设置") { openSettings() } }
                 } else {
-                    if center.snapshots.isEmpty && center.liveCodex == nil && center.localCodex == nil {
+                    if center.snapshots.isEmpty && center.liveCodex == nil && center.localCodex == nil && center.cursorReading == nil {
                         SectionHeading(title: "还没有额度快照", detail: "可立即读取已登录的 Codex 和 Cursor，或连接下方的服务。")
                     }
                     TimelineView(.periodic(from: .now, by: 60)) { timeline in
                         let providers = QuotaCenter.providerKeys.filter { center.isVisible($0) }
+                        let disconnected = providers.filter(center.isUnconfiguredProvider).compactMap(QuotaProvider.init(rawValue:))
                         if providers.isEmpty {
                             ContentUnavailableView("已隐藏所有方案", systemImage: "eye.slash", description: Text("在「管理显示」中可重新显示。"))
                         }
                         QuotaCardGrid {
-                            ForEach(providers, id: \.self) { key in
+                            ForEach(providers.filter { !center.isUnconfiguredProvider($0) }, id: \.self) { key in
                                 quotaCard(key, now: max(timeline.date, .now))
                             }
+                        }
+                        if !disconnected.isEmpty {
+                            DisclosureGroup(isExpanded: $showsDisconnected) {
+                                HStack {
+                                    ForEach(disconnected) { provider in
+                                        Button("连接" + provider.label) { connect = provider }
+                                            .buttonStyle(DashboardButton())
+                                    }
+                                    Spacer()
+                                }.padding(.top, 8)
+                            } label: {
+                                Text("未连接 · " + disconnected.map(\.label).joined(separator: "、"))
+                                    .font(Theme.label).foregroundStyle(Theme.muted)
+                            }.tint(Theme.accent)
                         }
                     }
                 }
@@ -221,12 +243,12 @@ struct QuotaView: View {
                 if let plan = center.displayedSnapshot(key)?.plan { Text(plan).font(Theme.label).foregroundStyle(Theme.muted) }
                 if key == "cursor", center.snapshots[key] != nil, center.desktopEnabled.contains(key), center.demoState == nil {
                     Button(center.showsManualCursor ? "查看官方读数" : "查看独立的手动快照") { center.showsManualCursor.toggle() }
-                        .buttonStyle(.link)
+                        .buttonStyle(DashboardButton())
                 }
                 let visible = lines.filter { center.isVisible(key, line: $0.id) }
                 ForEach(visible) { MeterLine(item: $0, now: now, showsObservation: Set(visible.map(\.observedAt)).count > 1) }
                 if visible.isEmpty && !lines.isEmpty {
-                    Button("已隐藏额度窗口 · 管理显示") { showsVisibility = true }.buttonStyle(.link)
+                    Button("已隐藏额度窗口 · 管理显示") { showsVisibility = true }.buttonStyle(DashboardButton())
                 }
                 if let partial = presentation.partial { Text(partial).font(Theme.small).foregroundStyle(Theme.warning) }
                 Spacer(minLength: 0)
@@ -240,9 +262,10 @@ struct QuotaView: View {
                         if key == "cursor" { cursor = true }
                         else if let provider { connect = provider }
                         else { openSettings() }
-                    }.buttonStyle(.link)
+                    }.buttonStyle(DashboardButton())
                     Spacer()
-                    Button { calculator = key } label: { Image(systemName: "function") }.help("额度换算")
+                    Button("额度换算") { calculator = key }.buttonStyle(DashboardButton())
+                        .help("按已用比例和窗口上限换算额度")
                         .popover(isPresented: Binding(get: { calculator == key }, set: { if !$0 { calculator = nil } })) {
                             UsageCalculator(percent: lines.compactMap(\.usedPercent).first)
                         }

@@ -9,6 +9,7 @@ final class HarnessMonitor: ObservableObject {
         let headline: String
         let detail: String
         let compactValue: String
+        var measuredRate: Double? = nil
         static let idle = Self(headline: "暂无活动", detail: "等待已启用工具的活动", compactValue: "待机")
     }
     @Published private(set) var display = Display.idle
@@ -38,7 +39,7 @@ final class HarnessMonitor: ObservableObject {
             samples.removeAll()
             running = []
             display = demo && watching
-                ? Display(headline: "DeepSeek Harness · 活动中", detail: "最近请求 48 tok/s · 演示", compactValue: "48 tok/s")
+                ? Display(headline: "DeepSeek Harness · 活动中", detail: "最近请求 48 tok/s · 演示", compactValue: "48 tok/s", measuredRate: 48)
                 : .idle
             return
         }
@@ -112,11 +113,11 @@ final class HarnessMonitor: ObservableObject {
             if let throughput = current.recentThroughput {
                 let pace = ShortFormat.speed(throughput)
                 return Display(headline: current.source.label + " · 刚更新用量", detail: "近期输出吞吐 " + pace,
-                               compactValue: pace)
+                               compactValue: pace, measuredRate: throughput)
             }
             return Display(headline: current.source.label + " · 刚更新用量",
                            detail: speed.map { "最近请求 " + $0 } ?? "来源尚未报告请求速度",
-                           compactValue: speed ?? "有活动")
+                           compactValue: speed ?? "有活动", measuredRate: current.speed)
         }
         if let openTurn = samples.filter({ $0.phase == .running && running.contains($0.source) && $0.observedAt <= now })
             .max(by: { $0.observedAt < $1.observedAt }) {

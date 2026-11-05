@@ -132,6 +132,7 @@ struct StackedTrend: View {
     let dollars: Bool
     let choose: (DateInterval) -> Void
     @State private var selection: String?
+    @State private var plotWidth: CGFloat = 320
 
     private func label(_ key: String) -> String {
         by == .source ? SourceKind(rawValue: key)?.label ?? key : ShortFormat.model(key)
@@ -161,14 +162,16 @@ struct StackedTrend: View {
         let slots = periods.map { String(Int($0.start.timeIntervalSince1970)) }
         let bins = Dictionary(uniqueKeysWithValues: zip(slots, periods))
         let selected = selection.flatMap { bins[$0] }
-        let step = bucket == .month ? 1 : max(1, periods.count / 6)
+        let widestLabel = periods.map { (tick($0.start) as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11)]).width }.max() ?? 32
+        let capacity = max(1, Int(plotWidth / (widestLabel + 16)))
+        let step = max(1, Int(ceil(Double(periods.count) / Double(capacity))))
         let ticks = slots.indices.compactMap { $0.isMultiple(of: step) ? slots[$0] : nil }
         VStack(alignment: .leading, spacing: 8) {
             Chart {
                 ForEach(Array(points.enumerated()), id: \.offset) { _, point in
                     if let amount = value(point) {
                         BarMark(x: .value("时段", String(Int(point.date.timeIntervalSince1970))),
-                                y: .value("用量", amount), width: .ratio(0.72))
+                                y: .value("用量", amount), width: bucket == .month ? .fixed(24) : .ratio(0.72))
                             .foregroundStyle(by: .value("系列", point.key))
                             .accessibilityLabel(label(point.key) + " · " + tick(point.date))
                     }
@@ -183,8 +186,8 @@ struct StackedTrend: View {
             .chartLegend(.hidden)
             .chartXAxis {
                 AxisMarks(values: ticks) { mark in
-                    if let id = mark.as(String.self), let period = bins[id] {
-                        AxisValueLabel(centered: false, anchor: .top) { Text(tick(period.start)) }
+                    if let id = mark.as(String.self), ticks.contains(id), let period = bins[id] {
+                        AxisValueLabel(centered: false, anchor: .top, collisionResolution: .greedy) { Text(tick(period.start)).lineLimit(1) }
                     }
                 }
             }
@@ -205,6 +208,7 @@ struct StackedTrend: View {
                         return proxy.value(atX: point.x - geo[frame].minX, as: String.self)
                     }
                     Rectangle().fill(.clear).contentShape(Rectangle())
+                        .onGeometryChange(for: CGFloat.self) { _ in proxy.plotFrame.map { geo[$0].width } ?? geo.size.width } action: { plotWidth = $0 }
                         .onContinuousHover { phase in
                             switch phase {
                             case .active(let point): selection = slot(point)

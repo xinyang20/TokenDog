@@ -26,6 +26,25 @@ extension XCTestCase {
 }
 
 @MainActor final class WorkspaceAppearanceTests: XCTestCase {
+    func testQuotaPageWithBothDesktopReadings() async throws {
+        let quotas = QuotaCenter(demoState: .ready)
+        let now = Date.now
+        let reset = now.addingTimeInterval(2 * 86400)
+        let window = CodexQuotaWindow(limitID: "codex", label: "Codex", slot: "secondary",
+            usedPercent: 42, windowMinutes: 10080, resetsAt: reset, observedAt: now, provider: "openai")
+        quotas.acceptCodex(.init(windows: [window], snapshot: .init(observedAt: now, metrics: [])))
+        try quotas.acceptCursor(.init(snapshot: .init(observedAt: now, metrics: [
+            QuotaMetric("Cursor Models（月）", 36, "%", reset),
+            QuotaMetric("Other Models（月）", 12, "%", reset),
+            QuotaMetric("Grok Bot（周）", 7, "%", now.addingTimeInterval(7000))
+        ], plan: "旧版 Cursor"), scope: "demo-cursor"))
+        XCTAssertEqual(quotas.currentSource("cursor"), "Cursor 官方读数")
+        XCTAssertEqual(quotas.currentSource("codex"), "Codex app-server")
+        XCTAssertEqual(QuotaCenter.providerKeys.filter(quotas.isUnconfiguredProvider), ["deepSeek", "devin", "glmGlobal"])
+        try await capture(QuotaView(center: quotas), name: "quota-official",
+                          size: CGSize(width: 1200, height: 750), dark: false)
+    }
+
     func testWorkspaceSettingsMenuAndIslandInBothAppearances() async throws {
         let previousPaths = DemoMode.defaults.object(forKey: "sourcePaths")
         let paths = Dictionary(uniqueKeysWithValues: SourceKind.allCases.map { ($0.rawValue, "/Demo/sources/" + $0.rawValue) })

@@ -186,17 +186,20 @@ private struct DistributionCard: View {
     }
 }
 
-private struct UsageSummaryBanner: View {
+struct UsageSummaryBanner: View {
     let data: LedgerDashboard
     @State private var showsSpeed = false
+    @State private var showsExactTokens = false
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .center, spacing: 20) {
                 VStack(alignment: .leading, spacing: 5) {
                     Label("总 Token", systemImage: "waveform.path.ecg").font(Theme.label.weight(.semibold)).foregroundStyle(Theme.mint)
-                    Text(data.totals.tokenText).font(.system(size: 43, weight: .bold, design: .rounded))
-                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(.white)
-                        .help(data.totals.tokens.formatted())
+                    Button { showsExactTokens.toggle() } label: {
+                        Text(showsExactTokens && data.totals.known > 0 ? data.totals.tokens.formatted() : data.totals.tokenText)
+                            .font(.system(size: 43, weight: .bold, design: .rounded))
+                            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5).foregroundStyle(.white)
+                    }.buttonStyle(.plain).help(showsExactTokens ? "切回自动单位" : "查看完整 Token 数")
                 }
                 Spacer(minLength: 8)
                 if data.series.contains(where: { $0.totals.known > 0 }) {
@@ -205,8 +208,10 @@ private struct UsageSummaryBanner: View {
                             let p = data.series[index]
                             if p.totals.known > 0 {
                                 AreaMark(x: .value("时间", p.date), y: .value("Token", p.totals.tokens))
+                                    .interpolationMethod(.monotone)
                                     .foregroundStyle(LinearGradient(colors: [Theme.mint.opacity(0.23), .clear], startPoint: .top, endPoint: .bottom))
                                 LineMark(x: .value("时间", p.date), y: .value("Token", p.totals.tokens))
+                                    .interpolationMethod(.monotone)
                                     .foregroundStyle(Theme.mint).lineStyle(.init(lineWidth: 2))
                             }
                         }.chartXAxis(.hidden).chartYAxis(.hidden).frame(maxWidth: 230).frame(height: 42)

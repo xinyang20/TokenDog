@@ -100,7 +100,7 @@ struct CursorQuotaTests {
     let sink = Transport()
     let clock = stamp
     let client = CursorQuotaClient(
-      desktop: { box.get() }, keychain: { throw CursorQuotaIssue.accessDenied },
+      desktop: { box.get() }, keychain: { _ in throw CursorQuotaIssue.accessDenied },
       now: { clock }, send: { await sink.call($0) })
     let first = try await client.fetch()
     let calls = await sink.calls
@@ -139,7 +139,7 @@ struct CursorQuotaTests {
     let transport = Transport()
     let clock = stamp
     let token = jwt("same-account")
-    let client = CursorQuotaClient(desktop: { token }, keychain: { nil }, now: { clock },
+    let client = CursorQuotaClient(desktop: { token }, keychain: { _ in nil }, now: { clock },
                                    send: { await transport.call($0) })
     await transport.change("GetCurrentPeriodUsage", 200, #"{"planUsage":{"autoPercentUsed":5,"apiPercentUsed":22}}"#)
     await transport.change("GetSandUsageStatus", 200, #"{"isUnified":false,"usagePercent":15}"#)
@@ -165,7 +165,7 @@ struct CursorQuotaTests {
     let transport = Transport()
     let clock = stamp
     let token = jwt("partial-withdrawal")
-    let client = CursorQuotaClient(desktop: { token }, keychain: { nil }, now: { clock },
+    let client = CursorQuotaClient(desktop: { token }, keychain: { _ in nil }, now: { clock },
                                    send: { await transport.call($0) })
     await transport.change("GetCurrentPeriodUsage", 200, #"{"enabled":false}"#)
     let missingSand = try await client.fetch()
@@ -191,7 +191,7 @@ struct CursorQuotaTests {
       as [(String?, CursorQuotaIssue)]
     {
       let c = CursorQuotaClient(
-        desktop: { token }, keychain: { nil }, now: { clock }, send: { await sink.call($0) })
+        desktop: { token }, keychain: { _ in nil }, now: { clock }, send: { await sink.call($0) })
       do {
         _ = try await c.fetch()
         Issue.record("unexpected success")
@@ -200,8 +200,31 @@ struct CursorQuotaTests {
     #expect(await sink.calls.isEmpty)
     let fallback = jwt("from-keychain")
     let c = CursorQuotaClient(
-      desktop: { nil }, keychain: { fallback }, now: { clock }, send: { await sink.call($0) })
+      desktop: { nil }, keychain: { _ in fallback }, now: { clock }, send: { await sink.call($0) })
     #expect(try await c.fetch().snapshot.metrics.count == 1)
+  }
+
+  @Test func missingDesktopAccessKeyUsesTheRefreshInteractionPolicy() async throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString).resolvingSymlinksInPath()
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = dir.appending(path: "state.vscdb")
+    let setup = Process()
+    setup.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+    setup.arguments = ["-init", "/dev/null", file.path, "CREATE TABLE ItemTable(key TEXT PRIMARY KEY,value TEXT)"]
+    try setup.run()
+    setup.waitUntilExit()
+    try #require(setup.terminationStatus == 0)
+    let sink = Transport(), token = jwt("fixture"), clock = stamp
+    let client = CursorQuotaClient(desktop: { try CursorQuotaCredential.database(file) }, keychain: { allowed in
+      guard allowed else { throw CursorQuotaIssue.accessDenied }
+      return token
+    }, now: { clock }, send: { await sink.call($0) })
+    do { _ = try await client.fetch(); Issue.record("expected passive denial") }
+    catch let failure as CursorQuotaFailure { #expect(failure.issue == .accessDenied && failure.scope == nil) }
+    #expect(await sink.calls.isEmpty)
+    #expect(try await client.fetch(allowCredentialPrompt: true).snapshot.metrics.count == 1)
+    #expect(await sink.calls.count == 3)
   }
 
   @Test func readsOnlyAccessKeyWithoutWritingSourceOrSidecars() throws {
@@ -254,7 +277,7 @@ struct CursorQuotaTests {
     let transport = Transport()
     func client(_ token: String) -> CursorQuotaClient {
       CursorQuotaClient(
-        desktop: { token }, keychain: { nil }, scopeDirectory: dir, now: { clock },
+        desktop: { token }, keychain: { _ in nil }, scopeDirectory: dir, now: { clock },
         send: { await transport.call($0) })
     }
     let first = client(jwt("synthetic-one"))

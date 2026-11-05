@@ -5,19 +5,34 @@ struct WindowFilterBar: View {
     @ObservedObject var store: DesktopStore
     @State private var showing = false
     var body: some View {
-        HStack(spacing: 8) {
-            SegmentStrip(options: DatePreset.allCases, value: $store.filter.preset, name: label)
-                .onChange(of: store.filter.preset) { _, p in
+        HStack(spacing: 2) {
+            ForEach(DatePreset.allCases, id: \.self) { preset in
+                let selected = preset == store.filter.preset
+                Button {
+                    store.filter.preset = preset
                     store.filter.focusedDate = nil
-                    if p == .custom { showing = true }
-                }
+                    if preset == .custom { showing = true }
+                } label: {
+                    Text(label(preset)).padding(.horizontal, 9).frame(height: 25)
+                        .foregroundStyle(selected ? Theme.accent : Theme.muted)
+                        .background(selected ? Theme.surface : .clear, in: Capsule())
+                }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+            }
+            Divider().frame(height: 14).padding(.horizontal, 3)
             Button {
                 showing.toggle()
             } label: {
-                Label("筛选", systemImage: "line.3.horizontal.decrease")
+                Image(systemName: "line.3.horizontal.decrease").frame(width: 31, height: 25)
+                    .foregroundStyle(Theme.accent).contentShape(Capsule())
             }
-            .buttonStyle(DashboardButton()).popover(isPresented: $showing) { FilterPanel(store: store, query: store.query) }
-        }
+            .buttonStyle(.plain).accessibilityLabel("筛选").help("筛选用量")
+            .popover(isPresented: $showing) { FilterPanel(store: store, query: store.query) }
+        }.font(Theme.small.weight(.medium)).padding(3).background(Theme.layer, in: Capsule())
+            .overlay { Capsule().strokeBorder(Theme.border, lineWidth: 1).allowsHitTesting(false) }.fixedSize()
+            .onChange(of: store.filter.preset) { _, preset in
+                store.filter.focusedDate = nil
+                if preset == .custom { showing = true }
+            }
     }
     private func label(_ p: DatePreset) -> String {
         switch p {

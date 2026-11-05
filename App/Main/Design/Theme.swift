@@ -69,11 +69,35 @@ enum Theme {
     }
 }
 
+enum TokenUnits: String, CaseIterable {
+    case international = "K/M/B"
+    case chinese = "千/万/亿"
+}
+
+@MainActor @Observable final class NumberDisplay {
+    static let shared = NumberDisplay()
+    var showsRemaining = DemoMode.defaults.bool(forKey: "quotaShowsRemaining") {
+        didSet { DemoMode.defaults.set(showsRemaining, forKey: "quotaShowsRemaining") }
+    }
+    var quotaLabel: String { showsRemaining ? "剩余比例" : "已用比例" }
+    func quotaPercent(_ used: Double) -> Double { showsRemaining ? max(0, 100 - used) : used }
+    var units: TokenUnits {
+        didSet { DemoMode.defaults.set(units.rawValue, forKey: "tokenUnits") }
+    }
+    private init() {
+        units = DemoMode.defaults.string(forKey: "tokenUnits").flatMap(TokenUnits.init(rawValue:)) ?? .international
+    }
+}
+
 enum ShortFormat {
-    static func tokens(_ value: Int?) -> String {
+    @MainActor static func tokens(_ value: Int?) -> String {
+        tokens(value, units: NumberDisplay.shared.units)
+    }
+    static func tokens(_ value: Int?, units: TokenUnits) -> String {
         guard let value else { return "—" }
         let n = Double(value)
-        for (divisor, suffix) in [(1e9, "B"), (1e6, "M"), (1e3, "K")] where n >= divisor {
+        let scales = units == .chinese ? [(1e8, "亿"), (1e4, "万"), (1e3, "千")] : [(1e9, "B"), (1e6, "M"), (1e3, "K")]
+        for (divisor, suffix) in scales where n >= divisor {
             let d = n / divisor
             return d.formatted(
                 .number.locale(Locale(identifier: "en_US")).precision(.significantDigits(3))) + suffix

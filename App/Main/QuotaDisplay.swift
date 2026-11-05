@@ -2,6 +2,25 @@ import SwiftUI
 import TokenDogCore
 
 enum QuotaClock {
+    static func shouldRefreshOnOpen(provider: String, lastAttempt: Date?, now: Date = .now) -> Bool {
+        guard let lastAttempt else { return true }
+        let interval: TimeInterval = provider == "devin" || provider == "cursor" ? 300 : 60
+        return now.timeIntervalSince(lastAttempt) > interval
+    }
+
+    @discardableResult
+    static func dispatchOnOpen(_ providers: [String], now: Date, lastActivity: (String) -> Date?,
+                               request: (String) -> Void) -> Int {
+        let due = providers.filter { shouldRefreshOnOpen(provider: $0, lastAttempt: lastActivity($0), now: now) }
+        due.forEach(request)
+        return due.count
+    }
+
+    static func nextRefresh(after lastAttempt: Date?, minutes: Int, now: Date = .now) -> Date? {
+        guard [5, 15, 30].contains(minutes) else { return nil }
+        return max(now, (lastAttempt ?? now).addingTimeInterval(Double(minutes * 60)))
+    }
+
     static func remaining(until reset: Date, now: Date) -> String {
         let seconds = reset.timeIntervalSince(now)
         guard seconds > 0 else { return "已重置" }

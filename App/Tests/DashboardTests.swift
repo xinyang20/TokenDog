@@ -15,7 +15,7 @@ final class DashboardTests: XCTestCase {
         try ledger.upsert(events)
         return (file, ledger)
     }
-    func testMissingAndZeroAreDistinct() throws {
+    @MainActor func testMissingAndZeroAreDistinct() throws {
         let now = Date()
         let events = [
             UsageEvent(id: "one", source: .codex, sessionID: "s", timestamp: now, reportedTotal: 0),
@@ -73,7 +73,10 @@ final class DashboardTests: XCTestCase {
         filter.provider = "OpenCode Go"
         XCTAssertEqual(try ledger.totals(filter).tokens, 10)
     }
-    func testDisplayFormatting() {
+    @MainActor func testDisplayFormatting() {
+        XCTAssertEqual(ShortFormat.tokens(12_345_678, units: .chinese), "1,230万")
+        XCTAssertEqual(ShortFormat.tokens(1_210_000_000, units: .chinese), "12.1亿")
+        XCTAssertEqual(ShortFormat.tokens(3_240, units: .chinese), "3.24千")
         XCTAssertEqual(ShortFormat.tokens(23_999_554_417), "24.0B")
         XCTAssertEqual(ShortFormat.tokens(12_345_678), "12.3M")
         XCTAssertEqual(ShortFormat.money(0.001), "<$0.01")

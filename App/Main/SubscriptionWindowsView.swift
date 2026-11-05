@@ -356,13 +356,13 @@ struct SubscriptionWindowLedgerView: View {
                         title: "官方额度观测", detail: row.latest.origin.label + " · " + windowDate(row.latest.observedAt))
                     if let percent = row.latest.percentUsed {
                         HStack {
-                            Text("已用比例")
+                            Text(NumberDisplay.shared.quotaLabel)
                             Spacer()
-                            Text(percent.formatted(.number.precision(.significantDigits(1...8))) + "%").fontWeight(.semibold)
+                            Text(NumberDisplay.shared.quotaPercent(percent).formatted(.number.precision(.significantDigits(1...8))) + "%").fontWeight(.semibold)
                         }
-                        ProgressView(value: max(0, min(100, percent)), total: 100).tint(Theme.accent)
+                        ProgressView(value: max(0, min(100, NumberDisplay.shared.quotaPercent(percent))), total: 100).tint(Theme.accent)
                     } else {
-                        WindowValueRow(label: "已用比例", value: "未知")
+                        WindowValueRow(label: NumberDisplay.shared.quotaLabel, value: "未知")
                     }
                     WindowValueRow(
                         label: "绝对上限",

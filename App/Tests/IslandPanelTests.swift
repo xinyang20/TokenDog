@@ -63,6 +63,58 @@ final class IslandPanelTests: XCTestCase {
 }
 
 extension IslandPanelTests {
+  @MainActor
+  func testExpandedPagesSwitchInsideTheIsland() async throws {
+    let store = try await workspaceFixture()
+    var pointer = CGPoint(x: -10000, y: -10000)
+    let controller = IslandController(pointerLocation: { pointer })
+    var opened = false
+    let previous = Set(NSApp.windows.map(ObjectIdentifier.init))
+    controller.configure(enabled: true, store: store, quotas: QuotaCenter(demoState: .ready)) { opened = true }
+    defer { controller.configure(enabled: false, store: store, onOpen: {}) }
+    let panel = try XCTUnwrap(NSApp.windows.first { $0.identifier?.rawValue == "TokenDog.Island" && !previous.contains(ObjectIdentifier($0)) })
+    let host = try XCTUnwrap(panel.contentView)
+    pointer = CGPoint(x: panel.frame.midX, y: panel.frame.maxY - 6)
+    controller.pointerChanged()
+    for (page, expected) in [("额度", "共享周池"), ("分布", "今日模型"), ("总览", "近 24 小时")] {
+      try await Task.sleep(for: .milliseconds(250))
+      let labels = try visibleLabels(in: host)
+      let target = try XCTUnwrap(labels.first { $0.0.hasSuffix(page) }, "切页入口 \(page)：\(labels.map(\.0))")
+      try click(target.1, in: panel)
+      try await Task.sleep(for: .milliseconds(300))
+      let contents = try visibleLabels(in: host).map(\.0)
+      XCTAssertTrue(contents.contains { $0.replacingOccurrences(of: " ", with: "").contains(expected.replacingOccurrences(of: " ", with: "")) }, "\(page)：\(contents)")
+      XCTAssertFalse(opened)
+      if page == "额度" {
+        func horizontalScroll(in view: NSView) -> NSScrollView? {
+          if let scroll = view as? NSScrollView, let document = scroll.documentView,
+             document.bounds.width > scroll.contentSize.width + 50 { return scroll }
+          return view.subviews.lazy.compactMap(horizontalScroll).first
+        }
+        let scroll = try XCTUnwrap(horizontalScroll(in: host))
+        let frame = controller.layout?.visibleRect
+        let clip = scroll.contentView
+        clip.scroll(to: CGPoint(x: 35, y: clip.bounds.minY))
+        scroll.reflectScrolledClipView(clip)
+        XCTAssertEqual(clip.bounds.minX, 35, accuracy: 1)
+        clip.scroll(to: CGPoint(x: scroll.documentView!.bounds.width - clip.bounds.width, y: clip.bounds.minY))
+        scroll.reflectScrolledClipView(clip)
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertTrue(try visibleLabels(in: host).contains { $0.0.contains("GLM") })
+        XCTAssertEqual(controller.layout?.visibleRect, frame)
+      }
+      let bounds = host.bounds
+      let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: bounds))
+      host.cacheDisplay(in: bounds, to: bitmap)
+      let image = NSImage(size: bounds.size)
+      image.addRepresentation(bitmap)
+      let attachment = XCTAttachment(image: image)
+      attachment.name = "island-tab-" + page
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+  }
+
   func testWingsRespectOffCenterNotchAndSmallScreen() {
     let screen = CGRect(x: 820, y: -80, width: 420, height: 300)
     let left = CGRect(x: 820, y: 188, width: 70, height: 32)

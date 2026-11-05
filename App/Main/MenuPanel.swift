@@ -131,6 +131,7 @@ struct StatusPanel: View {
     .padding(16).frame(width: 332).background(Theme.background)
     .task {
       await store.bootstrap()
+      store.refreshOpenedSurface(quotas: quotas)
       if let observed = store.query.compact.updated, !Calendar.current.isDateInToday(observed) {
         await store.clockChanged()
       }

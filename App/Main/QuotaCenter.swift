@@ -3,7 +3,9 @@ import Security
 import LocalAuthentication
 import TokenDogCore
 
-struct Login: Codable, Sendable {
+private enum LegacyCredentialMigration: Error { case required }
+
+struct Login: Codable, Sendable, Equatable {
     let key: String
     let organization: String
 }
@@ -17,7 +19,11 @@ struct QuotaProblem: Equatable {
     }
 
     init(_ error: Error) {
-        if let failure = error as? QuotaFailure {
+        if error as? CredentialRecoveryError == .cannotDecrypt {
+            (label, action) = ("凭据库无法解密", "打开「管理连接」重置本机凭据库，然后重新填写凭据。")
+        } else if error is LegacyCredentialMigration {
+            (label, action) = ("凭据待迁移", "点「立即刷新」一次，将旧凭据转入本机加密数据库。")
+        } else if let failure = error as? QuotaFailure {
             switch failure {
             case .credential: (label, action) = ("凭据失效", "请打开「管理连接」重新填写凭据，再刷新。")
             case .forbidden: (label, action) = ("未授权", "服务未授权当前账户读取用量。请核对账户权限，再重新连接。")
@@ -44,25 +50,20 @@ struct QuotaProblem: Equatable {
     }
 }
 
-actor QuotaVault {
+@QuotaKeychain final class QuotaVault {
     static let shared = QuotaVault()
-    private static func query(_ provider: QuotaProvider) -> [String: Any] {
+    private nonisolated static func query(_ provider: QuotaProvider) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "TokenDog.quota",
          kSecAttrAccount as String: provider.rawValue]
     }
 
-    func save(_ login: Login, for provider: QuotaProvider) throws {
-        let data = try JSONEncoder().encode(login)
-        let selector = Self.query(provider)
-        let changes = [kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly] as [String : Any]
-        var status = SecItemUpdate(selector as CFDictionary, changes as CFDictionary)
-        if status == errSecItemNotFound {
-            status = SecItemAdd(selector.merging(changes) { _, new in new } as CFDictionary, nil)
-        }
-        guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
+    private let database = CredentialDatabase(directory: URL.applicationSupportDirectory.appending(path: "TokenDog/Credentials"))
+
+    func save(_ login: Login, for provider: QuotaProvider, replacingLegacy: Bool) throws {
+        try database.store(JSONEncoder().encode(login), for: provider, removeLegacyAfterSave: replacingLegacy)
     }
 
-    static func readQuery(_ provider: QuotaProvider, allowCredentialPrompt: Bool) -> [String: Any] {
+    nonisolated static func readQuery(_ provider: QuotaProvider, allowCredentialPrompt: Bool) -> [String: Any] {
         var selector = query(provider)
         selector[kSecReturnData as String] = true
         let context = LAContext()
@@ -71,28 +72,57 @@ actor QuotaVault {
         return selector
     }
 
+    nonisolated static func legacyPresenceQuery(_ provider: QuotaProvider) -> [String: Any] {
+        var selector = readQuery(provider, allowCredentialPrompt: false)
+        selector.removeValue(forKey: kSecReturnData as String)
+        selector[kSecReturnAttributes as String] = true
+        selector[kSecMatchLimit as String] = kSecMatchLimitOne
+        return selector
+    }
+
+    func resetUnreadable() throws -> URL { try database.resetUnreadable() }
+
     func load(_ provider: QuotaProvider, allowCredentialPrompt: Bool) throws -> Login {
-        let selector = Self.readQuery(provider, allowCredentialPrompt: allowCredentialPrompt)
-        // Legacy login-keychain ACLs can prompt independently of LAContext. Serialize the
-        // process-local legacy flag with this vault's writes, and always restore its prior value.
-        var previous: DarwinBoolean = false
-        if !allowCredentialPrompt {
-            guard SecKeychainGetUserInteractionAllowed(&previous) == errSecSuccess,
-                  SecKeychainSetUserInteractionAllowed(false) == errSecSuccess else {
-                throw NSError(domain: NSOSStatusErrorDomain, code: Int(errSecInteractionNotAllowed))
+        if let data = try database.read(provider) {
+            let login = try JSONDecoder().decode(Login.self, from: data)
+            if allowCredentialPrompt, try database.needsLegacyCleanup(provider) {
+                try removeLegacy(provider)
+                try database.markLegacyRemoved(provider)
+            }
+            return login
+        }
+        guard allowCredentialPrompt else {
+            let attributes = Self.legacyPresenceQuery(provider)
+            let status = try QuotaKeychain.withInteraction(allowed: false) {
+                SecItemCopyMatching(attributes as CFDictionary, nil)
+            }
+            switch status {
+            case errSecSuccess: throw LegacyCredentialMigration.required
+            case errSecItemNotFound: throw QuotaFailure.credential
+            default: throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
             }
         }
-        defer {
-            if !allowCredentialPrompt { _ = SecKeychainSetUserInteractionAllowed(previous.boolValue) }
-        }
+        let selector = Self.readQuery(provider, allowCredentialPrompt: true)
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(selector as CFDictionary, &result)
+        let status = try QuotaKeychain.withInteraction(allowed: allowCredentialPrompt) {
+            SecItemCopyMatching(selector as CFDictionary, &result)
+        }
         if status == errSecItemNotFound { throw QuotaFailure.credential }
         guard status == errSecSuccess, let data = result as? Data else { throw NSError(domain:NSOSStatusErrorDomain,code:Int(status)) }
-        return try JSONDecoder().decode(Login.self, from: data)
+        let login = try JSONDecoder().decode(Login.self, from: data)
+        try save(login, for: provider, replacingLegacy: true)
+        guard let copy = try database.read(provider), try JSONDecoder().decode(Login.self, from: copy) == login else { throw CocoaError(.fileWriteUnknown) }
+        try removeLegacy(provider)
+        try database.markLegacyRemoved(provider)
+        return login
     }
 
     func remove(_ provider: QuotaProvider) throws {
+        try removeLegacy(provider)
+        try database.remove(provider)
+    }
+
+    private func removeLegacy(_ provider: QuotaProvider) throws {
         let status = SecItemDelete(Self.query(provider) as CFDictionary)
         guard [errSecSuccess, errSecItemNotFound].contains(status) else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
@@ -125,6 +155,8 @@ final class QuotaCenter: ObservableObject {
     @Published private(set) var localCodex: CodexLocalQuotaSnapshot?
     @Published private(set) var liveCodex: CodexLiveQuotaResult?
     @Published private(set) var cursorReading: CursorQuotaReading?
+    private var cursorScopeConfirmed = false
+    @Published private(set) var vaultNeedsReset = false
     @Published var showsManualCursor = false
     @Published private(set) var desktopProblems: [String: QuotaProblem] = [:]
     @Published private(set) var desktopRefreshing: Set<String> = []
@@ -151,6 +183,8 @@ final class QuotaCenter: ObservableObject {
     private var generations: [QuotaProvider: UUID] = [:]
     private var retryAfter: [QuotaProvider: Date] = [:]
     private var scopes: [String: String]
+    @Published private(set) var lastRefreshAttempt: Date?
+    private var lastProviderAttempt: [String: Date] = [:]
     private var timer: Task<Void, Never>?
     @Published private(set) var nextRefreshAt: Date?
     private var resetTask: Task<Void, Never>?
@@ -281,7 +315,7 @@ final class QuotaCenter: ObservableObject {
         var visible = Set(scopes.filter { $0.key != "cursor.auto" }.values)
             .union(manualScopes.filter { !$0.key.hasPrefix("codex-local:") && !$0.key.hasPrefix("codex-rpc:") }.values)
         if activeCodexRoot != nil || liveCodex != nil { visible.insert(codexLiveScope) }
-        if let scope = cursorReading?.scope { visible.insert(scope) }
+        if cursorScopeConfirmed, let scope = cursorReading?.scope { visible.insert(scope) }
         if demoState != nil { visible.insert("demo") }
         return visible
     }
@@ -351,21 +385,53 @@ final class QuotaCenter: ObservableObject {
     private func schedule() {
         timer?.cancel()
         nextRefreshAt = nil
-        guard started, [5, 15, 30].contains(minutes) else { return }
-        let interval = minutes
+        guard started, let deadline = QuotaClock.nextRefresh(after: lastRefreshAttempt, minutes: minutes) else { return }
+        nextRefreshAt = deadline
         timer = Task { [weak self] in
-            while !Task.isCancelled {
-                self?.nextRefreshAt = Date.now.addingTimeInterval(Double(interval * 60))
-                do { try await Task.sleep(for: .seconds(interval * 60)) } catch { return }
-                self?.refreshAll(allowCredentialPrompt: false)
-            }
+            do { try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow))) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.refreshAll(allowCredentialPrompt: false)
         }
+    }
+
+    func refreshOnPresentation() {
+        guard started else { return }
+        let keys = enabled.map(\.rawValue) + desktopEnabled
+        let now = Date.now
+        let count = QuotaClock.dispatchOnOpen(keys, now: now) { key in
+            let observed: Date?
+            switch key {
+            case "cursor": observed = cursorReading?.snapshot.observedAt
+            case "codex": observed = liveCodex?.snapshot.observedAt
+            default: observed = snapshots[key]?.observedAt
+            }
+            return [lastProviderAttempt[key], observed].compactMap { $0 }.max()
+        } request: { key in
+            if let provider = QuotaProvider(rawValue: key) { refresh(provider, allowCredentialPrompt: false) }
+            else { refreshDesktop(key, allowCredentialPrompt: false) }
+        }
+        if count > 0, count == keys.count {
+            lastRefreshAttempt = now
+            schedule()
+        }
+    }
+
+    func resetUnreadableCredentials() async throws -> URL {
+        let backup = try await QuotaVault.shared.resetUnreadable()
+        vaultNeedsReset = false
+        for provider in QuotaProvider.allCases where hasStoredConfiguration(provider) || enabled.contains(provider) {
+            setEnabled(false, provider)
+            let problem = QuotaProblem("需要重新填写凭据", "本机凭据库已重置。请打开连接设置重新填写凭据。")
+            problems[provider] = problem
+            status[provider] = problem.label
+        }
+        return backup
     }
 
     func configure(_ provider: QuotaProvider, key: String, org: String) async throws {
         guard demoState == nil else { throw QuotaFailure.unavailable }
         let parsed = try QuotaClient.normalizedKey(key, for: provider)
-        try await QuotaVault.shared.save(Login(key: parsed, organization: org), for: provider)
+        try await QuotaVault.shared.save(Login(key: parsed, organization: org), for: provider, replacingLegacy: hasStoredConfiguration(provider))
         tasks[provider]?.cancel()
         tasks[provider] = nil
         generations[provider] = UUID()
@@ -404,12 +470,15 @@ final class QuotaCenter: ObservableObject {
     }
 
     func refreshAll(allowCredentialPrompt: Bool = true) {
+        lastRefreshAttempt = .now
+        schedule()
         for provider in enabled { refresh(provider, allowCredentialPrompt: allowCredentialPrompt) }
-        for key in desktopEnabled { refreshDesktop(key) }
+        for key in desktopEnabled { refreshDesktop(key, allowCredentialPrompt: allowCredentialPrompt) }
     }
     func refresh(_ provider: QuotaProvider, allowCredentialPrompt: Bool = true) {
         guard demoState == nil, enabled.contains(provider), tasks[provider] == nil else { return }
         if let earliest = retryAfter[provider], earliest > .now { return }
+        lastProviderAttempt[provider.rawValue] = .now
         let version = UUID()
         generations[provider] = version
         problems.removeValue(forKey:provider)
@@ -434,6 +503,7 @@ final class QuotaCenter: ObservableObject {
                     default: break
                     }
                 }
+                if error as? CredentialRecoveryError == .cannotDecrypt { vaultNeedsReset = true }
                 let problem = QuotaProblem(error)
                 problems[provider] = problem
                 status[provider] = problem.label
@@ -510,7 +580,7 @@ extension QuotaCenter {
         guard demoState == nil, ["codex", "cursor"].contains(key) else { return }
         if value {
             desktopEnabled.insert(key)
-            refreshDesktop(key)
+            refreshDesktop(key, allowCredentialPrompt: true)
         } else {
             desktopEnabled.remove(key)
             cancelDesktop(key)
@@ -528,7 +598,7 @@ extension QuotaCenter {
         desktopProblems.removeValue(forKey: key)
     }
 
-    func refreshDesktop(_ key: String) {
+    func refreshDesktop(_ key: String, allowCredentialPrompt: Bool = false) {
         guard demoState == nil, desktopEnabled.contains(key), desktopTasks[key] == nil else { return }
         var home: URL?
         if key == "codex" {
@@ -539,6 +609,7 @@ extension QuotaCenter {
             guard root.standardizedFileURL.path == standard?.standardizedFileURL.path || (root.lastPathComponent == ".codex" && FileManager.default.fileExists(atPath: root.appending(path: "config.toml").path)) else { return }
             home = root
         }
+        lastProviderAttempt[key] = .now
         let request = UUID()
         desktopGenerations[key] = request
         desktopRefreshing.insert(key)
@@ -555,7 +626,7 @@ extension QuotaCenter {
                     guard desktopGenerations[key] == request, !Task.isCancelled else { return }
                     acceptCodex(result)
                 } else {
-                    let result = try await cursorClient.fetch()
+                    let result = try await cursorClient.fetch(allowCredentialPrompt: allowCredentialPrompt)
                     guard desktopGenerations[key] == request, !Task.isCancelled else { return }
                     try acceptCursor(result)
                 }
@@ -576,6 +647,7 @@ extension QuotaCenter {
     }
 
     func acceptCursor(_ result: CursorQuotaReading) throws {
+        cursorScopeConfirmed = true
         cursorReading = result
         desktopProblems.removeValue(forKey: "cursor")
         try keep(result.snapshot, key: "cursor.auto", scopeOverride: result.scope)
@@ -584,7 +656,10 @@ extension QuotaCenter {
 
     func rejectDesktop(_ key: String, error: Error) {
         if let failed = error as? CursorQuotaFailure {
+            let previouslyConfirmed = cursorScopeConfirmed
+            cursorScopeConfirmed = false
             if let scope = failed.scope, failed.issue.canRetainLast, scope == scopes["cursor.auto"] {
+                cursorScopeConfirmed = true
                 if cursorReading?.scope != scope {
                     let file = folder.appending(path: scope + ".json")
                     let previous = snapshots["cursor.auto"] ?? (try? JSONDecoder().decode(QuotaSnapshot.self, from: Data(contentsOf: file)))
@@ -592,7 +667,8 @@ extension QuotaCenter {
                     if let previous { snapshots["cursor.auto"] = previous }
                     scheduleResetDisplay()
                 }
-            } else {
+                if !previouslyConfirmed { queueHistory([]) }
+            } else if failed.issue != .accessDenied || failed.scope != nil {
                 cursorReading = nil
             }
             desktopProblems[key] = QuotaProblem(failed.issue.label, failed.issue.guidance)
@@ -665,7 +741,7 @@ extension QuotaCenter {
             return record.latest.observedAt == liveCodex?.snapshot.observedAt && matches(liveCodex?.snapshot.windowSamples ?? [])
         }
         if record.scope == scopes["cursor.auto"] {
-            return matches(cursorReading?.snapshot.windowSamples ?? [])
+            return cursorScopeConfirmed && matches(cursorReading?.snapshot.windowSamples ?? [])
         }
         for (key, scope) in scopes where scope == record.scope {
             if record.latest.origin == .manual && record.windowKey.hasPrefix("manual/") { return true }

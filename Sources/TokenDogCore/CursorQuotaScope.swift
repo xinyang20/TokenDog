@@ -10,7 +10,7 @@ struct CursorQuotaScope {
 
   func id(for subject: String?) throws -> String {
     guard let subject else { return UUID().uuidString }
-    let key = try keyDirectory.map(Self.installationKey) ?? processKey
+    let key = try keyDirectory.map { try InstallationKey.load(in: $0, filename: "cursor-scope.key") } ?? processKey
     var bytes = Array(
       HMAC<SHA256>.authenticationCode(for: Data(subject.utf8), using: key).prefix(16))
     bytes[6] = (bytes[6] & 0x0f) | 0x80
@@ -18,11 +18,14 @@ struct CursorQuotaScope {
     return bytes.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)).uuidString }
   }
 
-  private static func installationKey(in directory: URL) throws -> SymmetricKey {
+}
+
+enum InstallationKey {
+  static func load(in directory: URL, filename: String) throws -> SymmetricKey {
     let fm = FileManager.default
     try fm.createDirectory(
       at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-    let url = directory.appending(path: "cursor-scope.key")
+    let url = directory.appending(path: filename)
     func read() throws -> SymmetricKey? {
       let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
       guard fd >= 0 else {
