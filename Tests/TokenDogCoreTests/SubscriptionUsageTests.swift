@@ -37,15 +37,16 @@ struct SubscriptionUsageTests {
         row(.openCode, "deepseek", "ds-open", 11),
         row(.dsh, "deepseek", "s|step|0|0|0", 9),
         row(.dsh, "other", "ds-other", 600),
-        row(.dsh, "opencode-go", "wrong-tool", 300),
+        row(.dsh, "opencode-go", "s|step|1|0|0", 300),
       ])
       let go = try ledger.subscriptionUsage(plan: .openCodeGo, interval: window)
       #expect(go.status == .partial && go.untimedRecords == 1)
-      #expect(go.confirmed.records == 3 && go.confirmed.knownTokenRecords == 2)
-      #expect(go.confirmed.tokens == 100 && go.unattributed.tokens == 5)
-      #expect(go.confirmed.pricedTokens == 80 && go.confirmed.priceCoverage == 0.8)
+      #expect(go.confirmed.records == 4 && go.confirmed.knownTokenRecords == 3)
+      #expect(go.confirmed.tokens == 400 && go.unattributed.tokens == 5)
+      #expect(go.confirmed.pricedTokens == 380 && go.confirmed.priceCoverage == 0.95)
       #expect(go.confirmed.usd != nil && go.confirmed.cny == nil)
       #expect(go.confirmed.requests == nil && go.confirmed.unknownRequestRecords == 3)
+      #expect(go.confirmed.knownRequests == 1)
       let api = try ledger.subscriptionUsage(plan: .deepSeekAPI, interval: window)
       #expect(api.confirmed.tokens == 20 && api.confirmed.records == 2)
       #expect(api.confirmed.knownRequests == 1 && api.confirmed.unknownRequestRecords == 1)

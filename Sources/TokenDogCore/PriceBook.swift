@@ -48,11 +48,21 @@ public enum PriceBook {
         return URL.applicationSupportDirectory.appending(path: "TokenDog/price-updates.json")
     }()
     static let updates = PriceUpdates(official: prices, url: historyURL)
-    public static var catalogVersion: String { "2026.11.r1.2/" + updates.version }
+    public static var catalogVersion: String { "2026.11.r2.2/" + updates.version }
     public static var catalogModels: [String] { updates.models }
     public static func rates(model: String, asOf time: Date = .now, provider: String? = nil) -> MoneyEstimate? {
-        estimate(UsageEvent(id: "", source: .codex, sessionID: "", model: model, provider: provider,
-                            timestamp: time, input: 0, output: 0, cacheRead: 0, cacheWrite: 0))
+        let name = canonicalModel(model)
+        let candidate = name.split(separator: "/", maxSplits: 1)
+        let scoped = candidate.count == 2 && ["cursor", "devin", "opencode-go"].contains(String(candidate[0]))
+        let route = provider?.lowercased() ?? (scoped ? String(candidate[0]) : nil)
+        let source: SourceKind = switch route {
+        case "cursor": .cursor
+        case "devin": .devinCLI
+        case "opencode-go": .openCode
+        default: .codex
+        }
+        return estimate(UsageEvent(id: "", source: source, sessionID: "", model: name, provider: route,
+                                   timestamp: time, input: 0, output: 0, cacheRead: 0, cacheWrite: 0))
     }
 
     public static func canonicalModel(_ value: String) -> String {
@@ -70,7 +80,21 @@ public enum PriceBook {
         guard let raw = event.model else { return nil }
         let model = canonicalModel(raw)
         guard model != "codex-auto-review" else { return nil }
-        if let official = updates.official[model] { return estimate(event, using: official) }
+        // Qualify a harness's rate card by the recorded route. Cursor's published
+        // cache-write tariff applies only to its own usage observations.
+        if let provider = event.provider?.lowercased() {
+            switch (event.source, provider) {
+            case (.cursor, "cursor"), (.devinCLI, "devin"), (.openCode, "opencode-go"), (.dsh, "opencode-go"):
+                let key = model.hasPrefix(provider + "/") ? model : provider + "/" + model
+                if let routed = updates.official[key] { return estimate(event, using: routed) }
+            default: break
+            }
+        }
+        if let official = updates.official[model] {
+            // A qualified key in raw usage data must not opt a different tool into that tariff.
+            guard !model.contains("/") else { return nil }
+            return estimate(event, using: official)
+        }
         return estimate(event, using: updates.candidates(model: model, provider: event.provider))
     }
 
@@ -102,6 +126,9 @@ public enum PriceBook {
               input >= 0, output >= 0, read >= 0 else { return nil }
         let model = canonicalModel(raw)
         guard let row = rate(for: model, provider: event.provider, at: time, rows: rows) else { return nil }
+        // An absent Claude write count needs a separately reported total proving zero.
+        // First-party writes with an unspecified TTL have no single known rate.
+        if row.rule == "claude-cache", event.cacheWrite == nil, event.reportedTotal == nil { return nil }
         let write = event.cacheWrite ?? 0
         guard write >= 0, write == 0 || row.write != nil, read == 0 || row.read != nil else { return nil }
         let prompt = Decimal(input) + Decimal(read) + Decimal(write)
@@ -109,15 +136,20 @@ public enum PriceBook {
         var inputFactor = Decimal(1)
         var outputFactor = Decimal(1)
         switch row.rule {
+        // A Cursor usage record can sum several inference calls. When their *total*
+        // prompt is below the threshold, each call used the base tariff. Above it
+        // we cannot recover which calls paid the long-context rate.
+        case "grok47-aggregate" where prompt > 256_000:
+            return nil
         case "long272k" where prompt > 272_000:
             inputFactor = 2
             outputFactor = 1.5
-        case "deepseek":
+        case "deepseek", "deepseek-go":
             var utc = Calendar(identifier: .gregorian)
             utc.timeZone = TimeZone(secondsFromGMT: 0)!
             let parts = utc.dateComponents([.year, .month, .day, .weekday, .hour], from: time)
             if let day = parts.weekday, (2...6).contains(day), let hour = parts.hour,
-               (1..<4).contains(hour) || (6..<10).contains(hour), !PriceCalendar.isHoliday(parts) {
+               (1..<4).contains(hour) || (6..<10).contains(hour), row.rule == "deepseek-go" || !PriceCalendar.isHoliday(parts) {
                 inputFactor = 2
                 outputFactor = 2
             }

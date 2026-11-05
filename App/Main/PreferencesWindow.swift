@@ -13,11 +13,36 @@ struct PreferencesWindow: View {
     @State private var loginInfo: String?
     @State private var priceSearch = ""
     @State private var priceVersion = ""
+    @State private var section = SettingSection.sources
+    private enum SettingSection: String, CaseIterable {
+        case sources = "数据来源", accounts = "联网额度", display = "显示", prices = "价目", general = "通用"
+        var icon: String {
+            switch self {
+            case .sources: "externaldrive"
+            case .accounts: "key"
+            case .display: "menubar.rectangle"
+            case .prices: "tag"
+            case .general: "gearshape"
+            }
+        }
+    }
     var body: some View {
-        TabView {
-            pane { SourcesView(store: store) }.tabItem { Label("数据来源", systemImage: "externaldrive") }
-            pane { QuotaConnections(center: quotas) }.tabItem { Label("联网额度", systemImage: "key") }
-            pane {
+
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                BrandLockup(compact: true).padding(.bottom, 14).padding(.leading, 7)
+                ForEach(SettingSection.allCases, id: \.self) { item in
+                    NavigationItem(title: item.rawValue, icon: item.icon, selected: section == item) { section = item }
+                }
+                Spacer()
+            }.padding(12).frame(width: 155).frame(maxHeight: .infinity).background(Theme.rail)
+            Rectangle().fill(Theme.border).frame(width: 1)
+            Group {
+                switch section {
+
+            case .sources: pane { SourcesView(store: store) }
+            case .accounts: pane { QuotaConnections(center: quotas) }
+            case .display: pane {
                 PageHeading(title: "显示", subtitle: "菜单栏与灵动岛读取同一份使用情况。")
                 Card { Toggle("在菜单栏图标旁显示今日 token", isOn: $menuNumbers) }
                 Card {
@@ -36,8 +61,8 @@ struct PreferencesWindow: View {
                         Text("Codex").tag("codex"); Text("Cursor").tag("cursor")
                     }
                 }
-            }.tabItem { Label("显示", systemImage: "menubar.rectangle") }
-            pane {
+            }
+            case .prices: pane {
                 PageHeading(title: "模型价目", subtitle: "每百万 token 的标准价。先预览差异，再确认重算。")
                 HStack { TextField("搜索模型", text: $priceSearch).textFieldStyle(.roundedBorder)
                     Button("更新公开价目…") { editingPrices = true }.disabled(DemoMode.isEnabled)
@@ -57,8 +82,8 @@ struct PreferencesWindow: View {
                         }
                     }.id(priceVersion)
                 }
-            }.tabItem { Label("价目", systemImage: "tag") }
-            pane {
+            }
+            case .general: pane {
                 PageHeading(title: "通用", subtitle: "账户额度的刷新独立于本地文件扫描。")
                 Card { Picker("刷新账户额度", selection: $quotas.minutes) {
                     Text("仅手动").tag(0)
@@ -76,9 +101,11 @@ struct PreferencesWindow: View {
                         if let loginInfo { Text(loginInfo).font(Theme.label) }
                     }
                 }
-            }.tabItem { Label("通用", systemImage: "gearshape") }
+            }
         }
-        .frame(width: 710, height: 565).tint(Theme.accent)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(width: 840, height: 590).tint(Theme.accent)
         .onAppear { if !DemoMode.isEnabled { enabledLogin = SMAppService.mainApp.status == .enabled } }
         .sheet(isPresented: $editingPrices) { PriceUpdateView { await store.reprice(); priceVersion = PriceBook.catalogVersion } }
     }

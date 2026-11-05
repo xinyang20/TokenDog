@@ -37,6 +37,7 @@ struct ActivityWall: View {
                     }
                 }.frame(width: 15, alignment: .leading).font(Theme.small).foregroundStyle(Theme.muted)
                 GeometryReader { geometry in
+                    let columnPitch = max(pitch, geometry.size.width / CGFloat(columns))
                     ScrollView(.horizontal) {
                     Canvas { ctx, _ in
                         var previousMonth: Int?
@@ -44,7 +45,7 @@ struct ActivityWall: View {
                             let n = leading + i
                             let col = n / 7
                             let row = n % 7
-                            let x = CGFloat(col) * pitch
+                            let x = CGFloat(col) * columnPitch
                             let y = CGFloat(row) * pitch + 18
                             let month = calendar.component(.month, from: date)
                             if month != previousMonth, col < columns - 1 {
@@ -55,7 +56,7 @@ struct ActivityWall: View {
                             previousMonth = month
                             let value = amount(data[date])
                             let level = value.map { v in v > 0 ? 1 + cutoffs.filter { v > $0 }.count : 0 } ?? 0
-                            let rect = CGRect(x: x, y: y, width: side, height: side)
+                            let rect = CGRect(x: x, y: y, width: columnPitch - (pitch - side), height: side)
                             let path = Path(roundedRect: rect, cornerRadius: 2)
                             if data[date] != nil {
                                 ctx.fill(path, with: .color(color(level)))
@@ -72,16 +73,16 @@ struct ActivityWall: View {
                                 ctx.stroke(path, with: .color(Theme.ink), lineWidth: 1.5)
                             }
                         }
-                    }.frame(width: CGFloat(columns) * pitch, height: 18 + pitch * 7)
+                    }.frame(width: CGFloat(columns) * columnPitch, height: 18 + pitch * 7)
                         .contentShape(Rectangle())
                         .onContinuousHover { phase in
                             switch phase {
-                            case .active(let point): hover = date(at: point, dates: dates, leading: leading)
+                            case .active(let point): hover = date(at: point, dates: dates, leading: leading, columnPitch: columnPitch)
                             case .ended: hover = nil
                             }
                         }
                         .onTapGesture { point in
-                            if let d = date(at: point, dates: dates, leading: leading) { choose(d) }
+                            if let d = date(at: point, dates: dates, leading: leading, columnPitch: columnPitch) { choose(d) }
                         }
                         .frame(minWidth: geometry.size.width, alignment: .leading)
                     }.scrollIndicators(.hidden).defaultScrollAnchor(.trailing)
@@ -104,9 +105,9 @@ struct ActivityWall: View {
             }.font(Theme.small).foregroundStyle(Theme.muted)
         }
     }
-    private func date(at point: CGPoint, dates: [Date], leading: Int) -> Date? {
+    private func date(at point: CGPoint, dates: [Date], leading: Int, columnPitch: CGFloat) -> Date? {
         guard point.x >= 0, point.y >= 18, point.y < 18 + pitch * 7 else { return nil }
-        let idx = Int(point.x / pitch) * 7 + Int((point.y - 18) / pitch) - leading
+        let idx = Int(point.x / columnPitch) * 7 + Int((point.y - 18) / pitch) - leading
         return dates.indices.contains(idx) ? dates[idx] : nil
     }
 }

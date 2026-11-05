@@ -24,21 +24,27 @@ struct MainWindow: View {
     @Environment(\.openWindow) private var openWindow
     var body: some View {
         NavigationSplitView {
-            List(selection: $store.page) {
-                Section("工作空间") {
-                    ForEach(Page.allCases, id: \.self) { page in Label(page.rawValue, systemImage: page.symbol).tag(page) }
+            VStack(alignment: .leading, spacing: 5) {
+                BrandLockup().padding(.horizontal, 8).padding(.top, 12).padding(.bottom, 21)
+                ForEach(Page.allCases, id: \.self) { page in
+                    NavigationItem(title: page.rawValue, icon: page.symbol, selected: store.page == page) { store.page = page }
+                        .accessibilityIdentifier("workspace." + page.symbol)
                 }
+                Spacer()
+                if store.isScanning {
+                    SignalBar(ratio: Double(store.scans.finished) / Double(max(1, store.scans.planned)))
+                    Text("正在扫描 · " + (store.activeSource?.label ?? "准备中")).font(Theme.small)
+                } else if let updated = store.query.compact.updated {
+                    HStack(spacing: 6) {
+                        Circle().fill(Theme.good).frame(width: 6, height: 6)
+                        Text("本地账本已更新").font(Theme.small).foregroundStyle(Theme.muted)
+                    }.help(updated.formatted()).padding(.horizontal, 8)
+                }
+                SettingsLink { Label("设置", systemImage: "gearshape").frame(maxWidth: .infinity, alignment: .leading) }
+                    .buttonStyle(DashboardButton()).padding(.top, 7)
             }
-            .navigationSplitViewColumnWidth(min: 150, ideal: 168, max: 200)
-            .safeAreaInset(edge: .bottom) {
-                VStack(alignment: .leading, spacing: 10) {
-                    if store.isScanning {
-                        ProgressView(value: Double(store.scans.finished), total: Double(max(1,store.scans.planned)))
-                        Text("正在扫描 · " + (store.activeSource?.label ?? "准备中")).font(Theme.small)
-                    }
-                    SettingsLink { Label("设置", systemImage: "gearshape") }.buttonStyle(.plain)
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(14)
-            }
+            .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background(Theme.rail).navigationSplitViewColumnWidth(min: 164, ideal: 178, max: 205)
         } detail: {
             Group {
                 switch store.page {

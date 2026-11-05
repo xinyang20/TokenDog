@@ -6,9 +6,7 @@ struct WindowFilterBar: View {
     @State private var showing = false
     var body: some View {
         HStack(spacing: 8) {
-            Picker("时间范围", selection: $store.filter.preset) {
-                ForEach(DatePreset.allCases, id: \.self) { p in Text(label(p)).tag(p) }
-            }.pickerStyle(.segmented).labelsHidden().frame(minWidth: 265)
+            SegmentStrip(options: DatePreset.allCases, value: $store.filter.preset, name: label)
                 .onChange(of: store.filter.preset) { _, p in
                     store.filter.focusedDate = nil
                     store.filter.bucket = p == .today ? .hour : ([.all, .year].contains(p) ? .month : .day)
@@ -19,7 +17,7 @@ struct WindowFilterBar: View {
             } label: {
                 Label("筛选", systemImage: "line.3.horizontal.decrease")
             }
-            .popover(isPresented: $showing) { FilterPanel(store: store, query: store.query) }
+            .buttonStyle(DashboardButton()).popover(isPresented: $showing) { FilterPanel(store: store, query: store.query) }
         }
     }
     private func label(_ p: DatePreset) -> String {

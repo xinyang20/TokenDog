@@ -47,7 +47,7 @@ struct MenuLabel: View {
 
 struct StatusPanel: View {
   @ObservedObject var store: DesktopStore
-  @ObservedObject private var quotas = QuotaCenter.shared
+  @ObservedObject var quotas = QuotaCenter.shared
   @Environment(\.openWindow) private var openWindow
   @Environment(\.openSettings) private var openSettings
   @Environment(\.dismiss) private var dismiss
@@ -56,37 +56,44 @@ struct StatusPanel: View {
     let snap = store.query.compact
     VStack(alignment: .leading, spacing: 13) {
       HStack {
-        Image(nsImage: TokenDogMark.image).foregroundStyle(Theme.accent)
-        Text("TokenDog").font(Theme.heading)
+        BrandLockup(compact: true)
         Spacer()
         Text("今天").font(Theme.small).foregroundStyle(Theme.muted)
       }
+      VStack(alignment: .leading, spacing: 11) {
       HStack(alignment: .top, spacing: 16) {
         metric("Token 用量", value: snap.today.tokenText)
         metric(
           "API 等价美元", value: snap.today.usdEvents > 0 ? ShortFormat.money(snap.today.usd) : "—")
       }
       VStack(alignment: .leading, spacing: 6) {
-        Text("近 24 小时").font(Theme.small).foregroundStyle(Theme.muted)
+        Text("近 24 小时").font(Theme.small).foregroundStyle(.white.opacity(0.74))
         if snap.trend.isEmpty {
-          Text("暂无小时记录").font(Theme.small).foregroundStyle(Theme.muted).frame(height: 36)
+          Text("暂无小时记录").font(Theme.small).foregroundStyle(.white.opacity(0.74)).frame(height: 36)
         } else {
           Chart(snap.trend) { point in
             AreaMark(x: .value("小时", point.date), y: .value("Token", point.tokens))
               .foregroundStyle(
                 LinearGradient(
-                  colors: [Theme.accent.opacity(0.19), .clear], startPoint: .top, endPoint: .bottom)
+                  colors: [Theme.mint.opacity(0.30), .clear], startPoint: .top, endPoint: .bottom)
               )
             LineMark(x: .value("小时", point.date), y: .value("Token", point.tokens))
-              .foregroundStyle(Theme.accent).lineStyle(StrokeStyle(lineWidth: 1.6))
+              .foregroundStyle(Theme.mint).lineStyle(StrokeStyle(lineWidth: 1.7))
+            if snap.trend.count == 1 {
+              PointMark(x: .value("小时", point.date), y: .value("Token", point.tokens))
+                .foregroundStyle(Theme.mint)
+            }
           }.chartXAxis(.hidden).chartYAxis(.hidden).frame(height: 36)
         }
       }
-      Divider()
+      }.padding(14).foregroundStyle(.white).background(LinearGradient(colors:[Theme.heroStart,Theme.heroEnd], startPoint:.topLeading, endPoint:.bottomTrailing), in: RoundedRectangle(cornerRadius:12))
       if quotas.favorites.isEmpty {
         Text("尚无关注的额度").font(Theme.small).foregroundStyle(Theme.muted)
       } else {
-        ForEach(quotas.favorites.prefix(3)) { item in MeterLine(item: item) }
+        VStack(alignment: .leading, spacing: 9) {
+          Text("关注的额度").font(Theme.label.weight(.semibold)).foregroundStyle(Theme.ink)
+          ForEach(quotas.favorites.prefix(3)) { item in MeterLine(item: item, showsObservation: item.retained) }
+        }.padding(.horizontal, 3)
       }
       HStack(spacing: 4) {
         Image(systemName: "clock")
@@ -102,7 +109,7 @@ struct StatusPanel: View {
           store.page = .dashboard
           openWindow(id: "dashboard")
           NSApp.activate(ignoringOtherApps: true)
-        }.buttonStyle(.borderedProminent).tint(Theme.accent)
+        }.buttonStyle(DashboardButton(prominent: true))
         Spacer()
         Button {
           store.refresh()
@@ -121,7 +128,7 @@ struct StatusPanel: View {
       }.controlSize(.small)
     }
     .font(.system(size: 12)).foregroundStyle(Theme.ink)
-    .padding(15).frame(width: 320).background(Theme.surface)
+    .padding(16).frame(width: 332).background(Theme.background)
     .task {
       await store.bootstrap()
       if let observed = store.query.compact.updated, !Calendar.current.isDateInToday(observed) {
@@ -132,8 +139,8 @@ struct StatusPanel: View {
 
   private func metric(_ title: String, value: String) -> some View {
     VStack(alignment: .leading, spacing: 2) {
-      Text(title).font(Theme.small).foregroundStyle(Theme.muted)
-      Text(value).font(.system(size: 24, weight: .semibold).monospacedDigit()).lineLimit(1)
+      Text(title).font(Theme.small).foregroundStyle(.white.opacity(0.78))
+      Text(value).font(.system(size: 26, weight: .bold, design: .rounded).monospacedDigit()).lineLimit(1)
         .minimumScaleFactor(0.65)
     }.frame(maxWidth: .infinity, alignment: .leading)
   }

@@ -6,7 +6,22 @@ struct QuotaConnections: View {
     @State private var selected: QuotaProvider?
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.spacing) {
-            PageHeading(title: "联网额度", subtitle: "凭据仅保存在系统钥匙串，每个平台可以独立关闭。")
+            PageHeading(title: "联网额度", subtitle: "手动填写的凭据保存在系统钥匙串，每个平台可独立关闭。")
+            ForEach(["codex", "cursor"], id: \.self) { key in
+                Card {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(key == "codex" ? "Codex 账户" : "Cursor 账户").font(Theme.heading)
+                            Text(key == "codex" ? "通过本机 codex app-server 读取当前限额" : "使用 Cursor 桌面端登录读取官方额度")
+                                .font(Theme.label).foregroundStyle(Theme.muted)
+                        }
+                        Spacer()
+                        Toggle("自动读取", isOn: Binding(get: { center.desktopEnabled.contains(key) },
+                                                       set: { center.setDesktopEnabled(key, $0) }))
+                            .toggleStyle(.switch).disabled(center.demoState != nil)
+                    }
+                }
+            }
             ForEach(QuotaProvider.allCases, id: \.self) { provider in
                 Card {
                     HStack {

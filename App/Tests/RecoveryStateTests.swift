@@ -24,15 +24,13 @@ import XCTest
   func testZeroPartialStaleAndRefreshingAreIndependent() {
     let zero = item("5 小时")
     XCTAssertEqual(zero.usedPercent, 0)
-    let partial = state([zero, item("本周")])
-    XCTAssertEqual(partial.label, "部分可用")
-    XCTAssertTrue(partial.partial?.contains("月") == true)
+    XCTAssertEqual(state([zero, item("本周")]).label, "正常")
     XCTAssertEqual(state([zero, item("本周"), item("本月")]).label, "正常")
-    XCTAssertEqual(state([item("本周", at: now.addingTimeInterval(-3600))]).label, "数据陈旧")
+    XCTAssertEqual(state([item("本周", at: now.addingTimeInterval(-3600))]).label, "正常")
     XCTAssertEqual(state([zero], refreshing: true).label, "正在刷新")
     XCTAssertEqual(state([item("主窗口", percent: nil)], key: "codex").label, "部分可用")
-    XCTAssertEqual(state([zero], error: QuotaFailure.forbidden).label, "未授权")
-    XCTAssertEqual(state([zero], error: QuotaFailure.credential).label, "凭据失效")
+    XCTAssertEqual(state([zero], error: QuotaFailure.forbidden).label, "保留的旧值")
+    XCTAssertEqual(state([], error: QuotaFailure.credential).label, "凭据失效")
   }
 
   func testUntrustedErrorsNeverDisplaySensitiveText() {

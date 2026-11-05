@@ -1,0 +1,95 @@
+import AppKit
+import SwiftUI
+import TokenDogCore
+import XCTest
+@testable import TokenDog
+
+extension XCTestCase {
+    func removeFixture(_ folder: URL, after service: TokenDogService) {
+        addTeardownBlock { [weak service] in
+            // Disappearing SwiftUI views may still be cancelling reads on this database.
+            for _ in 0..<30 where service != nil { try await Task.sleep(for: .milliseconds(50)) }
+            if service == nil { try FileManager.default.removeItem(at: folder) }
+        }
+    }
+
+    @MainActor func workspaceFixture() async throws -> DesktopStore {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "TokenDog-visual-" + UUID().uuidString)
+        let file = folder.appending(path: "demo.sqlite")
+        try DemoMode.populate(at: file)
+        let service = try TokenDogService(databaseURL: file)
+        removeFixture(folder, after: service)
+        let store = DesktopStore()
+        try await store.useDemonstrationService(service)
+        return store
+    }
+}
+
+@MainActor final class WorkspaceAppearanceTests: XCTestCase {
+    func testFivePagesSettingsMenuAndIslandInBothAppearances() async throws {
+        let previousPaths = DemoMode.defaults.object(forKey: "sourcePaths")
+        let paths = Dictionary(uniqueKeysWithValues: SourceKind.allCases.map { ($0.rawValue, "/Demo/sources/" + $0.rawValue) })
+        DemoMode.defaults.set(paths, forKey: "sourcePaths")
+        defer { DemoMode.defaults.set(previousPaths, forKey: "sourcePaths") }
+        let store = try await workspaceFixture()
+        let previousRightMetric = DemoMode.defaults.object(forKey: "islandRightMetric")
+        DemoMode.defaults.set(IslandMetric.speed.rawValue, forKey: "islandRightMetric")
+        defer { DemoMode.defaults.set(previousRightMetric, forKey: "islandRightMetric") }
+
+        let quotas = QuotaCenter(demoState: .ready)
+        for dark in [false, true] {
+            let mode = dark ? "dark" : "light"
+            for (index,page) in Page.allCases.enumerated() {
+                store.page = page
+                if page == .projects { store.selectedProject = store.query.dashboard?.projects.first?.key }
+                try await capture(MainWindow(store: store, quotaCenter: quotas), name: mode + "-" + ["dashboard","projects","sessions","models","quota"][index],
+                    size: CGSize(width: 1180,height: 800), dark: dark)
+            }
+            try await capture(PreferencesWindow(store: store), name: mode + "-settings", size: nil, dark: dark)
+            try await capture(StatusPanel(store: store, quotas: quotas), name: mode + "-menu", size: nil, dark: dark)
+            var pointer = NSPoint.zero
+            let island = IslandController(pointerLocation: { pointer })
+            store.scans.harnessMonitor.configure(watching: true, sources: [.dsh], demo: true)
+            XCTAssertEqual(store.scans.live.compactValue, "48 tok/s")
+            let previousWindows = Set(NSApp.windows.map(ObjectIdentifier.init))
+            island.configure(enabled: true, store: store, quotas: quotas, onOpen: {})
+            defer { island.configure(enabled: false, store: store, onOpen: {}) }
+            let panel = try XCTUnwrap(NSApp.windows.first {
+                $0.identifier?.rawValue == "TokenDog.Island" && !previousWindows.contains(ObjectIdentifier($0))
+            })
+            let content = try XCTUnwrap(panel.contentView)
+            panel.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            pointer = NSPoint(x: panel.frame.midX, y: panel.frame.maxY - 6)
+            island.pointerChanged()
+            XCTAssertTrue(island.expanded)
+            try await Task.sleep(for: .milliseconds(260))
+            XCTAssertTrue(island.expanded)
+            try attach(content, name: mode + "-island")
+        }
+    }
+
+    private func capture<V: View>(_ view: V, name: String, size: CGSize?, dark: Bool) async throws {
+        let host = NSHostingView(rootView: view.environment(\.colorScheme, dark ? .dark : .light))
+        let frame = CGRect(origin: .zero, size: size ?? host.fittingSize)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled,.resizable], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.contentView = host
+        window.setContentSize(frame.size)
+        window.orderBack(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+        try await Task.sleep(for: .milliseconds(260))
+        try attach(host, name: name)
+    }
+
+    private func attach(_ view: NSView, name: String) throws {
+        view.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let image = NSImage(size: view.bounds.size)
+        image.addRepresentation(bitmap)
+        let attachment = XCTAttachment(image: image)
+        attachment.name = "workspace-" + name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}

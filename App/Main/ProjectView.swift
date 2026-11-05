@@ -38,6 +38,12 @@ struct ProjectView: View {
                 QueryNotice(phase: query.phase, noun: "项目", retry: refresh)
                 Spacer()
             } else {
+                if let data = query.dashboard {
+                    MetricRibbon(items: [
+                        .init(label: "活跃项目", value: data.projectCount.formatted(), icon: "folder.fill"),
+                        .init(label: "所选时段 Token", value: data.totals.tokenText, icon: "waveform", help: data.totals.tokens.formatted()),
+                        .init(label: "API 等价值", value: data.totals.costText, icon: "banknote")])
+                }
                 HSplitView {
                     VStack(spacing: 8) {
                         SearchBox(query: $search, prompt: "搜索项目")
@@ -59,7 +65,7 @@ struct ProjectView: View {
                                 Text(r.group.lastActive?.formatted(date: .abbreviated, time: .omitted) ?? "—")
                             }.width(min: 66, ideal: 100)
                             TableColumn("主要模型", value: \.model).width(min: 75, ideal: 135)
-                        }.contextMenu(forSelectionType: String.self) { ids in
+                        }.ledgerTableStyle().contextMenu(forSelectionType: String.self) { ids in
                             if let row = rows.first(where: { ids.contains($0.id) }) {
                                 Button("更改归属…") {
                                     editing = row
@@ -101,10 +107,11 @@ struct ProjectView: View {
 struct SearchBox: View {
     @Binding var query: String
     let prompt: String
+    @FocusState private var focused: Bool
     var body: some View {
         HStack {
             Image(systemName: "magnifyingglass")
-            TextField(prompt, text: $query).textFieldStyle(.plain)
+            TextField(prompt, text: $query).textFieldStyle(.plain).focused($focused)
             if !query.isEmpty {
                 Button {
                     query = ""
@@ -115,7 +122,7 @@ struct SearchBox: View {
         }.font(Theme.label).foregroundStyle(Theme.muted).padding(8).background(
             Theme.surface, in: RoundedRectangle(cornerRadius: 7)
         )
-        .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.border) }
+        .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(focused ? Theme.accent : Theme.border, lineWidth: focused ? 1.3 : 0.7) }
     }
 }
 

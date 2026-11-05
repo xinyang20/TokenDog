@@ -14,6 +14,14 @@ struct DSHLog {
     private var provider: String?
     private var steps: [Step: Attempt] = [:]
     private var events: [String: UsageEvent] = [:]
+    private(set) var activity: HarnessActivity?
+
+    private mutating func mark(_ phase: HarnessActivity.Phase, at time: Int?, sequence: Int?) {
+        guard let session, let time, (sequence ?? seedLength) >= seedLength else { return }
+        let date = Date(timeIntervalSince1970: Double(time) / 1000)
+        guard date >= (activity?.observedAt ?? .distantPast) else { return }
+        activity = HarnessActivity(source: .dsh, sessionID: session, observedAt: date, phase: phase)
+    }
 
     mutating func consume(_ row: LogFields) {
         guard let type = row.string("type") else { return }
@@ -44,6 +52,11 @@ struct DSHLog {
             provider = config?.string("provider")
         case "step/start":
             if let slot { steps[slot] = Attempt(start: time) }
+            mark(.running, at: time, sequence: row.count("seq"))
+        case "turn/start":
+            mark(.running, at: time, sequence: row.count("seq"))
+        case "turn/end", "session/cancel":
+            mark(.ended, at: time, sequence: row.count("seq"))
         case "llm/retry-started":
             if let slot { steps[slot] = Attempt(index: (steps[slot]?.index ?? 0) + 1, start: time) }
         case "assistant/message", "assistant/attempt", "compaction/summary":

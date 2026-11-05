@@ -7,7 +7,7 @@ import XCTest
 @MainActor final class PresentationStateTests: XCTestCase {
     func testAllFivePagesHaveLoadingEmptyAndFailureStates() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "TokenDog-presentation-\(UUID())")
-        defer { try? FileManager.default.removeItem(at: root) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let service = try TokenDogService(databaseURL: root.appending(path: "synthetic.sqlite"))
         for phase in [QueryPhase.loading, .empty, .failed] {
             let store = DesktopStore(demonstrationPhase: phase)
@@ -33,7 +33,7 @@ import XCTest
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.contentView = host
         window.orderBack(nil)
-        defer { window.orderOut(nil) }
+        defer { window.orderOut(nil); window.contentView = nil }
         try await Task.sleep(for: .milliseconds(130))
         host.layoutSubtreeIfNeeded()
         let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))

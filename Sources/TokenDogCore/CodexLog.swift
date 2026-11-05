@@ -1,5 +1,14 @@
 import Foundation
 
+public struct CodexLocalQuotaSnapshot: Codable, Equatable, Sendable {
+    public let observedAt: Date
+    public let windows: [CodexQuotaWindow]
+    public init(observedAt: Date, windows: [CodexQuotaWindow]) {
+        self.observedAt = observedAt
+        self.windows = windows
+    }
+}
+
 public struct CodexQuotaWindow: Codable, Equatable, Sendable {
     public let limitID: String
     public let label: String?
@@ -77,6 +86,13 @@ struct CodexLog {
     private var provider: String?
     private var project: String?
     private var turn: String?
+    private(set) var activity: HarnessActivity?
+
+    private mutating func mark(_ phase: HarnessActivity.Phase, row: LogFields) {
+        guard !replaying, let session, let stamp = time(row),
+              stamp >= (activity?.observedAt ?? .distantPast) else { return }
+        activity = HarnessActivity(source: .codex, sessionID: session, observedAt: stamp, phase: phase)
+    }
     private var previous: CodexUsage?
     private var replaying = false
     private var userFork = false
@@ -84,8 +100,8 @@ struct CodexLog {
     private var stampOrdinal = 0
     private var pending: (event: UsageEvent, usage: CodexUsage)?
     private var events: [String: UsageEvent] = [:]
-    private var windows: [String: [String: CodexQuotaWindow]] = [:]
-    var quotas: [CodexQuotaWindow] { windows.values.flatMap { $0.values } }
+    private(set) var latestQuotaPacket: CodexLocalQuotaSnapshot?
+    var quotas: [CodexQuotaWindow] { latestQuotaPacket?.windows ?? [] }
     private struct WindowKey: Hashable {
         let limit: String
         let slot: String
@@ -148,6 +164,10 @@ struct CodexLog {
                 let id = payload.string("turn_id")
                 if replaying && isOwnTurn(id, separator: true) { replaying = false }
                 if !replaying { turn = id ?? turn }
+                mark(.running, row: row)
+            case "task_complete", "turn_aborted":
+                if let id = payload.string("turn_id"), let turn, id != turn { break }
+                mark(.ended, row: row)
             case "token_count":
                 if !replaying, let limits = payload.field("rate_limits"), let at = time(row) {
                     observe(limits, at: at)
@@ -234,6 +254,7 @@ struct CodexLog {
         let route = provider?.lowercased()
         guard route == nil || route == "openai" else { return }
         let id = fields.string("limit_id") ?? "codex"
+        var packet: [CodexQuotaWindow] = []
         for slot in ["primary", "secondary"] {
             guard let window = fields.field(slot) else { continue }
             let raw = window["used_percent"] as? NSNumber
@@ -243,12 +264,9 @@ struct CodexLog {
             }
             let minutes = window.count("window_minutes").flatMap { $0 > 0 ? $0 : nil }
             let reset = window.count("resets_at").flatMap { $0 > 0 ? Date(timeIntervalSince1970: Double($0)) : nil }
-            guard percent != nil || minutes != nil || reset != nil else { continue }
             let sample = CodexQuotaWindow(limitID: id, label: fields.string("limit_name"),
                 slot: slot, usedPercent: percent, windowMinutes: minutes, resetsAt: reset, observedAt: timestamp, provider: route)
-            if timestamp >= (windows[id]?[slot]?.observedAt ?? .distantPast) {
-                windows[id, default: [:]][slot] = sample
-            }
+            packet.append(sample)
             if percent != nil {
                 let inside = reset.map { end in
                     timestamp < end && (minutes.map { end.timeIntervalSince(timestamp) <= Double($0) * 60 } ?? true)
@@ -259,6 +277,9 @@ struct CodexLog {
                 periods[key] = (timestamp < prior.first.observedAt ? sample : prior.first,
                                 timestamp >= prior.last.observedAt ? sample : prior.last)
             }
+        }
+        if timestamp >= (latestQuotaPacket?.observedAt ?? .distantPast) {
+            latestQuotaPacket = .init(observedAt:timestamp,windows:packet)
         }
     }
 

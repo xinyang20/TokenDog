@@ -97,6 +97,12 @@ struct SessionsView: View {
             } else if let selected = store.selectedSession {
                 SessionDetail(store: store, selected: selected).id(selected)
             } else {
+                if let data = query.dashboard {
+                    MetricRibbon(items: [
+                        .init(label: "时段内会话", value: data.sessionCount.formatted(), icon: "bubble.left.and.bubble.right.fill"),
+                        .init(label: "用量记录", value: data.totals.events.formatted(), icon: "list.bullet.rectangle"),
+                        .init(label: "涉及项目", value: data.projectCount.formatted(), icon: "folder.fill")])
+                }
                 HStack {
                     SearchBox(query: $search, prompt: "搜索会话标题或项目")
                     Picker("排序", selection: $sort) {
@@ -104,7 +110,7 @@ struct SessionsView: View {
                     }.frame(width: 160)
                 }
                 if phase == .ready {
-                    sessionTable
+                    sessionTable.ledgerTableStyle()
                     PagingControls(page: $page, hasMore: hasMore, count: rows.count)
                 } else {
                     QueryNotice(phase: phase, noun: "匹配的会话", retry: retry)
@@ -148,6 +154,10 @@ struct SessionsView: View {
                 Text(r.value.totals.tokenText).help(r.value.totals.tokens.formatted())
             }.width(min: 48, ideal: 75)
             TableColumn("估值") { r in Text(r.value.totals.costText) }.width(min: 48, ideal: 82)
+            TableColumn("输出速度") { r in
+                Text(ShortFormat.speed(r.value.totals.speed))
+                    .help("所选范围，按有计时的请求加权 · \(r.value.totals.speedSamples) 条")
+            }.width(min: 66, ideal: 88)
         }
     }
     private func load() async {
@@ -226,6 +236,8 @@ private struct SessionDetail: View {
     @ObservedObject var store: DesktopStore
     let selected: SessionSelection
     @State private var session: LedgerSession?
+    @State private var performance: SessionPerformance?
+    @State private var performanceRevision: Int?
     @State private var rows: [RequestRow] = []
     @State private var page = 0
     @State private var hasMore = false
@@ -260,6 +272,20 @@ private struct SessionDetail: View {
                             }.joined(separator: " — ")
                         ).font(Theme.small).foregroundStyle(Theme.muted)
                         TokenComposition(totals: s.totals, showLegend: false)
+                        if let p = performance {
+                            MetricRibbon(items: [
+                                .init(label: "整场会话 · 输出", value: ShortFormat.speed(p.outputPerSecond), icon: "speedometer",
+                                      help: "有效输出 ÷ 对应请求总耗时；含计时 \(p.timedEvents) 条，缺计时 \(p.events - p.timedEvents) 条"),
+                                .init(label: "消耗 · TPM", value: p.tokensPerMinute.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—",
+                                      icon: "timer", help: "按有总量和耗时的请求计算，每分钟 token"),
+                                .init(label: "首 token 中位数", value: ShortFormat.latency(p.firstTokenMedianMS), icon: "stopwatch",
+                                      help: "\(p.firstTokenSamples) 条有首 token 时间"),
+                                .init(label: "观察吞吐 · 含等待", value: ShortFormat.speed(p.observedOutputPerSecond), icon: "clock",
+                                      help: "从已知会话开始至最近一次输出，包含等待。缺少开始时间时取首次计量为基线。"),
+                            ])
+                            Text("计时记录 \(p.timedEvents) / \(p.events)" + (p.nativeSamples > 0 ? "  ·  来源报告中位数 \(ShortFormat.speed(p.reportedMedianSpeed))（\(p.nativeSamples) 条）" : ""))
+                                .font(Theme.small).foregroundStyle(Theme.muted)
+                        }
                     }
                 }
                 SectionHeading(title: "请求明细", detail: "选择一行检查计量来源、价格与分项")
@@ -300,12 +326,18 @@ private struct SessionDetail: View {
     private func load() async {
         guard let service = store.queryService else { return }
         let f = store.filter.ledger()
+        let revision = store.revision
         do {
             let s = try await service.session(source: selected.source, id: selected.id, filter: f)
+            let timing: SessionPerformance
+            if let performance, performanceRevision == revision { timing = performance }
+            else { timing = try await service.sessionPerformance(source: selected.source, id: selected.id) }
             let items = try await service.details(
                 source: selected.source, sessionID: selected.id, filter: f, limit: 101, offset: page * 100)
             guard !Task.isCancelled else { return }
             session = s
+            performance = timing
+            performanceRevision = revision
             rows = Array(items.prefix(100)).map(RequestRow.init)
             hasMore = items.count > 100
             if !rows.contains(where: { $0.id == inspected }) { inspected = nil }

@@ -77,7 +77,7 @@ private struct SubscriptionUsageCard: View {
 enum WindowTimeFilter: String, CaseIterable {
     case all = "全部"
     case current = "当前"
-    case history = "已结束"
+    case history = "历史"
     case undated = "待核实"
 
     static func classify(start: Date?, end: Date?, now: Date) -> Self {
@@ -177,7 +177,7 @@ struct SubscriptionWindowsView: View {
         SubscriptionWindowLedgerView(
             history: center.windowHistory, historyError: center.historyError ?? codexError,
             loading: center.demoState == .loading || ((loading || center.historyLoading) && center.windowHistory.isEmpty),
-            service: service,
+            service: service, isLatest: center.isCurrentObservation, confirmsCurrent: center.confirmsCurrentWindow,
             revision: ledgerRevision + reload, refresh: { reload += 1 }, record: { recording = true }
         )
         .task(id: HistoryRequest(root: codexRoot, revision: ledgerRevision + reload)) {
@@ -210,6 +210,8 @@ struct SubscriptionWindowLedgerView: View {
     let historyError: String?
     let loading: Bool
     let service: TokenDogService?
+    var isLatest: (SubscriptionWindowRecord) -> Bool = { _ in true }
+    var confirmsCurrent: (SubscriptionWindowRecord) -> Bool = { _ in false }
     var revision = 0
     var refresh: (() -> Void)?
     var record: (() -> Void)?
@@ -238,7 +240,7 @@ struct SubscriptionWindowLedgerView: View {
             }.padding(20)
             Divider()
             TimelineView(.periodic(from: .now, by: 60)) { clock in
-                let rows = filtered(at: clock.date)
+                let rows = filtered(at: max(clock.date, .now))
                 VStack(spacing: 0) {
                     filters.padding(.horizontal, 20).padding(.vertical, 11)
                     Divider()
@@ -295,20 +297,25 @@ struct SubscriptionWindowLedgerView: View {
                 ForEach(SubscriptionCycle.allCases, id: \.self) { option in Text(option.windowTitle).tag(Optional(option)) }
             }.fixedSize()
             Spacer()
-            Picker("时段", selection: $time) {
-                ForEach(WindowTimeFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 310)
+            SegmentStrip(options: WindowTimeFilter.allCases, value: $time) { $0.rawValue }
         }
     }
 
     private func filtered(at now: Date) -> [SubscriptionWindowRecord] {
         history.filter { row in
             (plan == nil || plan == row.plan) && (cycle == nil || cycle == row.cycle)
-                && (time == .all || time == WindowTimeFilter.classify(row, now: now))
+                && (time == .all || time == timeFilter(row, at: now))
         }.sorted { a, b in
             if a.latest.observedAt != b.latest.observedAt { return a.latest.observedAt > b.latest.observedAt }
             return a.id < b.id
         }
+    }
+    func timeFilter(_ row: SubscriptionWindowRecord, at now: Date) -> WindowTimeFilter {
+        let category = WindowTimeFilter.classify(row, now: now)
+        if row.isSupersededForecast || row.isOutsideWindow { return category }
+        guard isLatest(row), category != .history else { return .history }
+        if confirmsCurrent(row), (row.start ?? .distantPast) <= now { return .current }
+        return category
     }
 
     private func windowList(_ rows: [SubscriptionWindowRecord], at now: Date) -> some View {
@@ -321,7 +328,7 @@ struct SubscriptionWindowLedgerView: View {
                         .font(Theme.small)
                     Text(row.label).font(Theme.label.weight(.semibold))
                     Text(
-                        WindowTimeFilter.classify(row, now: now).rawValue + " · "
+                        timeFilter(row, at: now).rawValue + " · "
                             + windowDate(row.end ?? row.latest.observedAt)
                     )
                     .font(Theme.small).lineLimit(2)

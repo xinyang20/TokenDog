@@ -90,12 +90,14 @@ public actor TokenDogService {
                 let before = try Self.stamp(file, source:source.kind)
                 // A file may be selected directly and later under a containing directory.
                 // Usage stays deduplicated, but each selected scope needs its own quota observations.
-                let receipt = before.hasPrefix("quota-v1:")
+                let receipt = before.hasPrefix("quota-v2:")
                     ? before + "|" + source.url.resolvingSymlinksInPath().standardizedFileURL.path : before
                 let previousStamp = try ledger.stamp(for: key)
                 let reapplyDatabase = source.kind == .openCode && file.pathExtension == "db" && legacyOpenCodeChanged
                 if !reapplyDatabase, previousStamp == receipt { report.filesSkipped += 1; continue }
                 let events: [UsageEvent]
+                var fileActivity: HarnessActivity?
+                var latestQuota: CodexLocalQuotaSnapshot?
                 var windows: [CodexQuotaWindow] = []
                 var sessions: [SessionMetadata] = []
                 switch source.kind {
@@ -104,10 +106,11 @@ public actor TokenDogService {
                     sessions = try SessionMetadataReader.readDatabase(file,source:.codex)
                 case .codex:
                     // The old file fingerprint proves these requests are already in the ledger.
-                    let meterOnly = previousStamp == "v2:" + String(before.dropFirst("quota-v1:".count))
-                        || previousStamp?.split(separator: "|", maxSplits: 1).first == Substring(before)
-                    (events, windows) = try LogReaders.readCodexWindows(file, quotasOnly: meterOnly)
-                case .dsh: (events, windows, sessions) = try LogReaders.readWithMetadata(file, source:.dsh)
+                    let fingerprint = String(before.dropFirst("quota-v2:".count))
+                    let prior = previousStamp?.split(separator:"|",maxSplits:1).first.map(String.init)
+                    let meterOnly = ["v2:" + fingerprint,"quota-v1:" + fingerprint,before].contains(prior ?? "")
+                    (events, windows, latestQuota, fileActivity) = try LogReaders.readCodexWindows(file, quotasOnly: meterOnly)
+                case .dsh: (events, sessions, fileActivity) = try LogReaders.readDSH(file)
                 case .openCode where file.pathExtension == "json" && file.lastPathComponent.hasPrefix("ses_"):
                     events = []
                     sessions = [try SessionMetadataReader.readLegacyOpenCode(file)]
@@ -121,8 +124,14 @@ public actor TokenDogService {
                 }
                 try Task.checkCancellation()
                 guard try Self.stamp(file, source:source.kind) == before else { throw ImportError.sourceChanged }
-                try ledger.upsert(events, fileKey:key, stamp:receipt, quotas:windows, sessions:sessions, sourceRoot: source.url)
+                try ledger.upsert(events, fileKey:key, stamp:receipt, quotas:windows, sessions:sessions, sourceRoot: source.url, latestCodex:latestQuota)
                 if source.kind == .openCode && file.pathExtension == "json" { legacyOpenCodeChanged = true }
+                let now = Date.now
+                let since = now.addingTimeInterval(-45)
+                for sample in HarnessActivity.recentRequests(events, now: now) { report.observed(sample) }
+                if let fileActivity, fileActivity.observedAt <= now, fileActivity.observedAt >= since {
+                    report.observed(fileActivity)
+                }
                 report.filesRead += 1
                 report.imported += events.count
             } catch is CancellationError { throw CancellationError() }
@@ -143,6 +152,9 @@ public actor TokenDogService {
     }
     public nonisolated func cursorReviewCount() async throws -> Int { try await queryWorker.perform { try $0.cursorPendingCount() } }
     public nonisolated func cursorPending() async -> [UsageEvent] { (try? await cursorPending(limit: 100,offset:0)) ?? [] }
+    public nonisolated func codexLatestQuota(sourceRoot: URL) async throws -> CodexLocalQuotaSnapshot? {
+        try await queryWorker.perform { try $0.codexLatestQuota(sourceRoot:sourceRoot) }
+    }
     public nonisolated func codexQuotaWindows(sourceRoot: URL? = nil) async throws -> [CodexQuotaWindow] { try await queryWorker.perform { try $0.codexQuotaWindows(sourceRoot: sourceRoot) } }
     public nonisolated func codexQuotaHistory(sourceRoot: URL? = nil) async throws -> [CodexQuotaWindow] { try await queryWorker.perform { try $0.codexQuotaHistory(sourceRoot: sourceRoot) } }
     public func clear(source: SourceKind) throws { try ledger.clear(source: source) }
@@ -163,7 +175,7 @@ public actor TokenDogService {
         // Existing rollouts/exports can reuse their v2 usage rows. Rescan only
         // files that now also contribute titles, routing or parent metadata.
         let requiresMetadata = source == .dsh || [.devinCLI,.zcode,.openCode].contains(source) && file.pathExtension != "json"
-        if source == .codex && SourceLocator.codexStateVersion(file) == nil { return "quota-v1:" + result }
+        if source == .codex && SourceLocator.codexStateVersion(file) == nil { return "quota-v2:" + result }
         return (requiresMetadata ? "v3:" : "v2:") + result
     }
 }

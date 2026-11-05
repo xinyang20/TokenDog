@@ -109,12 +109,19 @@ private final class IslandPanel: NSPanel {
   private var panel: IslandPanel?
   private var hitView: IslandHitView?
   private var onOpen: (() -> Void)?
+  private weak var harnessMonitor: HarnessMonitor?
   private var observers: [(NotificationCenter, NSObjectProtocol)] = []
   private var monitors: [Any] = []
   private var screen: NSScreen?
+  private let pointerLocation: () -> NSPoint
 
-  func configure(enabled: Bool, store: DesktopStore, onOpen: @escaping () -> Void) {
+  init(pointerLocation: @escaping () -> NSPoint = { NSEvent.mouseLocation }) {
+    self.pointerLocation = pointerLocation
+  }
+
+  func configure(enabled: Bool, store: DesktopStore, quotas: QuotaCenter = .shared, onOpen: @escaping () -> Void) {
     self.onOpen = onOpen
+    harnessMonitor = enabled ? store.scans.harnessMonitor : nil
     guard enabled else {
       disable()
       return
@@ -134,7 +141,7 @@ private final class IslandPanel: NSPanel {
       p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
       let hit = IslandHitView()
       hit.controller = self
-      let host = NSHostingView(rootView: IslandContent(store: store, controller: self))
+      let host = NSHostingView(rootView: IslandContent(store: store, controller: self, quotas: quotas))
       host.translatesAutoresizingMaskIntoConstraints = false
       hit.addSubview(host)
       NSLayoutConstraint.activate([
@@ -249,12 +256,15 @@ private final class IslandPanel: NSPanel {
     hitView.activeRect = layout.visibleRect
   }
 
-  func pointerChanged(at location: NSPoint = NSEvent.mouseLocation) {
+  func pointerChanged() { pointerChanged(at: pointerLocation()) }
+
+  func pointerChanged(at location: NSPoint) {
     guard let panel, let hitView, panel.isVisible else { return }
     let local = panel.convertPoint(fromScreen: location)
     let inside = hitView.interactive(local)
     if expanded != inside {
       expanded = inside
+      if inside { harnessMonitor?.refreshProcesses() }
       updateGeometry()
     }
     let passthrough = !hitView.interactive(local)
@@ -267,7 +277,7 @@ private final class IslandPanel: NSPanel {
 private struct IslandContent: View {
   @ObservedObject var store: DesktopStore
   @ObservedObject var controller: IslandController
-  @ObservedObject private var quotas = QuotaCenter.shared
+  @ObservedObject var quotas: QuotaCenter
   @AppStorage("islandLeftMetric", store: DemoMode.defaults) private var leftMetric = IslandMetric.today
   @AppStorage("islandRightMetric", store: DemoMode.defaults) private var rightMetric = IslandMetric.cost
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -284,11 +294,12 @@ private struct IslandContent: View {
         }.font(.system(size: 10, weight: .semibold)).monospacedDigit().frame(
           height: controller.barHeight)
         if controller.expanded {
-          VStack(spacing: 6) {
+          VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 6) {
             row("今日", store.query.compact.today.tokenText, store.query.compact.today.costText)
             row("近 7 天", store.query.compact.week.tokenText, store.query.compact.week.costText)
             row("近 30 天", store.query.compact.month.tokenText, store.query.compact.month.costText)
-            Divider().overlay(.white.opacity(0.2))
+            }
             ForEach(quotas.favorites.prefix(3)) { item in
               VStack(spacing: 2) {
                 HStack {
@@ -298,27 +309,23 @@ private struct IslandContent: View {
                 }
                 .font(.caption2)
                 if let percent = item.usedPercent {
-                  ProgressView(value: min(max(percent, 0), 100), total: 100)
-                    .progressViewStyle(.linear).tint(
-                      percent < 70 ? .mint : (percent < 90 ? .orange : .red))
+                  SignalBar(ratio: percent / 100, color: percent < 70 ? Theme.mint : (percent < 90 ? .orange : .red), height: 3)
                 }
-              }
+              }.help(item.observedAt.formatted())
             }
-            if let (stamp, speed, source) = store.query.compact.latestTimed {
-              HStack {
-                Text("最近速度 · \(source.label)")
-                Spacer()
-                Text(ShortFormat.speed(speed))
+            HStack(spacing: 7) {
+              Image(systemName: "waveform.path.ecg").foregroundStyle(Theme.mint)
+              VStack(alignment: .leading, spacing: 1) {
+                Text(store.scans.live.headline).font(.system(size: 11, weight: .semibold))
+                Text(store.scans.live.detail).font(.system(size: 10)).foregroundStyle(.white.opacity(0.68)).lineLimit(1)
               }
-              .font(.caption2).help(stamp.formatted())
-            } else {
-              Text("暂无有效速度样本").font(.caption2).foregroundStyle(.gray)
             }
           }.padding(.horizontal, 26).padding(.top, 5)
         }
       }
       .frame(width: width, height: height, alignment: .top)
-      .foregroundStyle(.white).background(.black, in: IslandContour())
+      .foregroundStyle(.white).background(Color(red: 0.025, green: 0.049, blue: 0.040), in: IslandContour())
+      .overlay { IslandContour().stroke(Color.white.opacity(controller.expanded ? 0.16 : 0.04), lineWidth: 1) }
       .clipShape(IslandContour()).contentShape(IslandContour())
       .onTapGesture { controller.openMain() }
       .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: controller.expanded)
@@ -327,13 +334,13 @@ private struct IslandContent: View {
   }
 
   private func row(_ title: String, _ tokens: String, _ cost: String) -> some View {
-    HStack {
-      Text(title).foregroundStyle(.gray)
-      Spacer()
-      Text(tokens)
-      Text(cost).foregroundStyle(.gray)
-    }
-    .font(.system(size: 12, design: .monospaced)).lineLimit(1)
+    VStack(alignment: .leading, spacing: 3) {
+      Text(title).font(.system(size: 10)).foregroundStyle(.white.opacity(0.70))
+      Text(tokens).font(.system(size: 17, weight: .bold, design: .rounded)).monospacedDigit()
+      Text(cost).font(.system(size: 10)).foregroundStyle(Theme.mint)
+    }.lineLimit(1).minimumScaleFactor(0.65)
+      .frame(maxWidth: .infinity, alignment: .leading).padding(7)
+      .background(.white.opacity(0.085), in: RoundedRectangle(cornerRadius: 8))
   }
 
   private func metric(_ metric: IslandMetric) -> some View {
@@ -347,10 +354,10 @@ private struct IslandContent: View {
       value = store.query.compact.today.costText
       icon = "dollarsign.circle"
     case .speed:
-      value = ShortFormat.speed(store.query.compact.latestTimed?.1)
+      value = store.scans.live.compactValue
       icon = "gauge.with.dots.needle.50percent"
     case .quota:
-      value = quotas.favorites.first?.value ?? "—"
+      value = quotas.favorites.first.map { ($0.retained ? "旧 " : "") + $0.value } ?? "—"
       icon = "chart.bar.xaxis"
     }
     return HStack(spacing: 3) {

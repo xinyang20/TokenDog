@@ -45,7 +45,7 @@ public actor SubscriptionWindowArchive {
         for item in rows {
             try Task.checkCancellation()
             let bounds = item.bounds
-            let series = [item.plan.rawValue,item.pool.rawValue,item.scope,item.windowKey,item.cycle.rawValue]
+            let series = [item.plan.rawValue,item.pool.rawValue,item.scope,item.seriesKey,item.cycle.rawValue]
                 .map { "\($0.utf8.count):\($0)" }.joined(separator:"/")
             let active = bounds.end.map { item.observedAt < $0 } == true && bounds.start.map { item.observedAt < $0 } != true
             let payload = try encoder.encode(item)

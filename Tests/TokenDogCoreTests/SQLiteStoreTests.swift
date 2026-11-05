@@ -168,7 +168,7 @@ private func create(_ url: URL) throws -> SQLiteConnection {
     }
 }
 
-@Test func codexQuotaKeepsNewestObservationPerSlotAndClearsOnlyCodex() throws {
+@Test func legacyCodexQuotaChoosesOneObservationAndClearsOnlyCodex() throws {
     try withDirectory { directory in
         let url = directory.appendingPathComponent("ledger.sqlite")
         let db = try UsageLedger(url: url)
@@ -179,9 +179,9 @@ private func create(_ url: URL) throws -> SQLiteConnection {
         try db.upsert([], fileKey: "codex:first", stamp: "1", quotas: [window("weekly",12,70), window("daily",10,0)])
         try db.upsert([], fileKey: "codex:second", stamp: "2", quotas: [window("weekly",12,71),window("weekly",8,15)])
         let read = try db.codexQuotaWindows()
-        #expect(read.count == 2)
+        #expect(read.count == 1)
         #expect(read.first { $0.slot == "weekly" }?.usedPercent == 71)
-        #expect(read.first { $0.slot == "daily" }?.usedPercent == 0)
+        #expect(read.allSatisfy { $0.slot != "daily" })
         try db.clear(source: .dsh)
         #expect(try db.codexQuotaWindows() == read)
         try db.clear(source: .codex)

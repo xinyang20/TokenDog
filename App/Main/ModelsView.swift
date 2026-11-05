@@ -6,7 +6,12 @@ private struct ModelRow: Identifiable {
     let rates: MoneyEstimate?
     init(_ group: LedgerGroup) {
         self.group = group
-        rates = PriceBook.rates(model: group.key, asOf: group.lastActive ?? .now)
+        let route: String? = switch group.sources {
+        case [.cursor]: "cursor"
+        case [.devinCLI]: "devin"
+        default: nil
+        }
+        rates = PriceBook.rates(model: group.key, asOf: group.lastActive ?? .now, provider: route)
     }
     var id: String { group.key }
     var name: String { ShortFormat.model(group.displayName) }
@@ -15,7 +20,7 @@ private struct ModelRow: Identifiable {
     var amount: Double { group.totals.usd }
     var missing: Int { max(0, token - group.totals.pricedTokens) }
     var state: String {
-        if rates == nil { return "无价目" }
+        if rates == nil && group.totals.pricedEvents == 0 { return "无价目" }
         if group.totals.pricedEvents < group.totals.events { return "部分可估" }
         if group.totals.carriedTokens > 0 { return "沿用" }
         return "已定价"
@@ -55,16 +60,15 @@ struct ModelsView: View {
                 QueryNotice(phase: query.phase, noun: "模型", retry: refresh)
                 Spacer()
             } else {
+                if let totals = query.dashboard?.totals {
+                    MetricRibbon(items: [
+                        .init(label: "模型数量", value: String(query.dashboard?.models.count ?? 0), icon: "cpu.fill"),
+                        .init(label: "已定价 Token 覆盖率", value: totals.coverage, icon: "checkmark.circle.fill"),
+                        .init(label: "未估值 Token", value: ShortFormat.tokens(max(0, totals.tokens - totals.pricedTokens)), icon: "tag", help: max(0, totals.tokens - totals.pricedTokens).formatted())])
+                }
                 HStack {
                     SearchBox(query: $search, prompt: "搜索模型")
-                    Toggle("仅看有缺口的模型", isOn: $onlyMissing).toggleStyle(.checkbox)
-                }
-                if let totals = query.dashboard?.totals {
-                    HStack {
-                        metric("已知模型", String(query.dashboard?.models.count ?? 0))
-                        metric("已定价 token 覆盖率", totals.coverage)
-                        metric("未估值 token", ShortFormat.tokens(max(0, totals.tokens - totals.pricedTokens)))
-                    }
+                    Toggle("仅看有缺口的模型", isOn: $onlyMissing).toggleStyle(.switch).controlSize(.small)
                 }
                 Table(rows, sortOrder: $sorts) {
                     TableColumn("模型", value: \.name) { r in
@@ -93,18 +97,10 @@ struct ModelsView: View {
                             Text("—").foregroundStyle(Theme.muted)
                         }
                     }.width(min: 58, ideal: 78)
-                }.overlay { if rows.isEmpty { Text("没有匹配的模型").foregroundStyle(Theme.muted) } }
+                }.ledgerTableStyle().overlay { if rows.isEmpty { Text("没有匹配的模型").foregroundStyle(Theme.muted) } }
             }
         }.padding(Theme.pagePadding).background(Theme.background)
             .sheet(item: $editing) { r in ManualPriceForm(store: store, model: r.group.key) }
-    }
-    private func metric(_ title: String, _ value: String) -> some View {
-        Card {
-            VStack(alignment: .leading, spacing: 7) {
-                Text(title).font(Theme.small).foregroundStyle(Theme.muted)
-                Text(value).font(Theme.bigNumber).foregroundStyle(Theme.ink)
-            }
-        }
     }
     private func reason(_ r: ModelRow) -> String {
         let known = query.dashboard?.totals.tokens ?? 0

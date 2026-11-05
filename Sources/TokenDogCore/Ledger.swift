@@ -16,7 +16,7 @@ public final class UsageLedger: @unchecked Sendable {
         try readDB.execute("PRAGMA query_only=ON")
         try db.transaction {
             let version = try db.prepare("PRAGMA user_version")
-            guard try version.next(), let value = version.integer(0), value <= 4 else { throw DatabaseError.invalidLedger }
+            guard try version.next(), let value = version.integer(0), value <= 5 else { throw DatabaseError.invalidLedger }
             _ = try version.next()
             if value == 0 {
                 try db.execute("""
@@ -65,6 +65,15 @@ public final class UsageLedger: @unchecked Sendable {
                 }
                 try db.execute("PRAGMA user_version=4")
             }
+            if value < 5 {
+                try db.execute("""
+                    CREATE TABLE IF NOT EXISTS codex_quota_packets (
+                        source_root TEXT NOT NULL, file_key TEXT NOT NULL, observed_at REAL NOT NULL, packet TEXT NOT NULL,
+                        PRIMARY KEY (source_root,file_key)) WITHOUT ROWID;
+                    CREATE INDEX IF NOT EXISTS codex_latest_packet ON codex_quota_packets(source_root,observed_at DESC,file_key DESC);
+                    PRAGMA user_version=5;
+                    """)
+            }
         }
     }
 
@@ -80,16 +89,16 @@ public final class UsageLedger: @unchecked Sendable {
         try write(events, progress: nil)
     }
 
-    public func upsert(_ events: [UsageEvent], fileKey: String, stamp: String, quotas: [CodexQuotaWindow] = [], sessions: [SessionMetadata] = [], sourceRoot: URL? = nil) throws {
+    public func upsert(_ events: [UsageEvent], fileKey: String, stamp: String, quotas: [CodexQuotaWindow] = [], sessions: [SessionMetadata] = [], sourceRoot: URL? = nil, latestCodex: CodexLocalQuotaSnapshot? = nil) throws {
         guard let separator = fileKey.firstIndex(of: ":"),
               let source = SourceKind(rawValue: String(fileKey[..<separator])),
-              events.allSatisfy({ $0.source == source }), sessions.allSatisfy({ $0.source == source }), quotas.isEmpty || source == .codex else {
+              events.allSatisfy({ $0.source == source }), sessions.allSatisfy({ $0.source == source }), (quotas.isEmpty && latestCodex == nil) || source == .codex else {
             throw DatabaseError.invalidLedger
         }
-        try write(events, progress: (fileKey, source, stamp), quotas: quotas, sessions: sessions, sourceRoot: sourceRoot)
+        try write(events, progress: (fileKey, source, stamp), quotas: quotas, sessions: sessions, sourceRoot: sourceRoot, latestCodex:latestCodex)
     }
 
-    private func write(_ events: [UsageEvent], progress: (String, SourceKind, String)?, quotas: [CodexQuotaWindow] = [], sessions: [SessionMetadata] = [], sourceRoot: URL? = nil) throws {
+    private func write(_ events: [UsageEvent], progress: (String, SourceKind, String)?, quotas: [CodexQuotaWindow] = [], sessions: [SessionMetadata] = [], sourceRoot: URL? = nil, latestCodex: CodexLocalQuotaSnapshot? = nil) throws {
         try lock.withLock {
             try db.transaction {
                 if let (key, source, _) = progress, source == .cursor {
@@ -143,6 +152,16 @@ public final class UsageLedger: @unchecked Sendable {
                     }
                 }
                 if let (fileKey, source, stamp) = progress {
+                    if source == .codex {
+                        let root = sourceRoot?.resolvingSymlinksInPath().standardizedFileURL.path ?? ""
+                        if let packet = latestCodex {
+                            let json = try JSONEncoder().encode(packet)
+                            try db.run("INSERT OR REPLACE INTO codex_quota_packets VALUES(?,?,?,?)",
+                                [.text(root),.text(fileKey),.real(packet.observedAt.timeIntervalSince1970),.text(String(decoding:json,as:UTF8.self))])
+                        } else {
+                            try db.run("DELETE FROM codex_quota_packets WHERE source_root=? AND file_key=?", [.text(root),.text(fileKey)])
+                        }
+                    }
                     let cursor = try db.prepare("INSERT OR REPLACE INTO scan_progress(file_key,source,stamp) VALUES(?,?,?)")
                     try cursor.bind(.text(fileKey), at: 1)
                     try cursor.bind(.text(source.rawValue), at: 2)
@@ -154,17 +173,29 @@ public final class UsageLedger: @unchecked Sendable {
     }
 
     public func codexQuotaWindows(sourceRoot: URL? = nil) throws -> [CodexQuotaWindow] {
+        if let snapshot = try codexLatestQuota(sourceRoot:sourceRoot) { return snapshot.windows }
+        // Old unscoped ledgers lack event boundaries. Only the diagnostic query
+        // can read their latest unscoped limit. Selected profiles wait for replay.
+        guard sourceRoot == nil else { return [] }
+        return try read {
+            let query = try readDB.statement("""
+                SELECT snapshot FROM codex_quota_windows WHERE source_root='' AND (observed_at,limit_id)=(
+                    SELECT observed_at,limit_id FROM codex_quota_windows WHERE source_root='' ORDER BY observed_at DESC,limit_id LIMIT 1
+                ) ORDER BY slot
+                """)
+            return try decodeQuotaSamples(query)
+        }
+    }
+
+    public func codexLatestQuota(sourceRoot: URL?) throws -> CodexLocalQuotaSnapshot? {
         try read {
             let root = sourceRoot?.resolvingSymlinksInPath().standardizedFileURL.path
             let query = try readDB.statement("""
-                SELECT q.snapshot FROM (
-                    SELECT source_root,limit_id,slot,max(observed_at) AS last_seen
-                    FROM codex_quota_windows \(root == nil ? "" : "WHERE source_root=?") GROUP BY source_root,limit_id,slot
-                ) AS latest JOIN codex_quota_windows q
-                  ON q.source_root=latest.source_root AND q.limit_id=latest.limit_id AND q.slot=latest.slot AND q.observed_at=latest.last_seen
-                ORDER BY q.limit_id,q.slot
-                """, root.map { [.text($0)] } ?? [])
-            return try decodeQuotaSamples(query)
+                SELECT packet FROM codex_quota_packets \(root == nil ? "" : "WHERE source_root=?")
+                ORDER BY observed_at DESC,file_key DESC LIMIT 1
+                """,root.map { [.text($0)] } ?? [])
+            guard try query.next(), let json = query.text(0) else { return nil }
+            return try JSONDecoder().decode(CodexLocalQuotaSnapshot.self,from:Data(json.utf8))
         }
     }
 
@@ -262,7 +293,7 @@ public final class UsageLedger: @unchecked Sendable {
                 if source == .devinCLI || source == .devinDesktop { try rebuildDevin() }
                 if source == .cursor { try db.execute("DELETE FROM cursor_pending") }
                 try LedgerProjection.flush(db)
-                if source == .codex { try db.execute("DELETE FROM codex_quota_windows") }
+                if source == .codex { try db.execute("DELETE FROM codex_quota_windows; DELETE FROM codex_quota_packets") }
             }
         }
     }

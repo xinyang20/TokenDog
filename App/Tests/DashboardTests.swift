@@ -5,11 +5,11 @@ import XCTest
 @testable import TokenDog
 
 final class DashboardTests: XCTestCase {
-    private func database(_ events: [UsageEvent]) throws -> (URL, UsageLedger) {
+    private func database(_ events: [UsageEvent], hosted: Bool = false) throws -> (URL, UsageLedger) {
         let root = FileManager.default.temporaryDirectory.appending(
             path: "TokenDogUITests-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        if !hosted { addTeardownBlock { try? FileManager.default.removeItem(at: root) } }
         let file = root.appending(path: "usage.sqlite")
         let ledger = try UsageLedger(url: file)
         try ledger.upsert(events)
@@ -89,7 +89,7 @@ final class DashboardTests: XCTestCase {
                 project: "/synthetic/Chart", timestamp: now.addingTimeInterval(Double(-i)),
                 reportedTotal: 10)
         }
-        let (url, ledger) = try database(events)
+        let (url, ledger) = try database(events, hosted: true)
         let session = try XCTUnwrap(ledger.session(source: .codex, id: "private-id"))
         XCTAssertEqual(session.totals.events, 10_000)
         XCTAssertFalse(session.displayTitle.contains("private-id"))
@@ -102,13 +102,15 @@ final class DashboardTests: XCTestCase {
         print("TokenDog R2 10,000 requests: two 100-row queries \(start.duration(to:.now))")
         let store = DesktopStore()
         store.selectedSession = SessionSelection(source: .codex, id: "private-id")
-        try await store.useDemonstrationService(TokenDogService(databaseURL: url))
+        let service = try TokenDogService(databaseURL: url)
+        removeFixture(url.deletingLastPathComponent(), after: service)
+        try await store.useDemonstrationService(service)
         let frame = CGRect(x: 0, y: 0, width: 1080, height: 720)
         let host = NSHostingView(rootView: SessionsView(store: store).frame(width: frame.width, height: frame.height))
         let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host
         window.orderBack(nil)
-        defer { window.orderOut(nil) }
+        defer { window.orderOut(nil); window.contentView = nil }
         var table: NSTableView?
         for _ in 0..<40 {
             host.layoutSubtreeIfNeeded()
@@ -136,10 +138,12 @@ final class DashboardTests: XCTestCase {
     }
     @MainActor
     func testDemonstrationScreens() async throws {
-        let (url, _) = try database([])
+        let (url, _) = try database([], hosted: true)
         try DemoMode.populate(at: url)
         let store = DesktopStore()
-        try await store.useDemonstrationService(TokenDogService(databaseURL: url))
+        let service = try TokenDogService(databaseURL: url)
+        removeFixture(url.deletingLastPathComponent(), after: service)
+        try await store.useDemonstrationService(service)
         XCTAssertEqual(store.query.phase, .ready)
         for dark in [false, true] {
             for page in [Page.dashboard, .projects, .sessions, .models] {
@@ -169,6 +173,7 @@ final class DashboardTests: XCTestCase {
                 attachment.lifetime = .keepAlways
                 add(attachment)
                 window.orderOut(nil)
+                window.contentView = nil
             }
         }
     }

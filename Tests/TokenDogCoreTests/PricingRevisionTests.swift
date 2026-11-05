@@ -128,6 +128,61 @@ struct PricingRevisionTests {
     #expect(history.path.hasPrefix(temporary.path + "/"))
     #expect(history.deletingLastPathComponent().lastPathComponent.hasPrefix("TokenDogTestPrices-"))
   }
+
+  @Test func claudeEstimatesRequireTheRecordedRouteAndEnoughCacheInformation() throws {
+    let time = try instant("2026-11-05T12:00:00Z")
+    func quote(_ source: SourceKind, _ provider: String, _ model: String,
+               _ write: Int?, total: Int? = nil) -> MoneyEstimate? {
+      PriceBook.estimate(UsageEvent(
+        id: "synthetic", source: source, sessionID: "s", model: model, provider: provider,
+        timestamp: time, input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: write,
+        reportedTotal: total))
+    }
+    let model = "claude-opus-5-5-medium"
+    let cursor = try #require(quote(.cursor, "cursor", model, 1_000_000))
+    #expect(cursor.amount == 9 && cursor.sourceURL.host == "cursor.com")
+    #expect(PriceBook.rates(model: "cursor/" + model, asOf: time) == PriceBook.rates(model: model, asOf: time, provider: "cursor"))
+    #expect(quote(.devinCLI, "cursor", "cursor/" + model, 1_000_000) == nil)
+    #expect(quote(.cursor, "other", model, 1_000_000) == nil)
+    #expect(quote(.devinCLI, "devin", model, 1_000_000) == nil)
+    #expect(quote(.devinCLI, "devin", model, nil) == nil)
+    #expect(quote(.devinCLI, "devin", model, nil, total: 1_000_001) == nil)
+    #expect(quote(.devinCLI, "devin", model, nil, total: 1_000_000)?.amount == 4)
+    #expect(quote(.devinCLI, "devin", model, 0)?.sourceURL.host == "platform.claude.com")
+    #expect(PriceBook.rates(model: "claude-sonnet-5-5-high", asOf: try instant("2026-10-06T12:00:00Z"), provider: "devin")?.cacheReadPerMillion == Decimal(string: "0.2"))
+    #expect(PriceBook.rates(model: "claude-sonnet-5-5-high", asOf: try instant("2026-10-07T12:00:00Z"), provider: "devin")?.cacheReadPerMillion == Decimal(string: "0.1"))
+  }
+
+  @Test func deepSeekGoUsesItsOwnTariffEvenInsideDSH() throws {
+    let holiday = try instant("2026-10-01T02:00:00Z")
+    func quote(_ model: String, _ provider: String) -> MoneyEstimate? {
+      PriceBook.estimate(UsageEvent(
+        id: "synthetic", source: .dsh, sessionID: "s", model: model, provider: provider,
+        timestamp: holiday, input: 1_000_000, output: 0, cacheRead: 0))
+    }
+    let go = try #require(quote("deepseek-v4.1-flash", "OpenCode-Go"))
+    #expect(go.amount == Decimal(string: "0.3") && go.sourceURL.host == "opencode.ai")
+    let api = try #require(quote("DeepSeek-V4.1-Flash-1017", "deepseek"))
+    #expect(api.amount == Decimal(string: "0.15") && api.sourceURL.host == "api-docs.deepseek.com")
+    #expect(go.isCarriedForward && api.isCarriedForward)
+    #expect(quote("deepseek-v4.1-flash-expires-on-0910", "opencode-go") == nil)
+    #expect(PriceBook.rates(model: "gpt-5.3-codex-spark", asOf: holiday) == nil)
+  }
+
+  @Test func cursorGrokEstimatesOnlyProvenRatesForGroupedObservations() throws {
+    let time = try instant("2026-11-05T12:00:00Z")
+    func quote(_ model: String, input: Int, read: Int, output: Int) -> MoneyEstimate? {
+      PriceBook.estimate(UsageEvent(id: "synthetic", source: .cursor, sessionID: "s",
+        model: model, provider: "cursor", timestamp: time, input: input, output: output,
+        cacheRead: read))
+    }
+    let fast = try #require(quote("grok-4.7-high-fast", input: 200_000, read: 56_000, output: 2_000))
+    #expect(fast.amount == Decimal(string: "0.88"))
+    #expect(quote("grok-4.7-high", input: 200_000, read: 56_001, output: 0) == nil)
+    #expect(quote("cursor-grok-4.6-high-fast", input: 1_000_000, read: 0, output: 0)?.amount == 4)
+    #expect(quote("cursor-grok-4.6-medium", input: 1_000_000, read: 0, output: 0)?.amount == 2)
+    #expect(quote("grok-bot-default", input: 1_000, read: 0, output: 0) == nil)
+  }
 }
 
 final class PackagePriceStoreIsolation: XCTestCase {

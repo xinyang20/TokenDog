@@ -13,6 +13,9 @@ public extension SubscriptionWindowSample {
     static func sourceSamples(_ snapshot: QuotaSnapshot, provider: String, scope: String) -> [Self] {
         let basePlan: SubscriptionPlan
         switch provider {
+        case "cursor.auto":
+            return (snapshot.windowSamples ?? []).filter { [.cursorLegacy, .xSubscription].contains($0.plan) }
+                .map { $0.scopedForHistory(scope, origin: .provider) }
         case "go": basePlan = .openCodeGo
         case "devin": basePlan = .devin
         case "glmCN": basePlan = .glm(provider: .glmCN, reportedPlan: snapshot.plan)
@@ -24,9 +27,10 @@ public extension SubscriptionWindowSample {
         default: return []
         }
         let origin:SubscriptionObservationOrigin = provider == "cursor" ? .manual : .provider
-        // Modern GLM responses identify the meter type and scope. A legacy percent-only snapshot
-        // remains a distinct anonymous series, never a substitute for a typed cap.
-        if [.glmDomestic, .glmStart, .glmInternational].contains(basePlan), let details = snapshot.windowSamples {
+        // Provider-supplied window keys are authoritative, even when two named meters
+        // share a display label. Older archives have no details and use the labels below.
+        if [.glmDomestic, .glmStart, .glmInternational, .openCodeGo, .devin].contains(basePlan),
+           let details = snapshot.windowSamples {
             return details.filter { $0.plan == basePlan }.map { $0.scopedForHistory(scope, origin: origin) }
         }
         var rows = [Self]()
@@ -61,7 +65,7 @@ public extension SubscriptionWindowSample {
         let cycle:SubscriptionCycle = minutes == 300 ? .fiveHours : minutes == 10080 ? .weekly :
             minutes == 1440 ? .daily : minutes == nil ? .unknown : .reported
         return Self(plan:.chatGPT,pool:.plan,scope:scope,windowKey:"\(window.limitID)/\(window.slot)",
-            label:window.label ?? (window.slot == "primary" ? "主要窗口" : "次要窗口"),cycle:cycle,
+            label:window.displayName,cycle:cycle,
             observedAt:window.observedAt,resetsAt:window.resetsAt,durationMinutes:minutes,
             percentUsed:percent,origin:.localLog)
     }

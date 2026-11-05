@@ -13,9 +13,9 @@ struct DashboardView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Theme.spacing) {
+            LazyVStack(alignment: .leading, spacing: Theme.spacing) {
                 HStack(alignment: .center) {
-                    PageHeading(title: "用量总览", subtitle: "本地活动、模型成本与最近会话")
+                    PageHeading(title: "用量总览", subtitle: "按所选时段归集的 token 与 API 等价值")
                     Spacer()
                     Label(store.filter.preset.rawValue, systemImage: "calendar")
                         .font(Theme.label).foregroundStyle(Theme.muted)
@@ -24,47 +24,13 @@ struct DashboardView: View {
                 if query.phase != .ready || query.dashboard == nil {
                     QueryNotice(phase: query.phase, retry: retry)
                 } else if let data = query.dashboard {
-                    LazyVGrid(
-                        columns: Array(repeating: GridItem(.flexible(minimum: 130), spacing: 10), count: 4),
-                        spacing: 10
-                    ) {
-                        MetricTile(
-                            label: "总 Token", value: data.totals.tokenText, icon: "square.3.layers.3d",
-                            detail: "\(data.totals.events.formatted()) 条记录", help: data.totals.tokens.formatted()
-                        ) {
-                            TokenComposition(totals: data.totals, showLegend: false)
-                        }
-                        MetricTile(
-                            label: "API 等价美元",
-                            value: ShortFormat.money(data.totals.usdEvents > 0 ? data.totals.usd : nil),
-                            icon: "dollarsign.circle", detail: "已定价 token 覆盖 \(data.totals.coverage)",
-                            accent: true
-                        ) {
-                            if data.totals.cnyEvents > 0 {
-                                Text("另有 \(ShortFormat.money(data.totals.cny, currency: "CNY"))").font(Theme.small)
-                            }
-                        }
-                        MetricTile(
-                            label: "会话数", value: ShortFormat.tokens(data.sessionCount),
-                            icon: "bubble.left.and.bubble.right",
-                            detail: "\(data.projectCount.formatted()) 个活跃项目", help: data.sessionCount.formatted()
-                        ) { EmptyView() }
-                        MetricTile(
-                            label: "输出速度中位数", value: ShortFormat.speed(data.medianSpeed),
-                            icon: "waveform.path.ecg",
-                            detail: "首 token 中位数 \(ShortFormat.latency(data.medianFirstTokenMS))"
-                        ) { EmptyView() }
-                    }
+                    UsageSummaryBanner(data: data)
                     Card {
                         VStack(alignment: .leading, spacing: 13) {
                             HStack {
-                                SectionHeading(title: "用量墙", detail: "过去 365 天的活动")
+                                SectionHeading(title: "用量墙", detail: "过去 365 天 · \(query.daily.count.formatted()) 天有用量记录")
                                 Spacer()
-                                Picker("指标", selection: $dollars) {
-                                    Text("Token").tag(false)
-                                    Text("美元").tag(true)
-                                }
-                                .labelsHidden().pickerStyle(.segmented).fixedSize()
+                                SegmentStrip(options: [false, true], value: $dollars) { $0 ? "美元" : "Token" }
                             }
                             ActivityWall(
                                 data: query.daily, dollars: dollars, selected: store.filter.focusedDate?.start
@@ -79,15 +45,9 @@ struct DashboardView: View {
                             HStack {
                                 SectionHeading(title: "用量趋势", detail: "按\(store.filter.bucket.rawValue)汇总")
                                 Spacer()
-                                Picker("堆叠", selection: $query.stackBy) {
-                                    Text("工具").tag(LedgerDimension.source)
-                                    Text("模型").tag(LedgerDimension.model)
-                                }
-                                .labelsHidden().pickerStyle(.segmented).fixedSize()
+                                SegmentStrip(options: [LedgerDimension.source, .model], value: $query.stackBy) { $0 == .source ? "工具" : "模型" }
                                 .onChange(of: query.stackBy) { _, _ in retry() }
-                                Picker("粒度", selection: $store.filter.bucket) {
-                                    ForEach(Bucket.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                                }.labelsHidden().pickerStyle(.segmented).fixedSize()
+                                SegmentStrip(options: Bucket.allCases, value: $store.filter.bucket) { $0.rawValue }
                             }
                             StackedTrend(
                                 points: query.stacks, bucket: store.filter.bucket, by: query.stackBy,
@@ -155,25 +115,6 @@ struct DashboardView: View {
     }
     private func retry() {
         Task { await store.retryReport() }
-    }
-}
-
-struct MetricTile<Footer: View>: View {
-    let label: String, value: String, icon: String, detail: String
-    var help: String = ""
-    var accent = false
-    @ViewBuilder var footer: () -> Footer
-    var body: some View {
-        Card {
-            VStack(alignment: .leading, spacing: 8) {
-                Label(label, systemImage: icon).font(Theme.small.weight(.medium)).foregroundStyle(
-                    Theme.muted)
-                Text(value).font(Theme.bigNumber).foregroundStyle(accent ? Theme.accent : Theme.ink)
-                    .lineLimit(1).minimumScaleFactor(0.55).help(help.isEmpty ? value : help)
-                Text(detail).font(Theme.small).foregroundStyle(Theme.muted).lineLimit(1)
-                footer()
-            }.frame(maxWidth: .infinity, minHeight: 86, maxHeight: 86, alignment: .topLeading)
-        }
     }
 }
 
@@ -252,5 +193,74 @@ private struct DistributionCard: View {
         case .model: ShortFormat.model(row.displayName)
         case .provider: row.displayName
         }
+    }
+}
+
+private struct UsageSummaryBanner: View {
+    let data: LedgerDashboard
+    @State private var showsSpeed = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .center, spacing: 20) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Label("总 Token", systemImage: "waveform.path.ecg").font(Theme.label.weight(.semibold)).foregroundStyle(Theme.mint)
+                    Text(data.totals.tokenText).font(.system(size: 43, weight: .bold, design: .rounded))
+                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(.white)
+                        .help(data.totals.tokens.formatted())
+                }
+                Spacer(minLength: 8)
+                if data.series.contains(where: { $0.totals.known > 0 }) {
+                    VStack(alignment: .trailing, spacing: 4) {
+                        Chart(data.series.indices, id: \.self) { index in
+                            let p = data.series[index]
+                            if p.totals.known > 0 {
+                                AreaMark(x: .value("时间", p.date), y: .value("Token", p.totals.tokens))
+                                    .foregroundStyle(LinearGradient(colors: [Theme.mint.opacity(0.23), .clear], startPoint: .top, endPoint: .bottom))
+                                LineMark(x: .value("时间", p.date), y: .value("Token", p.totals.tokens))
+                                    .foregroundStyle(Theme.mint).lineStyle(.init(lineWidth: 2))
+                            }
+                        }.chartXAxis(.hidden).chartYAxis(.hidden).frame(maxWidth: 230).frame(height: 42)
+                        Text("\(data.totals.events.formatted()) 条用量记录").font(Theme.small).foregroundStyle(.white.opacity(0.82))
+                    }
+                }
+            }
+            Rectangle().fill(.white.opacity(0.17)).frame(height: 1)
+            HStack(spacing: 14) {
+                fact("API 等价美元", ShortFormat.money(data.totals.usdEvents > 0 ? data.totals.usd : nil),
+                     detail: "已定价覆盖 " + data.totals.coverage + (data.totals.cnyEvents > 0 ? " · 另有 " + ShortFormat.money(data.totals.cny, currency: "CNY") : ""))
+                fact("会话", ShortFormat.tokens(data.sessionCount), detail: "\(data.projectCount.formatted()) 个活跃项目", help: data.sessionCount.formatted())
+                Button { showsSpeed.toggle() } label: {
+                    fact("输出速度中位数 ›", ShortFormat.speed(data.medianSpeed), detail: "首 token " + ShortFormat.latency(data.medianFirstTokenMS))
+                }.buttonStyle(.plain)
+                    .help("查看所选时段的加权速度、TPM 和计时覆盖")
+                    .popover(isPresented: $showsSpeed) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            SectionHeading(title: "所选时段速度", detail: "按当前日期、工具、项目、模型与渠道筛选")
+                            speedMetric("加权输出速度", value: ShortFormat.speed(data.totals.speed))
+                            speedMetric("总消耗 · 按请求时长", value: data.totals.tpm.map { $0.formatted(.number.precision(.fractionLength(0))) + " TPM" } ?? "—")
+                            speedMetric("首 token 中位数", value: ShortFormat.latency(data.medianFirstTokenMS))
+                            Text("可计算输出速度的记录 \(data.totals.speedSamples) / \(data.totals.events)")
+                                .font(Theme.small).foregroundStyle(Theme.muted)
+                        }.padding(Theme.padding).frame(minWidth: 315).background(Theme.surface)
+                    }
+            }
+        }.padding(.horizontal, 22).padding(.vertical, 17)
+            .background(LinearGradient(colors: [Theme.heroStart, Theme.heroEnd], startPoint: .topLeading, endPoint: .bottomTrailing),
+                        in: RoundedRectangle(cornerRadius: Theme.radius))
+    }
+    private func speedMetric(_ label: String, value: String) -> some View {
+        HStack(spacing: 12) {
+            Text(label).foregroundStyle(Theme.muted)
+            Spacer(minLength: 8)
+            Text(value).monospacedDigit().foregroundStyle(Theme.ink)
+        }.accessibilityElement(children: .combine)
+    }
+    private func fact(_ title: String, _ value: String, detail: String, help: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(Theme.small).foregroundStyle(.white.opacity(0.83))
+            Text(value).font(.system(size: 21, weight: .semibold, design: .rounded)).monospacedDigit().lineLimit(1)
+                .minimumScaleFactor(0.65).foregroundStyle(.white).help(help ?? value)
+            Text(detail).font(Theme.small).foregroundStyle(.white.opacity(0.78)).lineLimit(1).help(detail)
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }

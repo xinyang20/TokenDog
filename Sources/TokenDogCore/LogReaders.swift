@@ -26,15 +26,20 @@ public enum LogReaders {
     }
 
     public static func readWithMetadata(_ url: URL, source: SourceKind) throws -> (events:[UsageEvent], quotas:[CodexQuotaWindow], sessions:[SessionMetadata]) {
-        try autoreleasepool { try decodeFile(url, source:source) }
+        let result = try autoreleasepool { try decodeFile(url, source:source) }
+        return (result.events,result.quotas,result.sessions)
     }
 
-    static func readCodexWindows(_ url: URL, quotasOnly: Bool) throws -> (events: [UsageEvent], quotas: [CodexQuotaWindow]) {
+    static func readCodexWindows(_ url: URL, quotasOnly: Bool) throws -> (events: [UsageEvent], quotas: [CodexQuotaWindow], latestQuota:CodexLocalQuotaSnapshot?, activity:HarnessActivity?) {
         let result = try autoreleasepool { try decodeFile(url, source: .codex, history: true, quotasOnly: quotasOnly) }
-        return (result.events, result.quotas)
+        return (result.events, result.quotas, result.latestQuota, result.activity)
+    }
+    static func readDSH(_ url: URL) throws -> (events: [UsageEvent], sessions: [SessionMetadata], activity: HarnessActivity?) {
+        let result = try autoreleasepool { try decodeFile(url, source: .dsh) }
+        return (result.events, result.sessions, result.activity)
     }
 
-    private static func decodeFile(_ url: URL, source: SourceKind, history: Bool = false, quotasOnly: Bool = false) throws -> (events:[UsageEvent], quotas:[CodexQuotaWindow], sessions:[SessionMetadata]) {
+    private static func decodeFile(_ url: URL, source: SourceKind, history: Bool = false, quotasOnly: Bool = false) throws -> (events:[UsageEvent], quotas:[CodexQuotaWindow], sessions:[SessionMetadata], latestQuota:CodexLocalQuotaSnapshot?, activity:HarnessActivity?) {
         guard source == .codex || source == .dsh else { throw ImportError.incompatibleFormat }
         var codex = CodexLog(quotasOnly: quotasOnly)
         var dsh = DSHLog()
@@ -48,8 +53,8 @@ public enum LogReaders {
             rows += 1
             if source == .codex { codex.consume(row) } else { dsh.consume(row) }
         }
-        if rows == 0 { return ([], [], []) }
-        if source == .codex { return (try codex.finish(), history ? codex.quotaHistory : codex.quotas, []) }
-        return (try dsh.finish(), [], dsh.metadata())
+        if rows == 0 { return ([], [], [], nil, nil) }
+        if source == .codex { return (try codex.finish(), history ? codex.quotaHistory : codex.quotas, [], codex.latestQuotaPacket, codex.activity) }
+        return (try dsh.finish(), [], dsh.metadata(), nil, dsh.activity)
     }
 }

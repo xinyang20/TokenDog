@@ -35,7 +35,10 @@ struct CursorPreference: Codable {
     @Published private(set) var cursorPreference: CursorPreference?
     @Published private(set) var queryService: TokenDogService?
     @Published var islandEnabled: Bool {
-        didSet { DemoMode.defaults.set(islandEnabled, forKey: "islandEnabled") }
+        didSet {
+            DemoMode.defaults.set(islandEnabled, forKey: "islandEnabled")
+            scans.observeHarnesses(islandEnabled)
+        }
     }
     let query: ViewQueries
     let scans = ScanCoordinator()
@@ -52,6 +55,7 @@ struct CursorPreference: Codable {
         query = ViewQueries(demonstrationPhase: demonstrationPhase)
         let defaults = DemoMode.defaults
         islandEnabled = defaults.bool(forKey: "islandEnabled")
+        scans.observeHarnesses(islandEnabled)
         cursorUserDirectory = defaults.string(forKey: "cursorUserDirectory").map { URL(fileURLWithPath: $0) }
         if let data = defaults.data(forKey: "cursorPreference") { cursorPreference = try? JSONDecoder().decode(CursorPreference.self, from: data) }
         scans.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &links)
@@ -115,8 +119,8 @@ struct CursorPreference: Codable {
             let root = paths[.codex]
             QuotaCenter.shared.activateCodexRoot(root)
             if let root {
-                let windows = try await service.codexQuotaWindows(sourceRoot: root)
-                if paths[.codex] == root { QuotaCenter.shared.updateLocalCodex(windows) }
+                let packet = try await service.codexLatestQuota(sourceRoot: root)
+                if paths[.codex] == root { QuotaCenter.shared.updateLocalPacket(packet) }
             }
         }
         revision += 1

@@ -10,6 +10,10 @@ private struct Login: Codable {
 struct QuotaProblem: Equatable {
     let label: String
     let action: String
+    init(_ label: String, _ action: String) {
+        self.label = label
+        self.action = action
+    }
 
     init(_ error: Error) {
         if let failure = error as? QuotaFailure {
@@ -74,7 +78,18 @@ final class QuotaCenter: ObservableObject {
         (ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil ? .empty : nil))
     let demoState: DemoMode.State?
     @Published private(set) var snapshots: [String: QuotaSnapshot] = [:]
-    @Published private(set) var codexWindows: [CodexQuotaWindow] = []
+    @Published private(set) var localCodex: CodexLocalQuotaSnapshot?
+    @Published private(set) var liveCodex: CodexLiveQuotaResult?
+    @Published private(set) var cursorReading: CursorQuotaReading?
+    @Published var showsManualCursor = false
+    @Published private(set) var desktopProblems: [String: QuotaProblem] = [:]
+    @Published private(set) var desktopRefreshing: Set<String> = []
+    @Published private(set) var desktopEnabled: Set<String> = ["codex", "cursor"]
+    private var desktopTasks: [String: Task<Void, Never>] = [:]
+    private var desktopGenerations: [String: UUID] = [:]
+    private let cursorClient = CursorQuotaClient()
+    private var codexLiveScope = UUID().uuidString
+    var codexWindows: [CodexQuotaWindow] { liveCodex?.windows ?? localCodex?.windows ?? [] }
     @Published private(set) var windowHistory: [SubscriptionWindowRecord] = []
     @Published private(set) var historyError: String?
     @Published private(set) var historyLoading = false
@@ -93,6 +108,7 @@ final class QuotaCenter: ObservableObject {
     private var retryAfter: [QuotaProvider: Date] = [:]
     private var scopes: [String: String]
     private var timer: Task<Void, Never>?
+    private var resetTask: Task<Void, Never>?
     private var started = false
     private let folder: URL
     private let usesDiskHistory: Bool
@@ -132,42 +148,45 @@ final class QuotaCenter: ObservableObject {
         pinned = defaults.string(forKey: "quota.pinned") ?? ""
         minutes = defaults.object(forKey: "quota.interval") as? Int ?? 5
         scopes = defaults.dictionary(forKey: "quota.scopes") as? [String: String] ?? [:]
+        desktopEnabled.subtract(defaults.stringArray(forKey: "quota.disabledDesktopSources") ?? [])
         manualScopes = defaults.dictionary(forKey:"quota.manualWindowScopes") as? [String:String] ?? [:]
         enabled = Set(QuotaProvider.allCases.filter { UserDefaults.standard.bool(forKey: "quota.enabled." + $0.rawValue) })
         for (key, scope) in scopes {
+            if key == "cursor.auto" || key == "codex.rpc" { continue }
             let url = folder.appending(path: scope + ".json")
             if let data = try? Data(contentsOf: url), let snap = try? JSONDecoder().decode(QuotaSnapshot.self, from: data) { snapshots[key] = snap }
         }
     }
 
     var summary: String {
-        let all = QuotaProvider.allCases.filter { enabled.contains($0) }.map(\.rawValue) + ["cursor", "codex"]
-        let keys = pinned.isEmpty ? all : [pinned]
-        for key in keys {
-            if key == "codex", let row = codexWindows.first(where: { $0.usedPercent != nil }), let used = row.usedPercent {
-                return "Codex · \((100-used).formatted())% 剩余 · \(row.observedAt.formatted(date: .abbreviated, time: .shortened))"
-            }
-            guard let snap = snapshots[key], let item = snap.metrics.first else { continue }
-            let label = QuotaProvider(rawValue: key)?.label ?? "Cursor"
-            let amount = item.unit == "%" ? (100 - item.value).formatted() + "% 剩余" : item.value.formatted() + " " + item.unit
-            return "\(label) · \(item.label) \(amount) · \(snap.observedAt.formatted(date: .abbreviated, time: .shortened))"
-        }
-        return "尚无额度快照"
+        guard let first = favorites.first else { return "尚无额度快照" }
+        return first.label + " · " + first.value
     }
 
-    func updateLocalCodex(_ windows: [CodexQuotaWindow]) { codexWindows = windows }
+    func updateLocalCodex(_ windows: [CodexQuotaWindow]) {
+        localCodex = windows.map(\.observedAt).max().map { .init(observedAt: $0, windows: windows) }
+    }
+    func updateLocalPacket(_ packet: CodexLocalQuotaSnapshot?) {
+        guard localCodex != packet else { return }
+        localCodex = packet
+        scheduleResetDisplay()
+    }
 
     func activateCodexRoot(_ sourceRoot:URL?) {
         let selected = sourceRoot?.standardizedFileURL.path
         guard selected != activeCodexRoot else { return }
         activeCodexRoot = selected
         activeCodexScope = selected.map { "local-unverified:" + manualScope("codex-local:" + $0) }
-        codexWindows = []
+        cancelDesktop("codex")
+        localCodex = nil
+        liveCodex = nil
+        codexLiveScope = selected.map { "rpc-unverified:" + manualScope("codex-rpc:" + $0) } ?? UUID().uuidString
         codexHistoryTask?.cancel()
         codexHistoryTask = nil
         lastImportedCodex = []
         localCodexRecords = []
         publishHistory()
+        if started && minutes > 0 { refreshDesktop("codex") }
     }
 
     func includeCodexHistory(_ windows:[CodexQuotaWindow],sourceRoot:URL?) {
@@ -211,7 +230,10 @@ final class QuotaCenter: ObservableObject {
     }
 
     private var visibleScopes: Set<String> {
-        var visible = Set(scopes.values).union(manualScopes.filter { !$0.key.hasPrefix("codex-local:") }.values)
+        var visible = Set(scopes.filter { $0.key != "cursor.auto" }.values)
+            .union(manualScopes.filter { !$0.key.hasPrefix("codex-local:") && !$0.key.hasPrefix("codex-rpc:") }.values)
+        if activeCodexRoot != nil || liveCodex != nil { visible.insert(codexLiveScope) }
+        if let scope = cursorReading?.scope { visible.insert(scope) }
         if demoState != nil { visible.insert("demo") }
         return visible
     }
@@ -219,7 +241,10 @@ final class QuotaCenter: ObservableObject {
     private func publishHistory() {
         let selected = visibleScopes
         archivedRecords.removeAll { !selected.contains($0.scope) || $0.scope.hasPrefix("local-unverified:") }
-        windowHistory = (archivedRecords + localCodexRecords).sorted { ($0.latest.observedAt,$0.id) > ($1.latest.observedAt,$1.id) }
+        let liveRows = SubscriptionWindowRecord.group(liveCodex?.snapshot.windowSamples?.map { $0.scopedForHistory(codexLiveScope, origin: .codexRPC) } ?? [])
+        let liveIDs = Set(liveRows.map(\.id))
+        windowHistory = (archivedRecords.filter { !liveIDs.contains($0.id) } + localCodexRecords + liveRows)
+            .sorted { ($0.latest.observedAt,$0.id) > ($1.latest.observedAt,$1.id) }
     }
 
     private func queueHistory(_ samples:[SubscriptionWindowSample]) {
@@ -271,6 +296,7 @@ final class QuotaCenter: ObservableObject {
         guard !started, demoState == nil else { return }
         started = true
         schedule()
+        scheduleResetDisplay()
         if minutes > 0 { refreshAll() }
     }
 
@@ -327,7 +353,10 @@ final class QuotaCenter: ObservableObject {
         status[provider] = "凭据已移除"
     }
 
-    func refreshAll() { for provider in enabled { refresh(provider) } }
+    func refreshAll() {
+        for provider in enabled { refresh(provider) }
+        for key in desktopEnabled { refreshDesktop(key) }
+    }
     func refresh(_ provider: QuotaProvider) {
         guard demoState == nil, enabled.contains(provider), tasks[provider] == nil else { return }
         if let earliest = retryAfter[provider], earliest > .now { return }
@@ -368,6 +397,7 @@ final class QuotaCenter: ObservableObject {
         let samples = SubscriptionWindowSample.sourceSamples(stored,provider:"cursor",scope:scope)
         if usesDiskHistory { try await historyArchive.add(samples) }
         try keep(stored,key:"cursor",scopeOverride:scope,historyAlreadySaved:usesDiskHistory)
+        showsManualCursor = true
     }
 
     func keepVisibleWindow(_ sample:SubscriptionWindowSample,newScope:Bool = false) async throws {
@@ -420,5 +450,183 @@ final class QuotaCenter: ObservableObject {
         if demoState == nil { defaults.set(scopes, forKey: "quota.scopes") }
         if isLatest { snapshots[key] = snapshot }
         queueHistory(samples)
+        scheduleResetDisplay()
+    }
+}
+
+extension QuotaCenter {
+    func setDesktopEnabled(_ key: String, _ value: Bool) {
+        guard demoState == nil, ["codex", "cursor"].contains(key) else { return }
+        if value {
+            desktopEnabled.insert(key)
+            refreshDesktop(key)
+        } else {
+            desktopEnabled.remove(key)
+            cancelDesktop(key)
+            if key == "codex" { liveCodex = nil }
+            else { cursorReading = nil }
+            publishHistory()
+        }
+        defaults.set(["codex","cursor"].filter { !desktopEnabled.contains($0) }, forKey: "quota.disabledDesktopSources")
+    }
+
+    private func cancelDesktop(_ key: String) {
+        desktopTasks.removeValue(forKey: key)?.cancel()
+        desktopGenerations.removeValue(forKey: key)
+        desktopRefreshing.remove(key)
+        desktopProblems.removeValue(forKey: key)
+    }
+
+    func refreshDesktop(_ key: String) {
+        guard demoState == nil, desktopEnabled.contains(key), desktopTasks[key] == nil else { return }
+        var home: URL?
+        if key == "codex" {
+            guard let path = activeCodexRoot else { return }
+            let root = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+            let standard = SourceLocator.defaults().first { $0.kind == .codex }?.url.resolvingSymlinksInPath()
+            // An imported rollout or sessions directory does not select a login profile.
+            guard root.standardizedFileURL.path == standard?.standardizedFileURL.path || (root.lastPathComponent == ".codex" && FileManager.default.fileExists(atPath: root.appending(path: "config.toml").path)) else { return }
+            home = root
+        }
+        let request = UUID()
+        desktopGenerations[key] = request
+        desktopRefreshing.insert(key)
+        desktopTasks[key] = Task {
+            defer {
+                if desktopGenerations[key] == request {
+                    desktopTasks[key] = nil
+                    desktopRefreshing.remove(key)
+                }
+            }
+            do {
+                if key == "codex" {
+                    let result = try await CodexLiveQuota.fetch(codexHome: home)
+                    guard desktopGenerations[key] == request, !Task.isCancelled else { return }
+                    acceptCodex(result)
+                } else {
+                    let result = try await cursorClient.fetch()
+                    guard desktopGenerations[key] == request, !Task.isCancelled else { return }
+                    try acceptCursor(result)
+                }
+            } catch {
+                guard desktopGenerations[key] == request, !Task.isCancelled else { return }
+                rejectDesktop(key, error: error)
+            }
+        }
+    }
+
+    func acceptCodex(_ result: CodexLiveQuotaResult) {
+        // The RPC has no account identifier. Publish the complete response as one observation.
+        liveCodex = result
+        desktopProblems.removeValue(forKey: "codex")
+        queueHistory((result.snapshot.windowSamples ?? []).map { $0.scopedForHistory(codexLiveScope, origin: .codexRPC) })
+        publishHistory()
+        scheduleResetDisplay()
+    }
+
+    func acceptCursor(_ result: CursorQuotaReading) throws {
+        cursorReading = result
+        desktopProblems.removeValue(forKey: "cursor")
+        try keep(result.snapshot, key: "cursor.auto", scopeOverride: result.scope)
+        publishHistory()
+    }
+
+    func rejectDesktop(_ key: String, error: Error) {
+        if let failed = error as? CursorQuotaFailure {
+            if let scope = failed.scope, failed.issue.canRetainLast, scope == scopes["cursor.auto"] {
+                if cursorReading?.scope != scope {
+                    let file = folder.appending(path: scope + ".json")
+                    let previous = snapshots["cursor.auto"] ?? (try? JSONDecoder().decode(QuotaSnapshot.self, from: Data(contentsOf: file)))
+                    cursorReading = previous.map { CursorQuotaReading(snapshot: $0, scope: scope) }
+                    if let previous { snapshots["cursor.auto"] = previous }
+                    scheduleResetDisplay()
+                }
+            } else {
+                cursorReading = nil
+            }
+            desktopProblems[key] = QuotaProblem(failed.issue.label, failed.issue.guidance)
+        } else if let failed = error as? CodexRPCFailure {
+            if failed == .notLoggedIn {
+                liveCodex = nil
+                if let path = activeCodexRoot {
+                    let scope = UUID().uuidString
+                    selectManualScope(scope, for: "codex-rpc:" + path)
+                    codexLiveScope = "rpc-unverified:" + scope
+                }
+            }
+            desktopProblems[key] = QuotaProblem("Codex 读取失败", failed.errorDescription ?? "请重新读取。")
+        } else {
+            desktopProblems[key] = QuotaProblem(error)
+        }
+        publishHistory()
+    }
+
+    func displayedSnapshot(_ key: String) -> QuotaSnapshot? {
+        if key == "codex" { return liveCodex?.snapshot }
+        if key == "cursor" {
+            if showsManualCursor || !desktopEnabled.contains(key) { return snapshots[key] }
+            return cursorReading?.snapshot ?? (demoState != nil && desktopProblems[key] == nil ? snapshots[key] : nil)
+        }
+        return snapshots[key]
+    }
+
+    func currentSource(_ key: String) -> String? {
+        if key == "codex" {
+            if liveCodex != nil { return "Codex app-server" }
+            return localCodex == nil ? nil : "本地会话日志"
+        }
+        if key == "cursor" {
+            if !showsManualCursor, desktopEnabled.contains(key), cursorReading != nil { return "Cursor 官方读数" }
+            return displayedSnapshot(key) == nil ? nil : "手动录入"
+        }
+        return nil
+    }
+
+    // Refresh display at the first reset, including when only the menu bar or island is visible.
+    // This timer does not issue requests or change the configured polling interval.
+    private func scheduleResetDisplay() {
+        guard started else { return }
+        resetTask?.cancel()
+        let now = Date.now
+        let ends = snapshots.values.flatMap { $0.metrics.compactMap(\.reset) + ($0.windowSamples ?? []).compactMap(\.resetsAt) }
+            + codexWindows.compactMap(\.resetsAt)
+        guard let next = ends.filter({ $0 > now }).min() else { return }
+        resetTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(next.timeIntervalSince(now))) } catch { return }
+            self?.objectWillChange.send()
+            self?.scheduleResetDisplay()
+        }
+    }
+
+    func isCurrentObservation(_ record: SubscriptionWindowRecord) -> Bool {
+        func matches(_ samples: [SubscriptionWindowSample]) -> Bool {
+            samples.contains {
+                $0.plan == record.plan && $0.pool == record.pool && $0.windowKey == record.windowKey
+                    && $0.resetsAt == record.latest.resetsAt
+                    && ($0.resetsAt != nil || $0.observedAt == record.latest.observedAt)
+            }
+        }
+        if record.scope == activeCodexScope {
+            guard liveCodex == nil else { return false }
+            return matches(codexWindows.compactMap { SubscriptionWindowSample.codex($0, scope: record.scope) })
+        }
+        if record.scope == codexLiveScope {
+            return record.latest.observedAt == liveCodex?.snapshot.observedAt && matches(liveCodex?.snapshot.windowSamples ?? [])
+        }
+        if record.scope == scopes["cursor.auto"] {
+            return matches(cursorReading?.snapshot.windowSamples ?? [])
+        }
+        for (key, scope) in scopes where scope == record.scope {
+            if record.latest.origin == .manual && record.windowKey.hasPrefix("manual/") { return true }
+            if key == "cursor", cursorReading != nil { return false }
+            guard let snapshot = snapshots[key] else { return false }
+            return matches(SubscriptionWindowSample.sourceSamples(snapshot, provider: key, scope: scope))
+        }
+        return true
+    }
+
+    func confirmsCurrentWindow(_ record: SubscriptionWindowRecord) -> Bool {
+        guard record.latest.origin != .manual, isCurrentObservation(record) else { return false }
+        return record.scope == activeCodexScope || record.scope == codexLiveScope || scopes.values.contains(record.scope)
     }
 }

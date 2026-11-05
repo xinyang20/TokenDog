@@ -73,7 +73,7 @@ import XCTest
         let rows = SubscriptionWindowRecord.group(samples)
         XCTAssertEqual(rows.count, 9)
         let dir = FileManager.default.temporaryDirectory.appending(path: "TokenDogWindowView-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: dir) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
         let file = dir.appending(path: "example.sqlite")
         let ledger = try UsageLedger(url: file)
         try ledger.upsert([
@@ -124,7 +124,7 @@ import XCTest
 
     func testSwitchingCodexRootReplacesVisibleQuotaHistory() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "TokenDogWindowRoots-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
         let service = try TokenDogService(databaseURL: folder.appending(path: "example.sqlite"))
         func source(_ name: String, percent: Int) throws -> URL {
             let root = folder.appending(path: name)
@@ -149,7 +149,7 @@ import XCTest
             backing: .buffered, defer: false)
         window.contentView = host
         window.orderBack(nil)
-        defer { window.orderOut(nil) }
+        defer { window.orderOut(nil); window.contentView = nil }
         func awaitPercentage(_ expected: Double) async throws {
             for _ in 0..<70 {
                 if center.windowHistory.map(\.latest.percentUsed) == [expected] { return }
@@ -183,7 +183,7 @@ import XCTest
         let start = now.addingTimeInterval(-3_600)
         let end = now.addingTimeInterval(3_600)
         let dir = FileManager.default.temporaryDirectory.appending(path: "TokenDogWindowMCP-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: dir) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
         let file = dir.appending(path: "example.sqlite")
         let ledger = try UsageLedger(url: file)
         try ledger.upsert([
@@ -214,7 +214,7 @@ import XCTest
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
         window.orderBack(nil)
-        defer { window.orderOut(nil) }
+        defer { window.orderOut(nil); window.contentView = nil }
         try await Task.sleep(for: .milliseconds(350))
         try attach(host, name: name, requiredText: requiredText)
     }

@@ -261,11 +261,13 @@ extension UsageLedger {
     let slices = Slices(filter)
     let field = dim(dimension)
     let display = dimension == .project ? "min(display_name)" : field
+    // Each group reads its winning model below. Compute the ranking once for
+    // the entire selection, including the deterministic tie break.
     let q = try readDB.statement(
       """
       WITH data AS (\(slices.sql)), model_weights AS (
           SELECT \(field) AS grp,model_key AS candidate,SUM(tokens) AS weight FROM data GROUP BY grp,candidate
-      ), ranked AS (
+      ), ranked AS MATERIALIZED (
           SELECT grp,candidate,row_number() OVER(PARTITION BY grp ORDER BY weight DESC,candidate) AS rank FROM model_weights
       )
       SELECT \(field) AS grp,\(display),count(DISTINCT source||':'||session_id),max(last_at),

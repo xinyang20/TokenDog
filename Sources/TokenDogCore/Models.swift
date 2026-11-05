@@ -75,7 +75,7 @@ public struct UsageEvent: Identifiable, Codable, Equatable, Sendable {
         switch (source, provider?.lowercased()) {
         case (.zcode, "account:bigmodel-individual-coding-plan"): "GLM 国内 Coding Plan"
         case (.zcode, "account:bigmodel-start-plan"): "GLM 国内 Start Plan"
-        case (.openCode, "opencode-go"): "OpenCode Go"
+        case (.openCode, "opencode-go"), (.dsh, "opencode-go"): "OpenCode Go"
         case (.openCode, "zai-coding-plan"): "GLM 国际 Coding Plan"
         case (.openCode, "zhipuai-coding-plan"): "GLM 国内 Coding Plan"
         case (.openCode, "deepseek"), (.dsh, "deepseek"): "DeepSeek API"
@@ -96,6 +96,11 @@ public struct LocalSource: Identifiable, Equatable, Sendable {
 }
 
 public struct ScanReport: Sendable {
+    public internal(set) var activity: [String: HarnessActivity] = [:]
+    mutating func observed(_ sample: HarnessActivity) {
+        if let old = activity[sample.sessionID], old.observedAt > sample.observedAt { return }
+        activity[sample.sessionID] = sample
+    }
     public var filesRead = 0
     public var filesSkipped = 0
     public var imported = 0

@@ -75,9 +75,11 @@ public enum QuotaDecoder {
         }
         var plan: String?, available: Bool?
         var details = [SubscriptionWindowSample]()
+        var confirmedEmpty = false
         switch provider {
         case .deepSeek:
             guard let rows = body["balance_infos"] as? [LogFields] else { throw QuotaFailure.invalidFormat }
+            confirmedEmpty = rows.isEmpty
             available = body["is_available"] as? Bool
             for row in rows {
                 guard let currency = row.string("currency") else { continue }
@@ -86,24 +88,43 @@ public enum QuotaDecoder {
                 record("充值余额", row["topped_up_balance"], currency)
             }
         case .go:
-            guard let usage = body.field("usage"),
-                  ["rolling","weekly","monthly"].contains(where: { usage[$0] != nil }) else { throw QuotaFailure.invalidFormat }
-            for (key, label) in [("rolling","5 小时"),("weekly","本周"),("monthly","本月")] {
-                if let row = usage.field(key) { record(label, row["percent"], "%", row["resetsAt"]) }
+            guard let usage = body.field("usage") else { throw QuotaFailure.invalidFormat }
+            confirmedEmpty = usage.isEmpty || usage.values.allSatisfy { $0 is NSNull }
+            let labels = ["rolling":"5 小时","weekly":"本周","monthly":"本月"]
+            let usual: [String: SubscriptionCycle] = ["rolling": .fiveHours, "weekly": .weekly, "monthly": .monthly]
+            let keys = ["rolling","weekly","monthly"] + usage.keys.filter { labels[$0] == nil }.sorted()
+            for key in keys {
+                guard let row = usage.field(key), let p = number(row["percent"]), (0...100).contains(p) else { continue }
+                let start = reset(row["startsAt"])
+                let end = reset(row["resetsAt"])
+                let measuredMinutes = start.flatMap { start in end.flatMap { Int(exactly: $0.timeIntervalSince(start) / 60) } }
+                let minutes = (row.count("windowMinutes") ?? measuredMinutes).flatMap { (1...527_040).contains($0) ? $0 : nil }
+                let hasDuration = row["windowMinutes"] != nil || measuredMinutes != nil
+                let cycle: SubscriptionCycle = switch key {
+                case "rolling" where !hasDuration || minutes == 300: .fiveHours
+                // A calendar week or month may include a daylight saving transition.
+                case "weekly" where !hasDuration || (10_020...10_140).contains(minutes ?? 0): .weekly
+                case "monthly" where !hasDuration || (40_260...44_700).contains(minutes ?? 0): .monthly
+                default: cycleForMinutes(minutes)
+                }
+                let changed = usual[key].map { $0 != cycle } ?? false
+                let label = row.string("name") ?? (changed ? minutes.map { "\($0) 分钟" } ?? key : labels[key] ?? key)
+                metrics.append(QuotaMetric(label, p, "%", end))
+                details.append(.init(plan:.openCodeGo,pool:.plan,scope:"",windowKey:key == "rolling" && cycle == .fiveHours ? "fiveHours" : key,
+                                     label:label,cycle:cycle,observedAt:time,startsAt:start,
+                                     resetsAt:end,durationMinutes:minutes,percentUsed:p))
             }
         case .devin:
-            if body["has_quota_allocation"] as? Bool != false {
-                for (key, label) in [("daily","本日"),("weekly","本周")] where body["hide_\(key)_quota"] as? Bool != true {
-                    if let value = number(body["\(key)_percentage"]) {
-                        record(label, value > 0 && value < 1 ? 100 * value : value, "%", body["\(key)_reset_at"])
-                    }
-                }
+            (details, confirmedEmpty) = devinWindows(body, at: time)
+            metrics = details.compactMap { sample in
+                sample.percentUsed.map { QuotaMetric(sample.label, $0, "%", sample.resetsAt) }
             }
             let balance = number(body["overage_balance"]) ?? number(body["overage_balance_cents"]).map { $0 / 100 }
             record("额外余额", balance, "USD")
             plan = body.string("plan_name")
         case .glmCN, .glmGlobal:
             guard let payload = body.field("data"), let rows = payload["limits"] as? [LogFields] else { throw QuotaFailure.invalidFormat }
+            confirmedEmpty = rows.isEmpty
             plan = payload.string("level") ?? body.string("level")
             let subscription = SubscriptionPlan.glm(provider: provider, reportedPlan: plan)
             let candidates = rows.compactMap { glmSample($0, plan: subscription, observedAt: time) }
@@ -114,9 +135,56 @@ public enum QuotaDecoder {
                 if series[sample.windowKey]?.count == 1 { details.append(sample) }
             }
         }
-        guard !metrics.isEmpty || details.contains(where:{ $0.hasMeasurements }) else { throw QuotaFailure.unavailable }
+        guard confirmedEmpty || !metrics.isEmpty || details.contains(where:{ $0.hasMeasurements }) else { throw QuotaFailure.unavailable }
         return QuotaSnapshot(observedAt: time, metrics: metrics, plan: plan, available: available,
-                             windowSamples:(provider == .glmCN || provider == .glmGlobal) ? details : nil)
+                             windowSamples:provider == .deepSeek ? nil : details)
+    }
+
+    private static func cycleForMinutes(_ minutes: Int?) -> SubscriptionCycle {
+        switch minutes {
+        case 300: .fiveHours
+        case 1440: .daily
+        case 10080: .weekly
+        default: .reported
+        }
+    }
+
+    private static func devinWindows(_ body: LogFields, at time: Date) -> ([SubscriptionWindowSample], Bool) {
+        func flag(_ key: String) -> Bool? {
+            guard let value = body[key] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
+            return value.boolValue
+        }
+        if flag("has_quota_allocation") == false { return ([], true) }
+        let known = ["daily", "weekly", "monthly"]
+        let labels = ["daily": "本日", "weekly": "本周", "monthly": "本月"]
+        let cycles: [String: SubscriptionCycle] = ["daily": .daily, "weekly": .weekly, "monthly": .monthly]
+        let suffix = "_percentage"
+        let keys: [String] = body.keys.compactMap { field in
+            guard field.hasSuffix(suffix) else { return nil }
+            let key = String(field.dropLast(suffix.count))
+            guard key.utf8.count <= 80, key.range(of: #"^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$"#, options: .regularExpression) != nil else { return nil }
+            // Extra percentages (tax, discounts, etc.) alone do not identify a quota window.
+            guard labels[key] != nil || flag("hide_\(key)_quota") != nil || body["\(key)_reset_at"] != nil
+                    || body.string("\(key)_quota_name") != nil || body.string("\(key)_window_name") != nil
+                    || body.count("\(key)_window_minutes") != nil else { return nil }
+            return key
+        }
+        let ordered = known.filter(keys.contains) + keys.filter { !known.contains($0) }.sorted()
+        let visible = ordered.filter { flag("hide_\($0)_quota") != true }
+        let confirmedEmpty = visible.isEmpty && (!ordered.isEmpty || (flag("hide_daily_quota") == true && flag("hide_weekly_quota") == true))
+        let windows: [SubscriptionWindowSample] = visible.compactMap { key in
+            guard let value = number(body["\(key)_percentage"]), (0...100).contains(value) else { return nil }
+            // Devin reports both fractions below one and percentages; exactly one means 1%.
+            let percent = value > 0 && value < 1 ? value * 100 : value
+            let minutes = body.count("\(key)_window_minutes").flatMap { (1...527_040).contains($0) ? $0 : nil }
+            let label = body.string("\(key)_quota_name") ?? body.string("\(key)_window_name")
+                ?? body.string("\(key)_name") ?? labels[key] ?? key
+            return .init(plan: .devin, pool: .plan, scope: "", windowKey: key, label: label,
+                         cycle: cycles[key] ?? cycleForMinutes(minutes), observedAt: time,
+                         startsAt: reset(body["\(key)_start_at"]), resetsAt: reset(body["\(key)_reset_at"]),
+                         durationMinutes: minutes, percentUsed: percent)
+        }
+        return (windows, confirmedEmpty)
     }
     private static func glmSample(_ row: LogFields, plan: SubscriptionPlan, observedAt: Date) -> SubscriptionWindowSample? {
         guard let type = row.string("type"), ["TOKENS_LIMIT","CREDIT_LIMIT","TIME_LIMIT"].contains(type) else { return nil }

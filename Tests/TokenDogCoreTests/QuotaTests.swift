@@ -22,6 +22,48 @@ struct QuotaTests {
         #expect(direct.metrics.map(\.value) == [24, 0])
     }
 
+    @Test func devinDiscoversReportedWindowsWithoutInventingMetersOrCaps() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let json = """
+        {"hide_daily_quota":true,"hide_weekly_quota":true,"monthly_percentage":0.42,
+         "monthly_reset_at":1801000000,"burst_percentage":0,"burst_quota_name":"本周",
+         "burst_window_minutes":90,"burst_start_at":1799995000,"burst_reset_at":1800000400,
+         "preview_percentage":32,"hide_preview_quota":true,"discount_percentage":66}
+        """
+        let snapshot = try QuotaDecoder.decode(Data(json.utf8), for: .devin, at: now)
+        let samples = SubscriptionWindowSample.sourceSamples(snapshot, provider: "devin", scope: "synthetic")
+        #expect(samples.map(\.windowKey) == ["monthly", "burst"])
+        #expect(samples.map(\.label) == ["本月", "本周"] && samples.map(\.percentUsed) == [42, 0])
+        #expect(samples.map(\.cycle) == [.monthly, .reported] && samples.last?.durationMinutes == 90)
+        #expect(samples.first?.resetsAt?.timeIntervalSince1970 == 1_801_000_000)
+        #expect(samples.allSatisfy { $0.resolvedCap == nil && $0.origin == .provider })
+        let hidden = #"{"has_quota_allocation":false,"monthly_percentage":70,"overage_balance_cents":100}"#
+        let disabled = try QuotaDecoder.decode(Data(hidden.utf8), for: .devin)
+        #expect(disabled.windowSamples?.isEmpty == true && disabled.metrics.map(\.label) == ["额外余额"])
+        #expect(throws: QuotaFailure.self) {
+            try QuotaDecoder.decode(Data(#"{"hide_daily_quota":true,"hide_weekly_quota":true,"monthly_percentage":"bad"}"#.utf8), for: .devin)
+        }
+        let legacy = QuotaSnapshot(observedAt: now, metrics: [.init("本日", 12, "%"), .init("本周", 4, "%")])
+        let oldKeys = SubscriptionWindowSample.sourceSamples(legacy, provider: "devin", scope: "synthetic").map(\.windowKey)
+        let ordinary = try QuotaDecoder.decode(Data(#"{"daily_percentage":12,"weekly_percentage":4}"#.utf8), for: .devin)
+        #expect(oldKeys == ["daily", "weekly"] && ordinary.windowSamples?.map(\.windowKey) == oldKeys)
+    }
+
+    @Test func goUsesReportedDurationWhenTheRollingWindowChanges() throws {
+        let json = #"{"usage":{"rolling":{"percent":17,"resetsAt":1800000000,"windowMinutes":90},"trial":{"name":"5 小时","percent":21,"windowMinutes":1440}}}"#
+        let snapshot = try QuotaDecoder.decode(Data(json.utf8), for: .go)
+        let samples = SubscriptionWindowSample.sourceSamples(snapshot, provider: "go", scope: "synthetic")
+        #expect(samples.map(\.windowKey) == ["rolling", "trial"])
+        #expect(samples.map(\.label) == ["90 分钟", "5 小时"] && samples.map(\.cycle) == [.reported, .daily])
+        #expect(samples.map(\.durationMinutes) == [90, 1440])
+        let ordinary = try QuotaDecoder.decode(Data(#"{"usage":{"rolling":{"percent":0}}}"#.utf8), for: .go)
+        #expect(ordinary.windowSamples?.first?.windowKey == "fiveHours")
+        let bounded = #"{"usage":{"rolling":{"percent":5,"startsAt":1800000000,"resetsAt":1800007200},"weekly":{"percent":10,"windowMinutes":20160},"monthly":{"percent":9,"windowMinutes":43200}}}"#
+        let bounds = try QuotaDecoder.decode(Data(bounded.utf8), for: .go)
+        #expect(bounds.metrics.map(\.label) == ["120 分钟", "20160 分钟", "本月"])
+        #expect(bounds.windowSamples?.map(\.cycle) == [.reported, .reported, .monthly])
+    }
+
     @Test func glmWindowsAndDeepSeekBalancesAreIndependent() throws {
         let glm = #"{"data":{"level":"pro","limits":[{"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":85},{"type":"TOKENS_LIMIT","unit":6,"number":1,"percentage":31},{"type":"TIME_LIMIT","percentage":9}]}}"#
         let g = try QuotaDecoder.decode(Data(glm.utf8), for: .glmCN)

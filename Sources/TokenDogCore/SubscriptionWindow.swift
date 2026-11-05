@@ -18,12 +18,13 @@ public enum SubscriptionBoundarySource: String, Codable, Sendable {
 }
 
 public enum SubscriptionObservationOrigin: String, Codable, Sendable {
-    case provider, manual, localLog
+    case provider, manual, localLog, codexRPC
     public var label: String {
         switch self {
         case .provider: "服务商快照"
         case .manual: "手动录入"
         case .localLog: "本地日志"
+        case .codexRPC: "Codex 官方观测 · 账户身份未提供"
         }
     }
 }
@@ -131,12 +132,17 @@ public struct SubscriptionWindowSample: Equatable, Codable, Sendable {
         percentUsed != nil || (unit != nil && [cap,used,remaining].contains(where:{ $0 != nil }))
     }
 
+    // The permitted RPC doesn't identify the account. Keep distinct captures independently
+    // inspectable, without combining a cap or a reset from another login.
+    var seriesKey: String {
+        origin == .codexRPC ? windowKey + "@" + String(observedAt.timeIntervalSince1970.bitPattern) : windowKey
+    }
     var bucketID: String {
         let b = bounds
         let outside = b.end.map { observedAt >= $0 } == true || b.start.map { observedAt < $0 } == true
         let isolate = b.end == nil || outside ? observedAt : nil
         func code(_ date:Date?) -> String { date.map { String($0.timeIntervalSince1970.bitPattern) } ?? "-" }
-        return [plan.rawValue,pool.rawValue,scope,windowKey,cycle.rawValue,code(b.end),code(isolate)]
+        return [plan.rawValue,pool.rawValue,scope,seriesKey,cycle.rawValue,code(b.end),code(isolate)]
             .map { "\($0.utf8.count):\($0)" }.joined(separator:"/")
     }
 }
@@ -208,7 +214,7 @@ public struct SubscriptionWindowRecord: Identifiable, Equatable, Sendable {
         for s in samples where s.hasMeasurements && !s.scope.isEmpty && !s.windowKey.isEmpty {
             let bounds = s.bounds
             let outside = bounds.end.map { s.observedAt >= $0 } == true || bounds.start.map { s.observedAt < $0 } == true
-            let series = Series(plan:s.plan,pool:s.pool,scope:s.scope,key:s.windowKey,cycle:s.cycle)
+            let series = Series(plan:s.plan,pool:s.pool,scope:s.scope,key:s.seriesKey,cycle:s.cycle)
             // No reset or stale payload: retain the point without merging it with a cycle.
             let key = WindowID(series:series,end:bounds.end,isolated:bounds.end == nil || outside ? s.observedAt : nil)
             groups[key,default:[:]][Point(at:s.observedAt,origin:s.origin)] = s
@@ -246,7 +252,7 @@ public struct SubscriptionWindowRecord: Identifiable, Equatable, Sendable {
                         observationCount:counts[latest.bucketID] ?? ordered.count,isOutsideWindow:outside,isSupersededForecast:superseded,
                         capSample:ordered.last(where:{ $0.cap != nil && $0.unit != nil }))
         }
-        let series = Dictionary(grouping: records) { r in Series(plan:r.plan,pool:r.pool,scope:r.scope,key:r.windowKey,cycle:r.cycle) }
+        let series = Dictionary(grouping: records) { r in Series(plan:r.plan,pool:r.pool,scope:r.scope,key:r.latest.seriesKey,cycle:r.cycle) }
         return series.values.flatMap { series in
             var prior: Date?
             return series.sorted { ($0.end ?? .distantFuture,$0.id) < ($1.end ?? .distantFuture,$1.id) }.map { r in

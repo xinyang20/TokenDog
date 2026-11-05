@@ -22,6 +22,9 @@ TokenDog 是个人开源项目，只满足项目负责人的自用需求，不�
 - 本地源只读，按用户选择的来源和最小字段读取。可提交的测试样本使用合成数据。真实数据库、会话原文、用户目录导出、账户标识、授权材料与签名资产都留在仓库之外。
 - 账户数据只使用用户主动提供的凭据或导出：官方 CSV 导出、官方页面可见字段，以及用户填写 API key 后调用的官方或第一方只读接口（OpenCode Go、GLM、DeepSeek，见开发计划第 4 节）。凭据存入钥匙串，只发往对应平台的域名，不写入日志、索引或导出。
 - 禁止读取浏览器存储或 cookie、读取各客户端 CLI 的凭据文件、重放客户端流量、探测私有接口或发送推理请求测试额度。
-- 唯一例外：Devin 额度按 Token Monitor 方案读取，由用户从开发者工具复制 `Authorization` Bearer 值与 `x-cog-org-id`，只向 `app.devin.ai` 的额度与订阅地址发只读 GET（开发计划第 4.2 节）。该例外由项目负责人单独授权，不得推广到其他平台。
+- 例外一：Devin 额度按 Token Monitor 方案读取，由用户从开发者工具复制 `Authorization` Bearer 值与 `x-cog-org-id`，只向 `app.devin.ai` 的额度与订阅地址发只读 GET（开发计划第 4.2 节）。
+- 例外二：Cursor 额度按 tokscale 方案读取，从 Cursor 桌面端 `state.vscdb` 或钥匙串 `cursor-access-token` 读取登录令牌，只向 `api2.cursor.sh` 发送 `GetCurrentPeriodUsage`、`GetPlanInfo`、`GetSandUsageStatus` 三个只读请求。令牌只在内存中使用，不持久化、不记录、不写回，不调用令牌刷新接口（[R2 手册](docs/revision-manual-r2.md)第 2.1 节）。
+- 例外三：Codex 额度可启动本机 `codex -s read-only -a never app-server`，只调用 JSON-RPC `account/rateLimits/read`。登录由 codex 自己处理，TokenDog 不读取 `auth.json`，不直接调用 ChatGPT 后端接口（R2 手册第 2.2 节）。
+- 以上例外均由项目负责人单独授权，不得推广到其他平台或其他接口。
 - 仅为能够独立验证的指标声明支持。将实际 token、API 等价估算、服务商账单、订阅额度分别记录。缺字段、未授权、无订阅、版本不兼容和数据陈旧应有可区分的状态。
 - 项目沟通及新增说明文档使用简体中文，保留技术标识原文。验证以可复核的原始计数、命令结果和验收样例为依据。

@@ -20,6 +20,13 @@ struct LogProjection: Decodable {
         var result: LogFields = [:]
         if decoder.codingPath.isEmpty {
             let kind = try? values.decode(String.self, forKey: .type)
+            if let kind, ["turn/start", "turn/end", "session/cancel"].contains(kind) {
+                var marker: LogFields = ["type": kind]
+                marker["time"] = try? values.decode(Int.self, forKey: .time)
+                marker["seq"] = try? values.decode(Int.self, forKey: .seq)
+                fields = marker
+                return
+            }
             if kind == "session/title" {
                 let metadata = try? values.nestedContainer(keyedBy:Field.self, forKey:.data)
                 var projected: LogFields = ["type":"session/title"]

@@ -14,6 +14,18 @@ import TokenDogCore
     @Published private(set) var needsSetup: Bool
     private let defaults: UserDefaults
     private let watcher = SourceWatcher()
+    let harnessMonitor = HarnessMonitor()
+    var live: HarnessMonitor.Display { harnessMonitor.display }
+    private var liveUpdates: AnyCancellable?
+    private var observesHarnesses = false
+
+    func observeHarnesses(_ flag: Bool) {
+        observesHarnesses = flag
+        if liveUpdates == nil {
+            liveUpdates = harnessMonitor.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        }
+        harnessMonitor.configure(watching: flag, sources: enabled, demo: DemoMode.isEnabled)
+    }
     private var scanner: TokenDogService?
     private var scan: Task<Void, Never>?
     private var sweep: Task<Void, Never>?
@@ -62,6 +74,7 @@ import TokenDogCore
     }
     func setLocation(_ kind: SourceKind, _ url: URL) {
         guard !busy, !DemoMode.isEnabled else { return }
+        harnessMonitor.discard(kind)
         paths[kind] = url
         defaults.set(Dictionary(uniqueKeysWithValues: paths.map { ($0.key.rawValue, $0.value.path) }), forKey: "sourcePaths")
         observe()
@@ -73,6 +86,7 @@ import TokenDogCore
     func cancel() { scan?.cancel() }
     func note(_ text: String, for kind: SourceKind) { statuses[kind] = text }
     func stop() {
+        observeHarnesses(false)
         scan?.cancel(); sweep?.cancel(); watcher.stop(); scanner = nil
         pending.removeAll(); fullPending = false
     }
@@ -82,6 +96,7 @@ import TokenDogCore
         run((kinds ?? SourceKind.allCases).filter { enabled.contains($0) }, changes: nil)
     }
     private func observe() {
+        observeHarnesses(observesHarnesses)
         guard scanner != nil else { watcher.stop(); return }
         let sources = enabled.compactMap { kind in paths[kind].map { LocalSource(kind: kind, url: $0) } }
         watcher.observe(sources.map(\.url), interested: { file in sources.contains { SourceLocator.shouldObserve(file, for: $0) } }) { [weak self] changes in
@@ -128,6 +143,7 @@ import TokenDogCore
                 active = kind
                 do {
                     let report = try await scanner.refresh(LocalSource(kind: kind, url: root), changedFiles: changes)
+                    if report.filesRead > 0 { harnessMonitor.receive(report.activity, source: kind) }
                     if discovering, report.filesFailed == 0,
                        !(try await scanner.sourceStats().contains(where: { $0.source == kind && $0.events > 0 })) {
                         markAbsent(kind)

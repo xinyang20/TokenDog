@@ -111,11 +111,12 @@ struct LogReaderTests {
         defer { try? FileManager.default.removeItem(at: url) }
         try frame([header,first,newest,another,first,newest].joined(separator:"\n")).write(to: url)
         let result = try LogReaders.readWithQuota(url, source: .codex)
-        #expect(result.events.isEmpty && result.quotas.count == 3)
+        #expect(result.events.isEmpty && result.quotas.count == 1)
         let primary = try #require(result.quotas.first { $0.limitID == "main" && $0.slot == "primary" })
         #expect(primary.usedPercent == 0 && primary.resetsAt == nil)
-        let secondary = try #require(result.quotas.first { $0.slot == "secondary" })
+        let history = try LogReaders.readCodexWindows(url,quotasOnly:true).quotas
+        let secondary = try #require(history.first { $0.slot == "secondary" })
         #expect(secondary.usedPercent == 22 && secondary.observedAt < primary.observedAt)
-        #expect(result.quotas.first { $0.label == "Review" }?.usedPercent == 3.5)
+        #expect(history.first { $0.label == "Review" }?.usedPercent == 3.5)
     }
 }
