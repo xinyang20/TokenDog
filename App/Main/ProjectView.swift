@@ -14,7 +14,6 @@ struct ProjectRow: Identifiable {
 }
 
 struct ProjectView: View {
-    @Environment(\.dismiss) private var dismiss
     @ObservedObject var store: DesktopStore
     @ObservedObject private var query: ViewQueries
     @State private var search = ""
@@ -32,12 +31,6 @@ struct ProjectView: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.spacing) {
-            HStack {
-                PageHeading(title: "项目汇总", subtitle: "按项目汇总所选时段的用量，选择项目查看趋势与会话。")
-                Spacer()
-                Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
-            }
-            FilterChips(store: store)
             if query.phase != .ready {
                 QueryNotice(phase: query.phase, noun: "项目", retry: refresh)
                 Spacer()
@@ -48,12 +41,17 @@ struct ProjectView: View {
                         .init(label: "所选时段 Token", value: data.totals.tokenText, icon: "waveform", help: data.totals.tokens.formatted()),
                         .init(label: "API 等价值", value: data.totals.costText, icon: "banknote")])
                 }
-                HSplitView {
+                if let row = rows.first(where: { $0.id == store.selectedProject }) {
+                    ProjectDetail(store: store, row: row, edit: { editing = row }, close: { store.selectedProject = nil })
+                } else {
                     VStack(spacing: 8) {
                         SearchBox(query: $search, prompt: "搜索项目")
-                        Table(rows, selection: $store.selectedProject, sortOrder: $sorts) {
+                        Table(rows, sortOrder: $sorts) {
                             TableColumn("项目", value: \.name) { r in
-                                Label(r.name, systemImage: "folder").lineLimit(1).help(r.group.displayName)
+                                Button { store.selectedProject = r.id } label: {
+                                    Label(r.name, systemImage: "folder").lineLimit(1)
+                                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                                }.buttonStyle(.plain).help(r.group.displayName)
                             }
                             .width(min: 90, ideal: 190)
                             TableColumn("Token", value: \.token) { r in
@@ -75,14 +73,10 @@ struct ProjectView: View {
                             }
                         }
                         .overlay { if rows.isEmpty { Text("没有匹配的项目").foregroundStyle(Theme.muted) } }
-                    }.frame(minWidth: 260)
-                    if let row = rows.first(where: { $0.id == store.selectedProject }) {
-                        ProjectDetail(store: store, row: row, close: { store.selectedProject = nil }, openSessions: { dismiss() })
-                            .frame(minWidth: 250, idealWidth: 330, maxWidth: 480)
                     }
                 }
             }
-        }.padding(Theme.pagePadding).background(Theme.background)
+        }.background(Theme.background)
             .sheet(item: $editing) { row in
                 ProjectAssignmentSheet(store: store, row: row)
             }
@@ -155,8 +149,8 @@ struct SearchBox: View {
 private struct ProjectDetail: View {
     @ObservedObject var store: DesktopStore
     let row: ProjectRow
+    let edit: () -> Void
     let close: () -> Void
-    let openSessions: () -> Void
     @State private var sessions: [LedgerSession] = []
     @State private var trend: [LedgerSeriesPoint] = []
     @State private var failure = false
@@ -171,7 +165,8 @@ private struct ProjectDetail: View {
                 HStack {
                     SectionHeading(title: row.name, detail: "项目明细")
                     Spacer()
-                    Button(action: close) { Image(systemName: "xmark") }.buttonStyle(.plain)
+                    if !row.id.isEmpty && row.id != "未归属" { Button("更改归属…", action: edit) }
+                    Button("项目列表", action: close)
                 }
                 Card {
                     VStack(alignment: .leading, spacing: 7) {
@@ -194,7 +189,6 @@ private struct ProjectDetail: View {
                     Button {
                         store.selectedSession = SessionSelection(source: s.metadata.source, id: s.metadata.id)
                         store.page = .sessions
-                        openSessions()
                     } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(s.displayTitle).lineLimit(1).font(Theme.label)
@@ -216,7 +210,7 @@ private struct ProjectDetail: View {
                     store.filter.project = row.id
                     store.selectedSession = nil
                     store.page = .sessions
-                    openSessions()
+                    store.librarySection = .sessions
                 }
             }.padding(.horizontal, 12)
         }.task(id: Key(project: row.id, filter: store.filter, revision: store.revision)) {

@@ -1,0 +1,46 @@
+import AppKit
+import SwiftUI
+import TokenDogCore
+
+struct SourceBrandMark: View {
+    let source: SourceKind?
+    var wordmark = ""
+    var size: CGFloat = 22
+
+    @MainActor private static var images: [SourceKind: NSImage] = [:]
+    @MainActor private static var missing = Set<SourceKind>()
+
+    private func image(_ source: SourceKind) -> NSImage? {
+        if let cached = Self.images[source] { return cached }
+        if Self.missing.contains(source) { return nil }
+        let bundle: String = switch source {
+        case .codex: "com.openai.codex"
+        case .cursor: "com.todesktop.230313mzl4w4u92"
+        case .devinCLI, .devinDesktop: "com.exafunction.windsurf"
+        case .openCode: "ai.opencode.desktop"
+        case .zcode: "dev.zcode.app"
+        case .dsh: "com.deepseek.dsh"
+        }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else {
+            Self.missing.insert(source)
+            return nil
+        }
+        let icon = NSWorkspace.shared.icon(forFile: url.path)
+        Self.images[source] = icon
+        return icon
+    }
+
+    var body: some View {
+        Group {
+            if let source, let icon = image(source) {
+                Image(nsImage: icon).resizable().scaledToFit()
+            } else {
+                Text(wordmark.isEmpty ? String((source?.label ?? "").prefix(3)) : wordmark)
+                    .font(.system(size: size * 0.41, weight: .bold, design: .rounded))
+                    .minimumScaleFactor(0.6).lineLimit(1).foregroundStyle(Theme.accent)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Theme.layer, in: RoundedRectangle(cornerRadius: size * 0.22))
+            }
+        }.frame(width: size, height: size).accessibilityHidden(true)
+    }
+}

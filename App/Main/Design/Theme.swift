@@ -389,19 +389,14 @@ extension View {
 
 struct ProviderTile: View {
     let key: String
-    private var appearance: (String, Color) {
-        switch key {
-        case "codex": ("terminal", Theme.toolColor(.codex))
-        case "cursor": ("cursorarrow", Theme.toolColor(.cursor))
-        case "go": ("chevron.left.forwardslash.chevron.right", Theme.toolColor(.openCode))
-        case "deepSeek": ("waveform", Theme.toolColor(.dsh))
-        case "devin": ("command", Theme.toolColor(.devinCLI))
-        default: ("cube.transparent", Theme.toolColor(.zcode))
-        }
-    }
     var body: some View {
-        Image(systemName: appearance.0).font(.system(size: 15, weight: .semibold)).foregroundStyle(appearance.1)
-            .frame(width: 32, height: 32).background(appearance.1.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
-            .accessibilityHidden(true)
+        switch key {
+        case "codex": SourceBrandMark(source: .codex, size: 32)
+        case "cursor": SourceBrandMark(source: .cursor, size: 32)
+        case "go": SourceBrandMark(source: .openCode, size: 32)
+        case "devin": SourceBrandMark(source: .devinDesktop, size: 32)
+        case "deepSeek": SourceBrandMark(source: nil, wordmark: "DS", size: 32)
+        default: SourceBrandMark(source: nil, wordmark: "GLM", size: 32)
+        }
     }
 }

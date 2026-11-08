@@ -1,7 +1,7 @@
 import Foundation
 
 public enum SubscriptionCycle: String, Codable, CaseIterable, Sendable {
-    case fiveHours, daily, weekly, monthly, reported, unknown
+    case fiveHours, sixHours, daily, weekly, monthly, reported, unknown
 }
 
 public enum SubscriptionBoundarySource: String, Codable, Sendable {
@@ -110,6 +110,7 @@ public struct SubscriptionWindowSample: Equatable, Codable, Sendable {
             return (end.addingTimeInterval(-Double(minutes)*60),end,.duration)
         }
         if cycle == .fiveHours { return (end.addingTimeInterval(-5*3600),end,.duration) }
+        if cycle == .sixHours { return (end.addingTimeInterval(-6*3600),end,.duration) }
         guard let timeZoneID, let zone = TimeZone(identifier:timeZoneID) else { return (nil,end,.unknown) }
         var cal = Calendar(identifier:.gregorian)
         cal.timeZone = zone
@@ -168,6 +169,10 @@ public struct SubscriptionWindowRecord: Identifiable, Equatable, Sendable {
     public var windowKey: String { latest.windowKey }
     public var label: String { latest.label }
     public var cycle: SubscriptionCycle { latest.cycle }
+    /// Older archives stored nonstandard durations under reported.
+    public var displayCycle: SubscriptionCycle {
+        latest.cycle == .reported && latest.durationMinutes == 360 ? .sixHours : latest.cycle
+    }
     public var resolvedCap: SubscriptionAmount? {
         let current = latest.resolvedCap
         if let current, !current.isDerived { return current }

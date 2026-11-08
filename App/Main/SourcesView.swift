@@ -26,7 +26,7 @@ struct SourcesView: View {
                 Card {
                     HStack(alignment: .top) {
                         VStack(alignment: .leading, spacing: 5) {
-                            Label { Text(kind.label) } icon: { Image(systemName: Theme.symbol(kind)).foregroundStyle(Theme.toolColor(kind)) }.font(Theme.heading)
+                            Label { Text(kind.label) } icon: { SourceBrandMark(source: kind) }.font(Theme.heading)
                             Text(store.statuses[kind] ?? (store.enabled.contains(kind) ? "已启用" : "未启用"))
                                 .font(Theme.label).foregroundStyle(Theme.muted)
                             Text(store.paths[kind]?.path ?? "演示来源").font(Theme.mono).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)

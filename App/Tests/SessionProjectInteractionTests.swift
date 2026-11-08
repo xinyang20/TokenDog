@@ -5,7 +5,7 @@ import XCTest
 @testable import TokenDog
 
 @MainActor final class SessionProjectInteractionTests: XCTestCase {
-    func testFoldersStartCollapsedAndProjectsOpenOnlyTheirOwnSessionRecords() async throws {
+    func testProjectsOpenTheirOwnSessionRecordsAndCanReturnToWholeSession() async throws {
         let previousAliases = DemoMode.defaults.object(forKey: "projectAliases")
         defer { DemoMode.defaults.set(previousAliases, forKey: "projectAliases") }
         let folder = FileManager.default.temporaryDirectory.appending(path: "TokenDog-session-projects-" + UUID().uuidString)
@@ -53,10 +53,18 @@ import XCTest
             try click(point, in: target ?? window)
             try await Task.sleep(for: .milliseconds(280))
         }
-        XCTAssertFalse(try labels().contains { $0.contains("Atlas") || $0.contains("Boreal") })
+        XCTAssertEqual(store.librarySection, .sessions)
         try await tap(title)
-        XCTAssertTrue(try labels().contains { $0.contains("Atlas") })
-        XCTAssertTrue(try labels().contains { $0.contains("Boreal") })
+        try await verifyRequests(3)
+        try await tap("返回列表")
+        let tabLabels = try visibleLabels(in: host)
+        let projectTab = try XCTUnwrap(tabLabels.first { $0.0 == "项目" }?.1)
+        try click(projectTab, in: window)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(store.librarySection, .projects)
+        try await tap("Atlas")
+        XCTAssertEqual(store.selectedProject, "Atlas")
+        try await tap(title)
         let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: image)
         let snapshot = NSImage(size: host.bounds.size)
@@ -66,7 +74,6 @@ import XCTest
         attachment.lifetime = .keepAlways
         add(attachment)
 
-        try await tap("Atlas")
         XCTAssertEqual(store.selectedSession?.id, "work")
         XCTAssertEqual(store.selectedProject, "Atlas")
         try await verifyRequests(2)
@@ -80,6 +87,16 @@ import XCTest
         detailAttachment.name = "project-scoped-session-heading"
         detailAttachment.lifetime = .keepAlways
         add(detailAttachment)
+        try await tap("整场会话")
+        XCTAssertNil(store.selectedProject)
+        XCTAssertTrue(try labels().contains { $0.contains("TPM") || $0.contains("首 token") })
+        try await verifyRequests(3)
+        try await tap("返回列表")
+        XCTAssertEqual(store.librarySection, .sessions)
+        let tabs = try visibleLabels(in: host)
+        try click(try XCTUnwrap(tabs.first { $0.0 == "项目" }?.1), in: window)
+        try await Task.sleep(for: .milliseconds(300))
+        try await tap("Atlas")
         try await tap("更改归属")
         let sheet = try XCTUnwrap(window.attachedSheet)
         let sheetView = try XCTUnwrap(sheet.contentView)
@@ -98,14 +115,6 @@ import XCTest
             try await Task.sleep(for: .milliseconds(50))
         }
         XCTAssertEqual(store.selectedProject, "alias:Atlas Renamed")
-        try await verifyRequests(2)
-        try await tap("整场会话")
-        XCTAssertNil(store.selectedProject)
-        XCTAssertTrue(try labels().contains { $0.contains("TPM") || $0.contains("首 token") })
-        try await verifyRequests(3)
-        try await tap("返回列表")
-        XCTAssertTrue(try labels().contains { $0.contains("Atlas") })
-        try await tap(title)
-        XCTAssertFalse(try labels().contains { $0.contains("Atlas") || $0.contains("Boreal") })
+
     }
 }

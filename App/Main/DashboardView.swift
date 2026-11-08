@@ -47,7 +47,7 @@ struct DashboardView: View {
                                    dollars: dollars, range: $trendRange) { hour in
                         store.filter.focusedDate = hour
                         store.selectedSession = nil
-                        store.page = .sessions
+                        store.librarySection = .sessions; store.page = .sessions
                     }
                 }
                 if query.phase == .ready, let data = query.dashboard {
@@ -57,10 +57,9 @@ struct DashboardView: View {
                         DistributionCard(
                             title: "项目分布", groups: data.projects, dimension: .project, total: data.totals.tokens
                         ) { row in
-                            store.filter.project = row.key
-                            store.selectedProject = nil
+                            store.selectedProject = row.key
                             store.selectedSession = nil
-                            store.page = .sessions
+                            store.librarySection = .projects; store.page = .sessions
                         }
                         DistributionCard(
                             title: "模型分布", groups: data.models, dimension: .model, total: data.totals.tokens
@@ -86,13 +85,13 @@ struct DashboardView: View {
                             HStack {
                                 SectionHeading(title: "最近会话")
                                 Spacer()
-                                Button("查看全部") { store.page = .sessions }.buttonStyle(.link)
+                                Button("查看全部") { store.selectedSession = nil; store.librarySection = .sessions; store.page = .sessions }.buttonStyle(.link)
                             }
                             ForEach(data.recentSessions.prefix(6), id: \.stableID) { session in
                                 Button {
                                     store.selectedSession = SessionSelection(
                                         source: session.metadata.source, id: session.metadata.id)
-                                    store.page = .sessions
+                                    store.librarySection = .sessions; store.page = .sessions
                                 } label: {
                                     SessionLine(session: session)
                                 }.buttonStyle(.plain)

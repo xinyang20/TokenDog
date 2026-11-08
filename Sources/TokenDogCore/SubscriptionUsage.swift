@@ -27,6 +27,7 @@ public struct SubscriptionAmounts: Equatable, Sendable {
   public var usd: Double?
   public var cny: Double?
   public var pricedTokens = 0
+  public var pricedRecords = 0
   public var priceCoverage: Double? {
     guard let tokens, tokens > 0 else { return nil }
     return Double(pricedTokens) / Double(tokens)
@@ -97,7 +98,7 @@ extension UsageLedger {
                sum(\(SubscriptionAttribution.requestMeter)),
                sum(CASE WHEN currency='USD' THEN amount END),
                sum(CASE WHEN currency='CNY' THEN amount END),
-               sum(CASE WHEN amount IS NOT NULL THEN total END)
+               sum(CASE WHEN amount IS NOT NULL THEN total END),count(amount)
         FROM event_facts INDEXED BY facts_by_hour
         WHERE hour BETWEEN ? AND ? AND event_time>=? AND event_time<? AND (\(rule.eligible))
         GROUP BY attributed
@@ -114,6 +115,7 @@ extension UsageLedger {
         amounts.usd = rows.real(5)
         amounts.cny = rows.real(6)
         amounts.pricedTokens = rows.integer(7) ?? 0
+        amounts.pricedRecords = rows.integer(8) ?? 0
         if rows.integer(0) == 1 { confirmed = amounts } else { unattributed = amounts }
       }
 

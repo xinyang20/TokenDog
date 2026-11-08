@@ -43,6 +43,7 @@ struct SubscriptionUsageTests {
       #expect(go.status == .partial && go.untimedRecords == 1)
       #expect(go.confirmed.records == 4 && go.confirmed.knownTokenRecords == 3)
       #expect(go.confirmed.tokens == 400 && go.unattributed.tokens == 5)
+      #expect(go.confirmed.pricedRecords == 2)
       #expect(go.confirmed.pricedTokens == 380 && go.confirmed.priceCoverage == 0.95)
       #expect(go.confirmed.usd != nil && go.confirmed.cny == nil)
       #expect(go.confirmed.requests == nil && go.confirmed.unknownRequestRecords == 3)

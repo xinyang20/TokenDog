@@ -21,9 +21,7 @@ struct SessionLine: View {
     let session: LedgerSession
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: Theme.symbol(session.metadata.source)).foregroundStyle(
-                Theme.toolColor(session.metadata.source)
-            ).frame(width: 20)
+            SourceBrandMark(source: session.metadata.source)
             VStack(alignment: .leading, spacing: 3) {
                 Text(session.displayTitle).lineLimit(1).font(Theme.label.weight(.medium))
                 Text("\(session.metadata.source.label)  ·  \(session.projectLabel)").font(Theme.small)
@@ -65,10 +63,6 @@ struct SessionsView: View {
     @State private var hasMore = false
     @State private var rows: [LedgerSession] = []
     @State private var phase = QueryPhase.loading
-    @State private var expanded: Set<SessionSelection> = []
-    @State private var projectSession: SessionSelection?
-    @State private var showsProjectSummary = false
-    @State private var editingProject: ProjectRow?
     private let pageSize = 100
 
     init(store: DesktopStore) {
@@ -90,23 +84,19 @@ struct SessionsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.spacing) {
             HStack {
-                PageHeading(title: "会话与项目", subtitle: "展开会话查看关联项目，选择项目查看该会话内的请求。")
+                PageHeading(title: "会话与项目", subtitle: store.librarySection == .sessions ? "选择会话查看消息和请求明细。" : "选择项目查看用量及关联会话。")
                 Spacer()
-                if let selected = store.selectedSession {
-                    if projectSession == selected, let key = store.selectedProject {
-                        if !key.isEmpty, key != "未归属", let group = query.dashboard?.projects.first(where: { $0.key == key }) {
-                            Button("更改归属…") { editingProject = ProjectRow(group: group) }
+                HStack(spacing: 2) {
+                    ForEach(LibrarySection.allCases, id: \.self) { section in
+                        SelectorItem(title: section.rawValue, active: store.librarySection == section) {
+                            guard store.librarySection != section else { return }
+                            store.librarySection = section
+                            store.selectedSession = nil
                         }
-                        Button("整场会话") { openSession(selected) }
                     }
-                    Button("返回列表") {
-                        store.selectedSession = nil
-                        store.selectedProject = nil
-                        projectSession = nil
-                    }
-                } else {
-                    Button { showsProjectSummary = true } label: { Label("项目汇总", systemImage: "chart.bar") }
-                        .buttonStyle(DashboardButton())
+                }.padding(3).modifier(SelectorTrack()).fixedSize()
+                if store.selectedSession != nil {
+                    Button("返回列表") { store.selectedSession = nil }
                 }
             }
             FilterChips(store: store)
@@ -114,9 +104,11 @@ struct SessionsView: View {
                 QueryNotice(phase: query.phase, noun: "会话与项目", retry: retry)
                 Spacer()
             } else if let selected = store.selectedSession {
-                let project = projectSession == selected ? store.selectedProject : nil
+                let project = store.librarySection == .projects ? store.selectedProject : nil
                 SessionDetail(store: store, selected: selected, project: project)
                     .id(DetailKey(session: selected, project: project))
+            } else if store.librarySection == .projects {
+                ProjectView(store: store)
             } else {
                 if let data = query.dashboard {
                     MetricRibbon(items: [
@@ -145,75 +137,18 @@ struct SessionsView: View {
             .task(id: Key(filter: store.filter, search: search, sort: sort, offset: page, revision: store.revision)) {
                 await load()
             }
-            .sheet(isPresented: $showsProjectSummary) {
-                ProjectView(store: store).frame(minWidth: 730, minHeight: 480)
-            }
-            .sheet(item: $editingProject) { project in
-                ProjectAssignmentSheet(store: store, row: project)
-            }
     }
 
     private var sessionTree: some View {
-        List {
-            ForEach(rows, id: \.stableID) { session in
-                let id = session.stableID
-                let isOpen = expanded.contains(id)
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 10) {
-                        Button {
-                            if isOpen { expanded.remove(id) } else { expanded.insert(id) }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: isOpen ? "chevron.down" : "chevron.right")
-                                    .font(.caption2.bold()).foregroundStyle(Theme.muted).frame(width: 12)
-                                Image(systemName: isOpen ? "folder.fill" : "folder")
-                                    .foregroundStyle(Theme.accent)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(session.displayTitle).lineLimit(1).font(Theme.label.weight(.semibold))
-                                    Text(sessionSubtitle(session)).font(Theme.small).foregroundStyle(Theme.muted)
-                                        .lineLimit(1)
-                                }
-                                Spacer(minLength: 0)
-                            }.contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("session.folder.\(id.source.rawValue).\(id.id)")
-                        .accessibilityValue(isOpen ? "已展开" : "已折叠")
-                        VStack(alignment: .trailing, spacing: 3) {
-                            Text(session.totals.tokenText + " token").font(Theme.label).help(session.totals.tokens.formatted())
-                            Text(session.totals.costText + " · " + ShortFormat.speed(session.totals.speed))
-                                .font(Theme.small).foregroundStyle(Theme.muted)
-                        }.monospacedDigit()
-                        Button("会话详情") { openSession(id) }.buttonStyle(.borderless)
-                            .accessibilityIdentifier("session.detail.\(id.source.rawValue).\(id.id)")
-                    }.padding(.vertical, 6)
-                    if isOpen {
-                        SessionProjectRows(store: store, session: id, open: { project in
-                            projectSession = id
-                            store.selectedProject = project.key
-                            store.selectedSession = id
-                        }, edit: { editingProject = ProjectRow(group: $0) })
-                            .padding(.leading, 34)
-                    }
-                }
+        List(rows, id: \.stableID) { session in
+            HStack {
+                Button { store.selectedSession = session.stableID } label: {
+                    SessionLine(session: session)
+                }.buttonStyle(.plain)
+                Button("会话详情") { store.selectedSession = session.stableID }.buttonStyle(.borderless)
             }
-        }
-        .listStyle(.plain).scrollContentBackground(.hidden)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius))
-        .clipShape(RoundedRectangle(cornerRadius: Theme.radius))
-    }
-
-    private func sessionSubtitle(_ session: LedgerSession) -> String {
-        let meta = session.metadata
-        let role = meta.role == "guardian_review" ? "审查" : meta.parentID != nil ? "子会话" : nil
-        return [meta.source.label, role, meta.updatedAt?.formatted(date: .abbreviated, time: .shortened)]
-            .compactMap { $0 }.joined(separator: " · ")
-    }
-
-    private func openSession(_ id: SessionSelection) {
-        projectSession = nil
-        store.selectedProject = nil
-        store.selectedSession = id
+        }.listStyle(.plain).scrollContentBackground(.hidden)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius))
     }
 
     private func load() async {
@@ -229,7 +164,6 @@ struct SessionsView: View {
             if all.isEmpty, page > 0 { page -= 1; return }
             hasMore = all.count > pageSize
             rows = Array(all.prefix(pageSize))
-            expanded.formIntersection(rows.map(\.stableID))
             phase = rows.isEmpty ? .empty : .ready
         } catch { if !Task.isCancelled { phase = .failed } }
     }
@@ -237,56 +171,6 @@ struct SessionsView: View {
         Task {
             await store.retryReport()
             await load()
-        }
-    }
-}
-
-private struct SessionProjectRows: View {
-    @ObservedObject var store: DesktopStore
-    let session: SessionSelection
-    let open: (LedgerGroup) -> Void
-    let edit: (LedgerGroup) -> Void
-    @State private var projects: [LedgerGroup] = []
-    @State private var phase = QueryPhase.loading
-    @State private var attempt = 0
-    private struct Key: Equatable {
-        let filter: UsageFilter
-        let revision: Int
-        let attempt: Int
-    }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            switch phase {
-            case .ready:
-                ForEach(projects, id: \.key) { project in
-                    Button { open(project) } label: {
-                        HStack {
-                            Label(ShortFormat.project(project.displayName), systemImage: "doc.text").lineLimit(1)
-                            Spacer()
-                            Text("\(project.totals.events.formatted()) 条用量记录").foregroundStyle(Theme.muted)
-                            Text(project.totals.tokenText + " token").monospacedDigit()
-                        }.font(Theme.label).padding(.vertical, 7).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                    .accessibilityIdentifier("session.project.\(session.source.rawValue).\(session.id).\(project.key)")
-                    .contextMenu {
-                        if !project.key.isEmpty && project.key != "未归属" {
-                            Button("更改项目归属…") { edit(project) }
-                        }
-                    }
-                }
-            case .loading: ProgressView().controlSize(.small)
-            case .empty: Text("此筛选范围内没有项目记录。").font(Theme.small).foregroundStyle(Theme.muted)
-            case .failed: Button("项目读取失败，重试") { attempt += 1 }.buttonStyle(.link)
-            }
-        }.task(id: Key(filter: store.filter, revision: store.revision, attempt: attempt)) {
-            guard let service = store.queryService else { phase = .failed; return }
-            phase = .loading
-            do {
-                let groups = try await service.sessionProjects(source: session.source, id: session.id, filter: store.filter.ledger())
-                guard !Task.isCancelled else { return }
-                projects = groups
-                phase = groups.isEmpty ? .empty : .ready
-            } catch { if !Task.isCancelled { phase = .failed } }
         }
     }
 }
@@ -332,6 +216,7 @@ private struct SessionDetail: View {
     @State private var page = 0
     @State private var hasMore = false
     @State private var inspected: String?
+    @State private var wantsMessages = true
     @State private var phase = QueryPhase.loading
     private struct Key: Equatable {
         let filter: UsageFilter
@@ -387,7 +272,27 @@ private struct SessionDetail: View {
                         }
                     }
                 }
-                SectionHeading(title: "请求明细", detail: "选择一行检查计量来源、价格与分项")
+                let sourceURL = selected.source != .cursor && store.enabled.contains(selected.source) ? store.paths[selected.source] : nil
+                HStack {
+                    SectionHeading(title: sourceURL != nil && wantsMessages ? "整场会话消息" : "请求明细")
+                    Spacer()
+                    if project != nil {
+                        Button("整场会话") {
+                            store.librarySection = .sessions
+                            store.selectedProject = nil
+                        }
+                    }
+                    if sourceURL != nil {
+                        Picker("查看", selection: $wantsMessages) {
+                            Text("消息").tag(true)
+                            Text("请求明细").tag(false)
+                        }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                    }
+                }
+                if let sourceURL, wantsMessages {
+                    SessionMessagesView(source: LocalSource(kind: selected.source, url: sourceURL), sessionID: selected.id)
+                        .id(sourceURL)
+                } else {
                 HStack(spacing: 0) {
                     Table(rows, selection: $inspected) {
                         TableColumn("时间") { r in
@@ -416,6 +321,7 @@ private struct SessionDetail: View {
                     }
                 }
                 PagingControls(page: $page, hasMore: hasMore, count: rows.count)
+                }
             }
         }
         .onChange(of: store.filter) { _, _ in

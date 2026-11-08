@@ -7,16 +7,11 @@ struct WindowFilterBar: View {
     var body: some View {
         HStack(spacing: 2) {
             ForEach(DatePreset.allCases, id: \.self) { preset in
-                let selected = preset == store.filter.preset
-                Button {
+                SelectorItem(title: label(preset), active: preset == store.filter.preset) {
                     store.filter.preset = preset
                     store.filter.focusedDate = nil
                     if preset == .custom { showing = true }
-                } label: {
-                    Text(label(preset)).padding(.horizontal, 9).frame(height: 25)
-                        .foregroundStyle(selected ? Theme.accent : Theme.muted)
-                        .background(selected ? Theme.surface : .clear, in: Capsule())
-                }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+                }
             }
             Divider().frame(height: 14).padding(.horizontal, 3)
             Button {
@@ -27,8 +22,7 @@ struct WindowFilterBar: View {
             }
             .buttonStyle(.plain).accessibilityLabel("筛选").help("筛选用量")
             .popover(isPresented: $showing) { FilterPanel(store: store, query: store.query) }
-        }.font(Theme.small.weight(.medium)).padding(3).background(Theme.layer, in: Capsule())
-            .overlay { Capsule().strokeBorder(Theme.border, lineWidth: 1).allowsHitTesting(false) }.fixedSize()
+        }.font(Theme.small.weight(.medium)).padding(3).modifier(SelectorTrack()).fixedSize()
             .onChange(of: store.filter.preset) { _, preset in
                 store.filter.focusedDate = nil
                 if preset == .custom { showing = true }

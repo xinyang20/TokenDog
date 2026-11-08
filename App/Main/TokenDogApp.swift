@@ -121,7 +121,7 @@ struct WelcomeView: View {
             Text("TokenDog 只在本机整理项目、模型和会话。扫描完成后，没有用量记录的来源会自动关闭。").foregroundStyle(Theme.muted)
             ForEach(SourceKind.allCases, id: \.self) { kind in
                 HStack {
-                    Label(kind.label, systemImage: Theme.symbol(kind)); Spacer()
+                    Label { Text(kind.label) } icon: { SourceBrandMark(source: kind) }; Spacer()
                     Text(store.activeSource == kind ? "正在扫描" : store.statuses[kind] ?? "等待读取").font(Theme.label)
                 }
             }

@@ -100,6 +100,42 @@ import XCTest
         XCTAssertTrue(text.contains(tpmValue), "弹层未显示当前筛选的 TPM：\(popover)")
     }
 
+    func testSessionShowsLocalConversationAndHidesItWhenSourceIsDisabled() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let url = folder.appending(path: "synthetic.sqlite")
+        let service = try TokenDogService(databaseURL: url)
+        removeFixture(folder, after: service)
+        let db = try UsageLedger(url: url)
+        try db.upsert([UsageEvent(id: "one", source: .codex, sessionID: "chat", timestamp: .now, input: 12, output: 8)])
+        let log = folder.appending(path: "rollout-chat.jsonl")
+        try Data("""
+            {"type":"session_meta","payload":{"id":"chat"}}
+            {"type":"event_msg","payload":{"type":"user_message","message":"Synthetic question"}}
+            {"type":"event_msg","payload":{"type":"agent_message","message":"Synthetic answer"}}
+            """.utf8).write(to: log)
+        let previous = ["enabledSources", "sourcePaths"].map { ($0, DemoMode.defaults.object(forKey: $0)) }
+        defer { for (key, value) in previous { DemoMode.defaults.set(value, forKey: key) } }
+        let store = DesktopStore()
+        store.scans.setLocation(.codex, log)
+        store.scans.enable(.codex, true)
+        try await store.useDemonstrationService(service)
+        store.page = .sessions
+        store.selectedSession = .init(source: .codex, id: "chat")
+        let host = NSHostingView(rootView: MainWindow(store: store, quotaCenter: QuotaCenter(demoState: .empty)))
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 1160, height: 820), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+        try await Task.sleep(for: .milliseconds(400))
+        let messages = try visibleLabels(in: host).map(\.0).joined(separator: " ")
+        XCTAssertTrue(messages.contains("Synthetic question") && messages.contains("Synthetic answer"), messages)
+        store.scans.enable(.codex, false)
+        try await Task.sleep(for: .milliseconds(180))
+        let disabled = try visibleLabels(in: host).map(\.0).joined(separator: " ")
+        XCTAssertTrue(disabled.contains("请求明细") && !disabled.contains("Synthetic answer"), disabled)
+    }
+
     func testLongSessionHeaderRemainsLegibleAboveScrolledRequests() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "TokenDog-session-title-" + UUID().uuidString)
         let file = folder.appending(path: "synthetic.sqlite")

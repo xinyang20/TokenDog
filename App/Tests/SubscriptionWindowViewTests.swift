@@ -7,7 +7,58 @@ import XCTest
 @testable import TokenDog
 
 @MainActor final class SubscriptionWindowViewTests: XCTestCase {
-    func testWindowStateDoesNotInventMissingBounds() {
+    func testLedgerShowsLastReadingPerPeriodWithoutMergingAccounts() throws {
+        let now = Date.now
+        func rpc(_ at: Date, _ end: Date, _ scope: String, _ percent: Double) -> SubscriptionWindowSample {
+            .init(plan: .chatGPT, pool: .plan, scope: scope, windowKey: "primary", label: "6 小时", cycle: .reported,
+                  observedAt: at, resetsAt: end, durationMinutes: 360, percentUsed: percent, origin: .codexRPC)
+        }
+        let end = now.addingTimeInterval(120)
+        let samples = [rpc(now, end, "a", 45), rpc(now.addingTimeInterval(-60), end, "a", 30),
+                       rpc(now, end, "b", 15), rpc(now.addingTimeInterval(-21600), end.addingTimeInterval(-21600), "a", 80)]
+        let raw = SubscriptionWindowRecord.group(samples)
+        XCTAssertEqual(raw.count, 4)
+        let windows = SubscriptionWindowLedgerView.presentationRows(raw)
+        XCTAssertEqual(windows.count, 3)
+        XCTAssertEqual(Set(windows.compactMap(\.latest.percentUsed)), Set([45, 15, 80]))
+        XCTAssertTrue(windows.allSatisfy { $0.displayCycle == .sixHours && $0.interval?.duration == 21600 })
+    }
+
+    func testQuotaPageOpensAndReturnsFromWindowUsageInPlace() async throws {
+        let center = QuotaCenter(demoState: .ready)
+        let host = NSHostingView(rootView: QuotaView(center: center))
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 1060, height: 730), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+        func tap(_ text: String) async throws {
+            try await Task.sleep(for: .milliseconds(220))
+            let labels = try visibleLabels(in: host)
+            let point = try XCTUnwrap(labels.first { $0.0 == text }?.1, "未找到 " + text + "：" + labels.map(\.0).joined(separator: "、"))
+            try click(point, in: window)
+        }
+        try await tap("窗口用量")
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertTrue(try visibleLabels(in: host).contains { $0.0.contains("订阅窗口") })
+        XCTAssertNil(window.attachedSheet)
+        try await tap("返回额度")
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertTrue(try visibleLabels(in: host).contains { $0.0.contains("管理显示") })
+    }
+
+    func testIncompleteWindowStartsAtFirstObservationOnly() throws {
+        let now = Date.now
+        let end = now.addingTimeInterval(43200)
+        let rows = SubscriptionWindowRecord.group([SubscriptionWindowSample(plan: .devin, pool: .plan, scope: "a",
+            windowKey: "monthly", label: "本月", cycle: .monthly, observedAt: now, resetsAt: end, percentUsed: 15)])
+        let row = try XCTUnwrap(rows.first)
+        XCTAssertNil(row.interval)
+        XCTAssertEqual(WindowSummaryRow.activityPeriod(row), DateInterval(start: now, end: end))
+    }
+
+    func testWindowStateDoesNotInventMissingBounds()
+ {
         let now = Date(timeIntervalSince1970: 2_000)
         XCTAssertEqual(WindowTimeFilter.classify(start: now.addingTimeInterval(-50), end: now, now: now), .history)
         XCTAssertEqual(WindowTimeFilter.classify(start: now, end: now.addingTimeInterval(50), now: now), .current)
@@ -203,7 +254,7 @@ import XCTest
         XCTAssertEqual(activity.confirmed.tokens, 10_000)
         try await capture(
             SubscriptionWindowLedgerView(history: records, historyError: nil, loading: false, service: service),
-            name: "subscription-window-mcp", requiredText: ["MCP次数", "40次", "同渠道同期活动", "计量规则归属", "10,000"])
+            name: "subscription-window-mcp", requiredText: ["MCP次数", "40次", "同渠道同期活动", "扣款未确认", "10,000"])
     }
 
     private func capture<V: View>(_ view: V, name: String, requiredText: [String] = []) async throws {

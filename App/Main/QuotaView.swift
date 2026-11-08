@@ -40,9 +40,9 @@ extension QuotaCenter {
         var matchedMetrics = Set<Int>()
         for sample in snap.windowSamples ?? [] {
             let metric: (String, SubscriptionAmount)?
-            if let cap = sample.resolvedCap { metric = (cap.isDerived ? "估计上限" : "上限", cap) }
-            else if let used = sample.resolvedUsed { metric = ("已用", used) }
-            else if let left = sample.resolvedRemaining { metric = ("剩余", left) }
+            if let cap = sample.resolvedCap, !cap.isDerived { metric = ("上限", cap) }
+            else if let used = sample.resolvedUsed, !used.isDerived { metric = ("已用", used) }
+            else if let left = sample.resolvedRemaining, !left.isDerived { metric = ("剩余", left) }
             else { metric = nil }
             let quantity = metric.map { $0.0 + " " + $0.1.value.formatted() + " " + $0.1.unit }
             let match = snap.metrics.indices.first { index in
@@ -164,14 +164,24 @@ struct QuotaView: View {
     @State private var cursor = false
     @State private var calculator: String?
     @State private var showsWindows = false
+    @State private var windowPlan: SubscriptionPlan?
     @State private var showsVisibility = false
     @State private var showsDisconnected = false
     var body: some View {
+        if showsWindows {
+            SubscriptionWindowsView(center: center, service: service, codexRoot: codexRoot,
+                                    ledgerRevision: ledgerRevision, initialPlan: windowPlan, close: { showsWindows = false })
+        } else {
+            overview
+        }
+    }
+
+    private var overview: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.spacing) {
                 HStack { PageHeading(title: "额度", subtitle: "按账户的服务窗口查看\(NumberDisplay.shared.quotaLabel)、余额和下次重置时间。"); Spacer()
                     Button { showsVisibility = true } label: { Label("管理显示", systemImage: "slider.horizontal.3") }
-                    Button { showsWindows = true } label: { Label("订阅窗口账本", systemImage: "calendar") }.buttonStyle(DashboardButton(prominent: true))
+                    Button { windowPlan = nil; showsWindows = true } label: { Label("窗口用量", systemImage: "calendar") }.buttonStyle(DashboardButton(prominent: true))
                     Button { center.refreshAll() } label: { Label("立即刷新", systemImage: "arrow.clockwise") }.disabled(center.enabled.isEmpty && center.desktopEnabled.isEmpty)
                 }
                 if let next = center.nextRefreshAt, !center.enabled.isEmpty || !center.desktopEnabled.isEmpty {
@@ -219,8 +229,20 @@ struct QuotaView: View {
         .sheet(item: $connect) { provider in QuotaConnectionSheet(provider: provider, center: center) }
         .sheet(isPresented: $cursor) { CursorQuotaForm(center: center) }
         .sheet(isPresented: $showsVisibility) { QuotaVisibilitySheet(center: center) }
-        .sheet(isPresented: $showsWindows) { SubscriptionWindowsView(center: center, service: service, codexRoot: codexRoot, ledgerRevision: ledgerRevision) }
     }
+    private func planForWindow(_ key: String) -> SubscriptionPlan? {
+        if let plan = center.displayedSnapshot(key)?.windowSamples?.first?.plan { return plan }
+        switch key {
+        case "codex": return .chatGPT
+        case "cursor": return center.displayedSnapshot(key)?.plan == "The X Subscription" ? .xSubscription : .cursorLegacy
+        case "go": return .openCodeGo
+        case "devin": return .devin
+        case "glmCN": return .glmDomestic
+        case "glmGlobal": return .glmInternational
+        default: return nil
+        }
+    }
+
     private func quotaCard(_ key: String, now: Date) -> some View {
         let lines = center.lines(for: key, now: now), provider = QuotaProvider(rawValue: key)
         let observed = center.displayedSnapshot(key)?.observedAt ?? lines.map(\.observedAt).max() ?? (key == "codex" ? center.localCodex?.observedAt : nil)
@@ -252,6 +274,12 @@ struct QuotaView: View {
                 }
                 if let partial = presentation.partial { Text(partial).font(Theme.small).foregroundStyle(Theme.warning) }
                 Spacer(minLength: 0)
+                if key != "deepSeek", !lines.isEmpty {
+                    Button("查看窗口用量") {
+                        windowPlan = planForWindow(key)
+                        showsWindows = true
+                    }.buttonStyle(.link)
+                }
                 if let observed {
                     let source = center.currentSource(key) ?? provider?.label
                     Text([source, "最近读取 " + QuotaClock.time(observed)].compactMap { $0 }.joined(separator: " · "))

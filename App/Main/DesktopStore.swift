@@ -3,6 +3,8 @@ import Combine
 import SwiftUI
 import TokenDogCore
 
+enum LibrarySection: String, CaseIterable { case sessions = "会话", projects = "项目" }
+
 enum Page: String, CaseIterable {
     case dashboard = "总览", sessions = "会话与项目", models = "模型", quota = "额度"
     var symbol: String {
@@ -23,6 +25,7 @@ struct CursorPreference: Codable {
 @MainActor final class DesktopStore: ObservableObject {
     @Published var page = Page.dashboard
     @Published var filter = UsageFilter()
+    @Published var librarySection = LibrarySection.sessions
     @Published var selectedProject: String?
     @Published var selectedSession: SessionSelection?
     @Published var error: String?

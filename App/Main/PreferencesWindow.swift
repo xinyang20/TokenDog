@@ -9,6 +9,8 @@ struct PreferencesWindow: View {
     @AppStorage("islandLeftMetric", store: DemoMode.defaults) private var leftMetric = IslandMetric.today
     @AppStorage("islandRightMetric", store: DemoMode.defaults) private var rightMetric = IslandMetric.cost
     @AppStorage("islandShape", store: DemoMode.defaults) private var islandShape = IslandShape.automatic
+    @AppStorage("selectorGlassMode", store: DemoMode.defaults) private var glassMode = SelectorGlassMode.system
+    @AppStorage("selectorTransparency", store: DemoMode.defaults) private var glassTransparency = 0.65
     @State private var editingPrices = false
     @State private var enabledLogin = false
     @State private var loginInfo: String?
@@ -78,6 +80,20 @@ struct PreferencesWindow: View {
                         Picker("外观", selection: $appearance.mode) {
                             ForEach(DisplayAppearance.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }.pickerStyle(.segmented)
+                    }
+                }
+                Card {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Picker("选择器玻璃效果", selection: $glassMode) {
+                            ForEach(SelectorGlassMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }.pickerStyle(.segmented)
+                        if glassMode == .custom {
+                            HStack {
+                                Text("透明度")
+                                Slider(value: $glassTransparency, in: 0...1, step: 0.05).accessibilityLabel("选择器透明度")
+                                Text(glassTransparency.formatted(.percent)).monospacedDigit()
+                            }
+                        }
                     }
                 }
                 Card {
