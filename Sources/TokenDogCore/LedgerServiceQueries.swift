@@ -38,8 +38,11 @@ extension TokenDogService {
   public nonisolated func sessionProjects(source: SourceKind, id: String, filter: LedgerFilter = .init())
     async throws -> [LedgerGroup]
   { try await queryWorker.perform { try $0.sessionProjects(source: source, id: id, filter: filter) } }
+  public nonisolated func requestStatistics(_ filter: LedgerFilter) async throws -> RequestStatistics {
+    try await queryWorker.perform { try $0.requestStatistics(filter) }
+  }
   public nonisolated func details(
-    source: SourceKind, sessionID: String, filter: LedgerFilter = .init(), limit: Int = 100,
+    source: SourceKind? = nil, sessionID: String? = nil, filter: LedgerFilter = .init(), limit: Int = 100,
     offset: Int = 0
   ) async throws -> [LedgerDetail] {
     try await queryWorker.perform {

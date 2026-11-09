@@ -54,8 +54,8 @@ private func create(_ url: URL) throws -> SQLiteConnection {
             INSERT INTO sessions VALUES ('s','/example/project','adaptive');
             PRAGMA wal_checkpoint(TRUNCATE);
             INSERT INTO message_nodes VALUES
-            (1,'s','{"role":"assistant","metadata":{"request_id":"r","generation_model":"one","metrics":{"input_tokens":6,"output_tokens":5,"cache_read_tokens":7,"total_time_ms":1000,"ttft_ms":80,"tokens_per_sec":8}},"content":"PRIVATE_TEST_MARKER"}',1000),
-            (2,'s','{"role":"assistant","metadata":{"request_id":"r","generation_model":"one","metrics":{"input_tokens":6,"output_tokens":5,"cache_read_tokens":7,"total_time_ms":1000,"ttft_ms":80,"tokens_per_sec":8}}}',1000),
+            (1,'s','{"role":"assistant","metadata":{"request_id":"r","generation_model":"one","metrics":{"input_tokens":6,"output_tokens":5,"cache_read_tokens":7,"total_time_ms":1000,"context_input_tokens":27,"ttft_ms":80,"tokens_per_sec":8}},"content":"PRIVATE_TEST_MARKER"}',1000),
+            (2,'s','{"role":"assistant","metadata":{"request_id":"r","generation_model":"one","metrics":{"input_tokens":6,"output_tokens":5,"cache_read_tokens":7,"total_time_ms":1000,"context_input_tokens":27,"ttft_ms":80,"tokens_per_sec":8}}}',1000),
             (3,'s','{"role":"user","metadata":{"metrics":{"input_tokens":888}}}',1001);
             BEGIN IMMEDIATE;
             INSERT INTO message_nodes VALUES (4,'s','{"role":"assistant","metadata":{"metrics":{"input_tokens":7,"output_tokens":8}}}',1002);
@@ -72,7 +72,7 @@ private func create(_ url: URL) throws -> SQLiteConnection {
         #expect(event.timestamp == Date(timeIntervalSince1970: 999))
         #expect(event.project == "/example/project")
         #expect(event.firstTokenMS == 80)
-        #expect(event.reportedSpeed == 8)
+        #expect(event.reportedSpeed == 8 && event.contextTokens == 27 && event.contextWindow == nil)
         #expect(!String(decoding: try JSONEncoder().encode(events), as: UTF8.self).contains("PRIVATE_TEST_MARKER"))
         try writer.execute("COMMIT")
         #expect(try DatabaseReaders.read(url, source: .devinCLI).count == 2)
@@ -96,7 +96,7 @@ private func create(_ url: URL) throws -> SQLiteConnection {
               ('user','s','{"role":"user","tokens":{"input":999}}'),
               ('bad','s','invalid json');
             INSERT INTO session_message VALUES
-              ('shared','s','assistant','{"model":{"id":"m","providerID":"go"},"time":{"created":1700000000000,"completed":1700000000300},"tokens":{"input":10,"output":7,"reasoning":3,"cache":{"read":5,"write":2},"total":27}}');
+              ('shared','s','assistant','{"model":{"id":"m","providerID":"go"},"time":{"created":1700000000000,"completed":1700000000300},"finish":"stop","tokens":{"input":10,"output":7,"reasoning":3,"cache":{"read":5,"write":2},"total":27}}');
             """)
         let events = try DatabaseReaders.read(url, source: .openCode)
         #expect(events.count == 2)
@@ -104,7 +104,7 @@ private func create(_ url: URL) throws -> SQLiteConnection {
         #expect(current.total == 27)
         #expect(current.output == 10)
         #expect(current.project == "/new")
-        #expect(current.durationMS == 300)
+        #expect(current.durationMS == 300 && current.outcome == .completed)
         #expect(current.provider == "go")
         #expect(events.first { $0.id == "legacy" }?.total == 0)
     }
@@ -124,12 +124,17 @@ private func create(_ url: URL) throws -> SQLiteConnection {
             INSERT INTO model_usage VALUES
               ('u1','req',0,'s','m','account:bigmodel-start-plan',20,10,12,3,4,30,1700000000000,100,15),
               ('u2','req',1,'s','m','account:bigmodel-start-plan',5,6,12,3,4,30,1700000000300,100,15);
+            ALTER TABLE model_usage ADD COLUMN status TEXT;
+            ALTER TABLE model_usage ADD COLUMN cancelled_by_user INTEGER;
+            UPDATE model_usage SET status='completed';
+            UPDATE model_usage SET cancelled_by_user=1 WHERE id='u2';
             """)
         let events = try DatabaseReaders.read(url, source: .zcode)
         #expect(events.count == 2)
         #expect(events.map(\.input) == [5,5])
         #expect(events.map(\.output) == [10,10])
         #expect(events.map(\.total) == [30,30])
+        #expect(events.map(\.outcome) == [.completed, .cancelled])
         #expect(events.allSatisfy { $0.provider == "account:bigmodel-start-plan" && $0.project == "/project" })
     }
 }

@@ -191,13 +191,7 @@ struct PagingControls: View {
 private struct RequestRow: Identifiable {
     let detail: LedgerDetail
     var id: String { detail.event.id }
-    var speed: Double? {
-        if let native = detail.event.reportedSpeed { return native }
-        guard let ms = detail.event.durationMS, ms > 0, let output = detail.event.output else {
-            return nil
-        }
-        return Double(output) * 1000 / ms
-    }
+    var speed: Double? { detail.event.outputRate }
     var cost: String {
         guard let cost = detail.estimate else { return "—" }
         return ShortFormat.money(
@@ -371,21 +365,19 @@ private struct RequestTableEdges: ViewModifier {
     }
 }
 
-private struct RequestInspector: View {
+struct RequestInspector: View {
     let detail: LedgerDetail
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                PageHeading(title: "计算依据", subtitle: detail.event.source.label)
-                field("记录 ID", detail.event.id)
-                field("会话 ID", detail.event.sessionID)
-                field("原始项目", detail.event.project ?? "未归属")
-                field("模型", ShortFormat.model(detail.event.model))
-                field("计费渠道", detail.event.billingChannelLabel)
-                field("原始 provider", detail.event.provider ?? "未记录")
+                PageHeading(title: ShortFormat.model(detail.event.model), subtitle: [
+                    detail.event.source.label, detail.event.timestamp?.formatted(), detail.event.billingChannelLabel
+                ].compactMap { $0 }.joined(separator: " · "))
+                RequestMeasurementDetails(event: detail.event)
                 if let c = detail.estimate {
                     Divider()
-                    SectionHeading(title: "每百万 token 单价", detail: c.currency)
+                    SectionHeading(title: "API 等价值", detail: ShortFormat.money(NSDecimalNumber(decimal: c.amount).doubleValue, currency: c.currency))
+                    Text("每百万 token · " + c.currency).font(Theme.small).foregroundStyle(Theme.muted)
                     field("输入", c.inputPerMillion.formatted())
                     field("输出", c.outputPerMillion.formatted())
                     field("缓存读取", c.cacheReadPerMillion?.formatted() ?? "未提供")
@@ -398,6 +390,14 @@ private struct RequestInspector: View {
                     }
                 } else {
                     Text(detail.unpricedReason ?? "没有适用的模型价目或完整计量字段。").foregroundStyle(Theme.muted)
+                }
+                DisclosureGroup("记录来源") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        field("记录 ID", detail.event.id)
+                        field("会话 ID", detail.event.sessionID)
+                        field("原始项目", detail.event.project ?? "未归属")
+                        field("原始 provider", detail.event.provider ?? "未记录")
+                    }.frame(maxWidth: .infinity, alignment: .leading)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(Theme.padding)
         }.background(Theme.surface)

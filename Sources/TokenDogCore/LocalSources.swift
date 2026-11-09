@@ -90,7 +90,7 @@ public actor TokenDogService {
                 let before = try Self.stamp(file, source:source.kind)
                 // A file may be selected directly and later under a containing directory.
                 // Usage stays deduplicated, but each selected scope needs its own quota observations.
-                let receipt = before.hasPrefix("quota-v2:")
+                let receipt = before.hasPrefix("quota-v4:")
                     ? before + "|" + source.url.resolvingSymlinksInPath().standardizedFileURL.path : before
                 let previousStamp = try ledger.stamp(for: key)
                 let reapplyDatabase = source.kind == .openCode && file.pathExtension == "db" && legacyOpenCodeChanged
@@ -106,9 +106,8 @@ public actor TokenDogService {
                     sessions = try SessionMetadataReader.readDatabase(file,source:.codex)
                 case .codex:
                     // The old file fingerprint proves these requests are already in the ledger.
-                    let fingerprint = String(before.dropFirst("quota-v2:".count))
                     let prior = previousStamp?.split(separator:"|",maxSplits:1).first.map(String.init)
-                    let meterOnly = ["v2:" + fingerprint,"quota-v1:" + fingerprint,before].contains(prior ?? "")
+                    let meterOnly = prior == before
                     (events, windows, latestQuota, fileActivity) = try LogReaders.readCodexWindows(file, quotasOnly: meterOnly)
                 case .dsh: (events, sessions, fileActivity) = try LogReaders.readDSH(file)
                 case .openCode where file.pathExtension == "json" && file.lastPathComponent.hasPrefix("ses_"):
@@ -172,10 +171,8 @@ public actor TokenDogService {
             let config = file.deletingLastPathComponent().appending(path:"config.toml")
             result += try FileManager.default.fileExists(atPath:config.path) ? ":" + part(config) : ":no-config"
         }
-        // Existing rollouts/exports can reuse their v2 usage rows. Rescan only
-        // files that now also contribute titles, routing or parent metadata.
-        let requiresMetadata = source == .dsh || [.devinCLI,.zcode,.openCode].contains(source) && file.pathExtension != "json"
-        if source == .codex && SourceLocator.codexStateVersion(file) == nil { return "quota-v2:" + result }
-        return (requiresMetadata ? "v3:" : "v2:") + result
+        if source == .codex && SourceLocator.codexStateVersion(file) == nil { return "quota-v4:" + result }
+        if [.dsh, .devinCLI, .openCode, .zcode].contains(source) { return "analytics-v1:" + result }
+        return "v2:" + result
     }
 }

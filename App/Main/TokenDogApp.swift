@@ -88,6 +88,7 @@ struct MainWindow: View {
                 switch store.page {
                 case .dashboard: DashboardView(store: store)
                 case .sessions: SessionsView(store: store)
+                case .requests: RequestAnalyticsView(store: store)
                 case .models: ModelsView(store: store)
                 case .quota: QuotaView(center: quotaCenter, service: store.queryService, codexRoot: store.paths[.codex], ledgerRevision: store.revision)
                 }

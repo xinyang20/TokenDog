@@ -16,6 +16,19 @@ public enum SourceKind: String, CaseIterable, Codable, Sendable {
     }
 }
 
+public enum RequestOutcome: String, Codable, Sendable {
+    case completed, failed, cancelled
+
+    static func reported(_ value: String?) -> Self? {
+        switch value?.lowercased() {
+        case "success", "succeeded", "completed": .completed
+        case "failed", "error": .failed
+        case "cancelled", "canceled", "aborted": .cancelled
+        default: nil
+        }
+    }
+}
+
 /// input is uncached input. reasoning is a subset of output and is never added twice.
 public struct UsageEvent: Identifiable, Codable, Equatable, Sendable {
     public let id: String
@@ -34,12 +47,19 @@ public struct UsageEvent: Identifiable, Codable, Equatable, Sendable {
     public let durationMS: Double?
     public let firstTokenMS: Double?
     public let reportedSpeed: Double?
+    public let outcome: RequestOutcome?
+    public internal(set) var contextTokens: Int?
+    public internal(set) var contextWindow: Int?
+    public internal(set) var turnOutputTokens: Int?
+    public internal(set) var turnDurationMS: Int?
+    public internal(set) var turnFirstTokenMS: Int?
 
     public init(id: String, source: SourceKind, sessionID: String, project: String? = nil,
                 model: String? = nil, provider: String? = nil, timestamp: Date? = nil,
                 input: Int? = nil, output: Int? = nil, cacheRead: Int? = nil, cacheWrite: Int? = nil,
                 reasoning: Int? = nil, reportedTotal: Int? = nil, durationMS: Double? = nil,
-                firstTokenMS: Double? = nil, reportedSpeed: Double? = nil) {
+                firstTokenMS: Double? = nil, reportedSpeed: Double? = nil,
+                contextTokens: Int? = nil, contextWindow: Int? = nil, turnDurationMS: Int? = nil, turnFirstTokenMS: Int? = nil, turnOutputTokens: Int? = nil, outcome: RequestOutcome? = nil) {
         self.id = id
         self.source = source
         self.sessionID = sessionID
@@ -56,6 +76,12 @@ public struct UsageEvent: Identifiable, Codable, Equatable, Sendable {
         self.durationMS = durationMS
         self.firstTokenMS = firstTokenMS
         self.reportedSpeed = reportedSpeed
+        self.contextTokens = contextTokens.flatMap { $0 >= 0 ? $0 : nil }
+        self.contextWindow = contextWindow.flatMap { $0 > 0 ? $0 : nil }
+        self.turnDurationMS = turnDurationMS
+        self.turnFirstTokenMS = turnFirstTokenMS
+        self.turnOutputTokens = turnOutputTokens
+        self.outcome = outcome
     }
 
     public var total: Int? {
@@ -68,6 +94,47 @@ public struct UsageEvent: Identifiable, Codable, Equatable, Sendable {
             total = sum
         }
         return total
+    }
+
+    /// The total prompt includes uncached input and both cache lanes. A reported total
+    /// can establish the missing lanes when its difference from output is consistent.
+    public var promptTokens: Int? {
+        guard let input, input >= 0 else { return nil }
+        let lanes = [input, cacheRead ?? 0, cacheWrite ?? 0]
+        var known = 0
+        for lane in lanes {
+            let (next, overflow) = known.addingReportingOverflow(lane)
+            guard lane >= 0, !overflow else { return nil }
+            known = next
+        }
+        if let reportedTotal, let output, output >= 0, reportedTotal >= output {
+            let prompt = reportedTotal - output
+            guard prompt >= known, cacheRead == nil || cacheWrite == nil || prompt == known else { return nil }
+            return prompt
+        }
+        return cacheRead != nil && cacheWrite != nil ? known : nil
+    }
+
+    public var cacheHitRatio: Double? {
+        guard let cacheRead, cacheRead >= 0, let promptTokens, promptTokens > 0, cacheRead <= promptTokens else { return nil }
+        return Double(cacheRead) / Double(promptTokens)
+    }
+    public var outputRate: Double? {
+        if let reportedSpeed, reportedSpeed.isFinite, reportedSpeed >= 0 { return reportedSpeed }
+        guard let output, output >= 0, let durationMS, durationMS.isFinite, durationMS > 0 else { return nil }
+        return Double(output) * 1000 / durationMS
+    }
+
+    public var turnOutputRate: Double? {
+        guard let turnOutputTokens, turnOutputTokens >= 0, let turnDurationMS, turnDurationMS > 0 else { return nil }
+        return Double(turnOutputTokens) * 1000 / Double(turnDurationMS)
+    }
+
+    public var generationRate: Double? {
+        guard let output, output > 0, let durationMS, durationMS.isFinite,
+              let firstTokenMS, firstTokenMS.isFinite, firstTokenMS > 0,
+              durationMS > firstTokenMS else { return nil }
+        return Double(output) * 1000 / (durationMS - firstTokenMS)
     }
 
     /// Billing attribution uses the recorded route, never the served model's name.

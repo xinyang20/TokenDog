@@ -83,6 +83,14 @@ public struct LedgerSession: Sendable {
   public let totals: LedgerTotals
 }
 public enum LedgerPriceStatus: String, Sendable { case priced, carried, unpriced }
+public struct RequestStatistics: Sendable {
+  public let records: Int
+  public let contextSamples: Int
+  public let averageContext: Double?
+  public let windowSamples: Int
+  public let peakWindowRatio: Double?
+}
+
 public struct LedgerDetail: Sendable {
   public let event: UsageEvent
   public let estimate: MoneyEstimate?

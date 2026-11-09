@@ -361,24 +361,41 @@ extension UsageLedger {
     return result
   }
 
+  public func requestStatistics(_ filter: LedgerFilter) throws -> RequestStatistics {
+    try read {
+      let selection = Selection(filter, timeColumn: "event_time")
+      let query = try readDB.statement("""
+        SELECT count(*), count(context_tokens), avg(context_tokens), count(occupancy), max(occupancy)
+        FROM (SELECT context_tokens, CASE WHEN context_window>0 THEN 1.0*context_tokens/context_window END AS occupancy
+              FROM event_facts
+        """ + selection.sql + ")", selection.parameters)
+      _ = try query.next()
+      return RequestStatistics(records: query.integer(0) ?? 0, contextSamples: query.integer(1) ?? 0,
+                               averageContext: query.real(2), windowSamples: query.integer(3) ?? 0, peakWindowRatio: query.real(4))
+    }
+  }
+
   public func details(
-    source: SourceKind, sessionID: String, filter: LedgerFilter = .init(), limit: Int = 100,
+    source: SourceKind? = nil, sessionID: String? = nil, filter: LedgerFilter = .init(), limit: Int = 100,
     offset: Int = 0
   ) throws -> [LedgerDetail] {
     try read {
       var selection = Selection(filter, timeColumn: "event_time")
-      selection.predicate("source=? AND session_id=?", .text(source.rawValue), .text(sessionID))
+      if let source { selection.predicate("source=?", .text(source.rawValue)) }
+      if let sessionID { selection.predicate("session_id=?", .text(sessionID)) }
+      let index = source != nil && sessionID != nil ? "facts_by_session_time" : "facts_by_time"
       let q = try readDB.statement(
         "SELECT " + LedgerProjection.eventColumns
-          + ",currency,price_status,price_reason,price_version,price_detail FROM event_facts INDEXED BY facts_by_session_time"
-          + selection.sql + " ORDER BY event_time DESC,id DESC LIMIT ? OFFSET ?",
+          + ",currency,price_status,price_reason,price_version,price_detail FROM event_facts INDEXED BY \(index)"
+          + selection.sql + " ORDER BY event_time DESC,source,id DESC LIMIT ? OFFSET ?",
         selection.parameters + [.integer(max(0, min(limit, 500))), .integer(max(0, offset))])
+      let price = Int32(LedgerProjection.eventColumns.split(separator: ",").count)
       var result: [LedgerDetail] = []
       while try q.next() {
         let event = try LedgerProjection.raw(q)
-        let status = q.text(17).flatMap(LedgerPriceStatus.init(rawValue:)) ?? .unpriced
+        let status = q.text(price + 1).flatMap(LedgerPriceStatus.init(rawValue:)) ?? .unpriced
         var estimate: MoneyEstimate?
-        if let stored = q.text(20), let currency = q.text(16) {
+        if let stored = q.text(price + 4), let currency = q.text(price) {
           let s = try JSONDecoder().decode(StoredPrice.self, from: Data(stored.utf8))
           estimate = MoneyEstimate(
             amount: s.amount, currency: currency, sourceURL: s.url, effectiveFrom: s.from,
@@ -389,8 +406,8 @@ extension UsageLedger {
         result.append(
           LedgerDetail(
             event: event, estimate: estimate, priceStatus: status,
-            unpricedReason: q.text(18).flatMap { $0.isEmpty ? nil : $0 },
-            priceVersion: q.text(19) ?? ""))
+            unpricedReason: q.text(price + 2).flatMap { $0.isEmpty ? nil : $0 },
+            priceVersion: q.text(price + 3) ?? ""))
       }
       return result
     }

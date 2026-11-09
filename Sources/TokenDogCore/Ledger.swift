@@ -16,7 +16,7 @@ public final class UsageLedger: @unchecked Sendable {
         try readDB.execute("PRAGMA query_only=ON")
         try db.transaction {
             let version = try db.prepare("PRAGMA user_version")
-            guard try version.next(), let value = version.integer(0), value <= 5 else { throw DatabaseError.invalidLedger }
+            guard try version.next(), let value = version.integer(0), value <= 7 else { throw DatabaseError.invalidLedger }
             _ = try version.next()
             if value == 0 {
                 try db.execute("""
@@ -44,6 +44,16 @@ public final class UsageLedger: @unchecked Sendable {
                     """)
             }
             try LedgerProjection.install(db, upgrading: value < 3)
+            if value < 7 {
+                for table in ["events", "event_facts"] {
+                    let existing = try db.columns(in: table)
+                    if !existing.contains("outcome") { try db.execute("ALTER TABLE \(table) ADD COLUMN outcome TEXT") }
+                    for column in ["context_tokens", "context_window", "turn_duration_ms", "turn_first_token_ms", "turn_output_tokens"] where !existing.contains(column) {
+                        try db.execute("ALTER TABLE \(table) ADD COLUMN \(column) INTEGER")
+                    }
+                }
+                try db.execute("CREATE INDEX IF NOT EXISTS facts_by_time ON event_facts(event_time DESC,source,id DESC)")
+            }
             if value < 3 {
                 try rebuildAllFacts()
                 try db.execute("PRAGMA user_version=3")
@@ -74,6 +84,7 @@ public final class UsageLedger: @unchecked Sendable {
                     PRAGMA user_version=5;
                     """)
             }
+            if value < 7 { try db.execute("PRAGMA user_version=7") }
         }
     }
 
@@ -113,24 +124,13 @@ public final class UsageLedger: @unchecked Sendable {
                     _ = try prune.next()
                 }
                 let statement = try db.prepare("""
-                    INSERT OR REPLACE INTO events (
-                        source, id, session_id, project, model, provider, event_time,
-                        input, output, cache_read, cache_write, reasoning, reported_total,
-                        duration_ms, first_token_ms, reported_speed
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT OR REPLACE INTO events (\(LedgerProjection.eventColumns))
+                    VALUES (\(Array(repeating: "?", count: LedgerProjection.eventColumns.split(separator: ",").count).joined(separator: ",")))
                     """)
                 for event in events {
                     try Task.checkCancellation()
                     guard !event.id.isEmpty, !event.sessionID.isEmpty else { throw DatabaseError.invalidLedger }
-                    let values: [SQLiteValue] = [
-                        .text(event.source.rawValue), .text(event.id), .text(event.sessionID),
-                        .text(event.project), .text(event.model), .text(event.provider),
-                        .real(event.timestamp?.timeIntervalSince1970), .integer(event.input),
-                        .integer(event.output), .integer(event.cacheRead), .integer(event.cacheWrite),
-                        .integer(event.reasoning), .integer(event.reportedTotal), .real(event.durationMS),
-                        .real(event.firstTokenMS), .real(event.reportedSpeed)
-                    ]
-                    for (index, value) in values.enumerated() { try statement.bind(value, at: Int32(index + 1)) }
+                    try statement.bind(LedgerProjection.bindings(event))
                     _ = try statement.next()
                     try statement.reset()
                 }
@@ -260,23 +260,11 @@ public final class UsageLedger: @unchecked Sendable {
 
     public func events() throws -> [UsageEvent] {
         try lock.withLock {
-            let query = try db.prepare("""
-                SELECT source, id, session_id, project, model, provider, event_time, input, output,
-                       cache_read, cache_write, reasoning, reported_total, duration_ms, first_token_ms, reported_speed
-                FROM events ORDER BY event_time, source, id
-                """)
+            let query = try db.prepare("SELECT " + LedgerProjection.eventColumns + " FROM events ORDER BY event_time,source,id")
             var result: [UsageEvent] = []
             while try query.next() {
                 try Task.checkCancellation()
-                guard let raw = query.text(0), let source = SourceKind(rawValue: raw),
-                      let id = query.text(1), let session = query.text(2) else { throw DatabaseError.invalidLedger }
-                result.append(UsageEvent(
-                    id: id, source: source, sessionID: session, project: query.text(3), model: query.text(4),
-                    provider: query.text(5), timestamp: query.real(6).map(Date.init(timeIntervalSince1970:)),
-                    input: query.integer(7), output: query.integer(8), cacheRead: query.integer(9),
-                    cacheWrite: query.integer(10), reasoning: query.integer(11), reportedTotal: query.integer(12),
-                    durationMS: query.real(13), firstTokenMS: query.real(14), reportedSpeed: query.real(15)
-                ))
+                result.append(try LedgerProjection.raw(query))
             }
             return result
         }

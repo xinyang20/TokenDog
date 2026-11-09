@@ -3,7 +3,7 @@ import Foundation
 enum LedgerProjection {
   static let unknownHour: Int = -9_000_000_000_000
   static let eventColumns =
-    "source,id,session_id,project,model,provider,event_time,input,output,cache_read,cache_write,reasoning,reported_total,duration_ms,first_token_ms,reported_speed"
+    "source,id,session_id,project,model,provider,event_time,input,output,cache_read,cache_write,reasoning,reported_total,duration_ms,first_token_ms,reported_speed,context_tokens,context_window,turn_duration_ms,turn_first_token_ms,outcome,turn_output_tokens"
   static let metadataColumns =
     "source,id,title,project,project_name,directory,started_at,updated_at,parent_id,role,model,git_origin,git_branch,title_updated_at"
   static let dimensions =
@@ -94,7 +94,9 @@ enum LedgerProjection {
       output: q.integer(8),
       cacheRead: q.integer(9), cacheWrite: q.integer(10), reasoning: q.integer(11),
       reportedTotal: q.integer(12),
-      durationMS: q.real(13), firstTokenMS: q.real(14), reportedSpeed: q.real(15))
+      durationMS: q.real(13), firstTokenMS: q.real(14), reportedSpeed: q.real(15),
+      contextTokens: q.integer(16), contextWindow: q.integer(17), turnDurationMS: q.integer(18), turnFirstTokenMS: q.integer(19),
+      turnOutputTokens: q.integer(21), outcome: q.text(20).flatMap(RequestOutcome.init(rawValue:)))
   }
 
   static func metadata(_ q: SQLiteStatement) throws -> SessionMetadata {
@@ -116,7 +118,7 @@ enum LedgerProjection {
       .real(e.timestamp?.timeIntervalSince1970), .integer(e.input), .integer(e.output),
       .integer(e.cacheRead), .integer(e.cacheWrite),
       .integer(e.reasoning), .integer(e.reportedTotal), .real(e.durationMS), .real(e.firstTokenMS),
-      .real(e.reportedSpeed),
+      .real(e.reportedSpeed), .integer(e.contextTokens), .integer(e.contextWindow), .integer(e.turnDurationMS), .integer(e.turnFirstTokenMS), .text(e.outcome?.rawValue), .integer(e.turnOutputTokens),
     ]
   }
   static func metadataBindings(_ m: SessionMetadata) -> [SQLiteValue] {
@@ -183,7 +185,7 @@ final class FactWriter {
       """
       INSERT INTO event_facts(\(LedgerProjection.eventColumns),project_key,display_name,model_key,channel,bot,
          hour,total,currency,amount,price_status,price_reason,price_version,price_detail)
-      VALUES(\(Array(repeating:"?",count:29).joined(separator:","))) ON CONFLICT(source,id) DO UPDATE SET
+      VALUES(\(Array(repeating:"?",count:35).joined(separator:","))) ON CONFLICT(source,id) DO UPDATE SET
       \((LedgerProjection.eventColumns.components(separatedBy:",").dropFirst(2) +
                ["project_key","display_name","model_key","channel","bot","hour","total","currency","amount","price_status","price_reason","price_version","price_detail"])
                 .map{"\($0)=excluded.\($0)"}.joined(separator:","))
@@ -234,7 +236,8 @@ final class FactWriter {
       timestamp: e.timestamp, input: e.input, output: e.output, cacheRead: e.cacheRead,
       cacheWrite: e.cacheWrite, reasoning: e.reasoning,
       reportedTotal: e.reportedTotal, durationMS: e.durationMS, firstTokenMS: e.firstTokenMS,
-      reportedSpeed: e.reportedSpeed)
+      reportedSpeed: e.reportedSpeed, contextTokens: e.contextTokens, contextWindow: e.contextWindow,
+      turnDurationMS: e.turnDurationMS, turnFirstTokenMS: e.turnFirstTokenMS, turnOutputTokens: e.turnOutputTokens, outcome: e.outcome)
     let (price, reason) = PriceBook.valuation(normalized)
     let priceStatus: LedgerPriceStatus =
       price.map { $0.isCarriedForward ? .carried : .priced } ?? .unpriced

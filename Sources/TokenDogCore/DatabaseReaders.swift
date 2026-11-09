@@ -35,7 +35,8 @@ public enum DatabaseReaders {
                    json_extract(m.chat_message,'$.metadata.metrics.total_time_ms'),
                    json_extract(m.chat_message,'$.metadata.metrics.ttft_ms'),
                    json_extract(m.chat_message,'$.metadata.metrics.tokens_per_sec'),
-                   json_extract(m.chat_message,'$.metadata.num_tokens')
+                   json_extract(m.chat_message,'$.metadata.num_tokens'),
+                   json_extract(m.chat_message,'$.metadata.metrics.context_input_tokens')
             FROM message_nodes m \(join) WHERE json_valid(m.chat_message)
                 AND json_extract(m.chat_message,'$.role')='assistant' ORDER BY \(row)
             """)
@@ -53,7 +54,8 @@ public enum DatabaseReaders {
             let event = UsageEvent(id: id, source: .devinCLI, sessionID: session,
                 project: nonempty(query.text(3)), model: nonempty(query.text(4)), provider: "devin",
                 timestamp: timestamp, input: input, output: output ?? fallbackOutput, cacheRead: read, cacheWrite: write,
-                durationMS: duration, firstTokenMS: query.real(11).flatMap { $0 >= 0 ? $0 : nil }, reportedSpeed: positive(query.real(12)))
+                durationMS: duration, firstTokenMS: query.real(11).flatMap { $0 >= 0 ? $0 : nil }, reportedSpeed: positive(query.real(12)),
+                contextTokens: count(query, 14))
             if events[id]?.total == nil || event.total != nil { events[id] = event }
         }
         return Array(events.values)
@@ -90,7 +92,10 @@ public enum DatabaseReaders {
                        json_extract(m.data,'$.time.created'), json_extract(m.data,'$.time.completed'),
                        json_extract(m.data,'$.tokens.input'), json_extract(m.data,'$.tokens.output'),
                        json_extract(m.data,'$.tokens.cache.read'), json_extract(m.data,'$.tokens.cache.write'),
-                       json_extract(m.data,'$.tokens.reasoning'), json_extract(m.data,'$.tokens.total')
+                       json_extract(m.data,'$.tokens.reasoning'), json_extract(m.data,'$.tokens.total'),
+                       CASE WHEN json_extract(m.data,'$.error.name') IN ('MessageAbortedError','AbortError') THEN 'cancelled'
+                            WHEN json_type(m.data,'$.error')='object' THEN 'failed'
+                            WHEN json_extract(m.data,'$.finish') IN ('stop','tool-calls','length') THEN 'completed' END
                 FROM \(table) m \(joins.joined(separator: " ")) WHERE json_valid(m.data) AND \(role)
                        AND json_type(m.data,'$.tokens')='object' ORDER BY m.id
                 """)
@@ -105,7 +110,7 @@ public enum DatabaseReaders {
                 events[id] = UsageEvent(id: id, source: .openCode, sessionID: session, project: nonempty(query.text(2)),
                     model: nonempty(query.text(3)), provider: nonempty(query.text(4)), timestamp: millisDate(start),
                     input: count(query, 7), output: inclusiveOutput, cacheRead: count(query, 9), cacheWrite: count(query, 10),
-                    reasoning: reasoning, reportedTotal: count(query, 12), durationMS: duration)
+                    reasoning: reasoning, reportedTotal: count(query, 12), durationMS: duration, outcome: RequestOutcome.reported(query.text(13)))
             }
         }
         guard recognized else { throw DatabaseError.incompatibleSource }
@@ -121,7 +126,7 @@ public enum DatabaseReaders {
         let project = dirs.isEmpty ? "NULL" : "coalesce(" + (dirs + ["NULL"]).joined(separator: ",") + ")"
         let columns = ["model_id","provider_id","started_at","completed_at","duration_ms","time_to_first_token_ms",
                        "input_tokens","output_tokens","cache_read_input_tokens","cache_creation_input_tokens",
-                       "reasoning_tokens","provider_total_tokens","computed_total_tokens"]
+                       "reasoning_tokens","provider_total_tokens","computed_total_tokens","status","cancelled_by_user"]
         let fields = columns.map { usage.contains($0) ? "m." + $0 : "NULL" }
         let query = try db.prepare("""
             SELECT m.id,m.session_id,\(project),\(fields.joined(separator: ","))
@@ -146,7 +151,8 @@ public enum DatabaseReaders {
             events.append(UsageEvent(id: id, source: .zcode, sessionID: session, project: nonempty(query.text(2)),
                 model: nonempty(query.text(3)), provider: nonempty(query.text(4)), timestamp: millisDate(start),
                 input: input, output: output, cacheRead: read, cacheWrite: write, reasoning: reasoning,
-                reportedTotal: total, durationMS: duration, firstTokenMS: query.real(8).flatMap { $0 >= 0 ? $0 : nil }))
+                reportedTotal: total, durationMS: duration, firstTokenMS: query.real(8).flatMap { $0 >= 0 ? $0 : nil },
+                outcome: query.integer(17) == 1 ? .cancelled : RequestOutcome.reported(query.text(16))))
         }
         return events
     }

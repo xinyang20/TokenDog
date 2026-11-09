@@ -12,6 +12,9 @@ struct DSHLog {
     private var seedLength = 0
     private var model: String?
     private var provider: String?
+    private var contextWindow: Int?
+    private var contextModel: String?
+    private var contextProvider: String?
     private var steps: [Step: Attempt] = [:]
     private var events: [String: UsageEvent] = [:]
     private(set) var activity: HarnessActivity?
@@ -46,6 +49,10 @@ struct DSHLog {
                 title = new
                 titleTime = time
             }
+        case "request/context":
+            contextWindow = data.count("contextWindow").flatMap { $0 > 0 ? $0 : nil }
+            contextModel = data.string("model")
+            contextProvider = data.string("provider")
         case "request/header":
             let config = data.field("header")?.field("config")
             model = config?.string("model")
@@ -102,11 +109,15 @@ struct DSHLog {
                 return Double(until - start)
             }
             let stamp = time.map { Date(timeIntervalSince1970: Double($0) / 1000) }
+            let requestedModel = routing?.string("model") ?? model
+            let requestedProvider = routing?.string("provider") ?? provider
+            let sameRoute = (contextModel == nil || requestedModel == contextModel) && (contextProvider == nil || requestedProvider == contextProvider)
             events[key] = UsageEvent(id: key, source: .dsh, sessionID: session, project: project,
                 model: servedModel ?? routing?.string("model") ?? model,
                 provider: routing?.string("provider") ?? provider, timestamp: stamp, input: input,
                 output: output, cacheRead: cache, cacheWrite: write, reasoning: usage.count("reasoningTokens"),
-                reportedTotal: total, durationMS: interval(end), firstTokenMS: interval(firstOutput))
+                reportedTotal: total, durationMS: interval(end), firstTokenMS: interval(firstOutput),
+                contextTokens: summary ? nil : total, contextWindow: !summary && sameRoute ? contextWindow : nil)
         default: break
         }
     }

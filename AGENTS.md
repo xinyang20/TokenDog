@@ -12,7 +12,7 @@ TokenDog 是个人开源项目，只满足项目负责人的自用需求，不�
 
 ## 仓库与工具
 
-- `references/` 下是独立的上游浅克隆（Token Monitor、tokscale、Token Tracker、CodexBar），由根目录的 `.gitignore` 整体排除。查阅源码、测试和许可证即可。不要把它们登记为子模块、编译依赖或可发布资源。未经项目负责人要求，不新增参考仓库。
+- `references/` 下是独立的上游浅克隆（Token Monitor、tokscale、Token Tracker、CodexBar、EasyCLIProxyAPI），由根目录的 `.gitignore` 整体排除。查阅源码、测试和许可证即可。不要把它们登记为子模块、编译依赖或可发布资源。未经项目负责人要求，不新增参考仓库。
 - 未来的 macOS 工程通过 Xcode 构建，Swift 依赖通过 Swift Package Manager 管理，应用的共享工程配置与依赖锁文件纳入版本控制。主程序不启用 App Sandbox，使用 Hardened Runtime。
 - 如需 Python 或 Node 辅助工具，先检查项目清单、锁文件和已有环境。Python 使用 uv，Node 使用 pnpm。遵循用户提供的全局环境规则，不更改系统级 Python。
 - 每次提交只包含同一目的的文件，提交前检查暂存区和忽略规则。第三方代码或资源若需复用，应先核对具体许可证，保留所需声明。

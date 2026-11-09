@@ -93,6 +93,9 @@ struct CodexLog {
               stamp >= (activity?.observedAt ?? .distantPast) else { return }
         activity = HarnessActivity(source: .codex, sessionID: session, observedAt: stamp, phase: phase)
     }
+    private var eventTurns: [String: String] = [:]
+    private var turnOutputs: [String: Int] = [:]
+    private var turnTimings: [String: (Int?, Int?)] = [:]
     private var previous: CodexUsage?
     private var replaying = false
     private var userFork = false
@@ -157,6 +160,10 @@ struct CodexLog {
                 }.joined(separator: "/")
                 key = "\(session ?? "")|record|\(payload.string("turn_id") ?? turn ?? "")|\(stamp)|\(counters)"
             }
+            if let id = payload.string("turn_id") ?? turn {
+                eventTurns[key] = id
+                turnOutputs[id] = payload.field("turn_token_usage")?.count("output_tokens")
+            }
             pending = (event(key, row: row, usage: usage, model: payload.string("model") ?? model), usage)
         case "event_msg":
             switch payload.string("type") {
@@ -166,6 +173,9 @@ struct CodexLog {
                 if !replaying { turn = id ?? turn }
                 mark(.running, row: row)
             case "task_complete", "turn_aborted":
+                if !quotasOnly, !replaying, let id = payload.string("turn_id") {
+                    turnTimings[id] = (payload.count("duration_ms"), payload.count("time_to_first_token_ms"))
+                }
                 if let id = payload.string("turn_id"), let turn, id != turn { break }
                 mark(.ended, row: row)
             case "token_count":
@@ -232,7 +242,12 @@ struct CodexLog {
         guard let chosen else { return }
         if let pending, let last, pending.usage.input == last.input, pending.usage.output == last.output {
             // The request and the aggregate snapshot are two reports of one response.
-            events[pending.event.id] = pending.event
+            var measured = pending.event
+            if eventTurns[measured.id] == turn {
+                measured.contextTokens = last.total
+                measured.contextWindow = info.count("model_context_window").flatMap { $0 > 0 ? $0 : nil }
+            }
+            events[measured.id] = measured
             self.pending = nil
             return
         }
@@ -240,7 +255,14 @@ struct CodexLog {
         let stamp = row.string("timestamp") ?? ""
         if previousStamp == stamp { stampOrdinal += 1 } else { stampOrdinal = 0; previousStamp = stamp }
         let key = "\(session ?? "")|count|\(turn ?? "")|\(stamp)|\(stampOrdinal)"
-        events[key] = event(key, row: row, usage: chosen, model: model)
+        var measured = event(key, row: row, usage: chosen, model: model)
+        if let last, chosen == last {
+            measured.contextTokens = last.total
+            measured.contextWindow = info.count("model_context_window").flatMap { $0 > 0 ? $0 : nil }
+        }
+        eventTurns[key] = turn
+        if let turn { turnOutputs.removeValue(forKey: turn) }
+        events[key] = measured
     }
 
     private func time(_ row: LogFields) -> Date? {
@@ -294,6 +316,14 @@ struct CodexLog {
     mutating func finish() throws -> [UsageEvent] {
         guard ownsHeader else { throw ImportError.incompatibleFormat }
         flushPending()
-        return Array(events.values)
+        return events.values.map { event in
+            var row = event
+            if let turnID = eventTurns[row.id], let timing = turnTimings[turnID] {
+                row.turnOutputTokens = turnOutputs[turnID]
+                row.turnDurationMS = timing.0
+                row.turnFirstTokenMS = timing.1
+            }
+            return row
+        }
     }
 }

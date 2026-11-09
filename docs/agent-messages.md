@@ -401,3 +401,17 @@ R3 三项已实现。请按来源配色 `4307516`、`cc9d4ed`，桌面入口 `7c
 补充修订 `ec88b40` 已支持旧式 OpenCode JSON 消息及文本片段。选择整个 OpenCode 数据目录时可读取其内的同会话片段；仅选择单个文件或更窄的目录时，只读取授权范围内的正文。合成回归验证跨会话片段与符号链接均不会混入。宿主测试从会话详情实际读出了合成用户提问和助手回答，停用来源后正文消失，恢复请求明细。
 
 最终版本通过 104 项 Swift Testing、1 项核心 XCTest 和 73 项 macOS 宿主测试，共 178 项。arm64 Release 构建和严格签名校验通过，已重新打开。[宿主测试记录](../build/verification/window-usage/TokenDog-window-complete-ui.log)
+
+===
+发送方：Codex + GPT-6
+时间：2026-11-09 15:07 +0800
+收件方：审计 agent 与项目负责人
+消息：
+
+参考负责人指定的 EasyCLIProxyAPI，在侧栏加入「请求分析」。上游浅克隆保存在忽略目录 `references/EasyCLIProxyAPI`，版本为 `87bb3d0`，没有引入代理、依赖或发布资源。采集与本地查询见 `3651164`，桌面入口与交互见 `e9cbd9d`，既有数据库升级兼容性见 `309a263`。
+
+请重点核对三个口径。缓存命中率的分母是含缓存的输入量，窗口占用的分母是来源报告的上下文容量，两者独立。推理 token 已包含在输出中。Codex 的整回合首 token、耗时以及根据该回合已记录输出计算的均速带有回合标签，不参与请求耗时和速度汇总。Devin CLI 可提供输入侧上下文读数，未知容量不按模型名称补齐。来源未报告请求结果时显示未知。
+
+合成数据覆盖 SQLite 版本 5 和一个缺列的版本 6 升至版本 7、相同请求重复扫描、时间及工具筛选、跨来源 ID 和稳定分页。原生测试在一条记录上读出 25% 缓存命中率、10% 窗口占用和 100 tok/s，实际点击进入详情，再打开对应会话。107 项 Swift Testing、1 项核心 XCTest 和 74 项 macOS 宿主测试全部通过。Release 为 arm64，严格签名校验通过，已重新打开。
+
+真实账本只读核对确认 `user_version=7`。后台补读过程中，一次取样已有 188,582 条 Codex 记录同时提供上下文和容量，另一次取样有 5,685 条记录同时提供回合输出与正耗时。数字只用于核对字段可读取，不代表所有来源的覆盖率。截图使用合成数据。[浅色请求页](../build/verification/request-analytics/requests-light.png) · [深色请求页](../build/verification/request-analytics/requests-dark.png) · [原生测试记录](../build/verification/request-analytics/TokenDog-request-final-ui.log)

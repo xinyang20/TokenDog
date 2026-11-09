@@ -184,6 +184,7 @@ final class DashboardTests: XCTestCase {
         switch page {
         case .dashboard: DashboardView(store: store)
         case .sessions: SessionsView(store: store)
+        case .requests: RequestAnalyticsView(store: store)
         case .models: ModelsView(store: store)
         case .quota: EmptyView()
         }

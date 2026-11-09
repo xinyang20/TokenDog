@@ -61,8 +61,10 @@ enum DemoMode {
                     events.append(UsageEvent(id: observedID, source: source, sessionID: id, project: project,
                         model: model, provider: provider,
                         timestamp: time.addingTimeInterval(Double(-turn * 60)), input: (230 + n % 37) * (turn + 1),
-                        output: 240 + n % 116, cacheRead: n % 6 * 950, cacheWrite: 0, durationMS: Double(2200 + n % 97 * 19),
-                        firstTokenMS: Double(160 + n % 191)))
+                        output: 240 + n % 116, cacheRead: n % 6 * 950, cacheWrite: 0, reasoning: 12 + n % 37, durationMS: Double(2200 + n % 97 * 19),
+                        firstTokenMS: Double(160 + n % 191),
+                        contextTokens: [.codex, .dsh].contains(source) ? (230 + n % 37) * (turn + 1) + n % 6 * 950 + 240 + n % 116 : nil,
+                        contextWindow: [.codex, .dsh].contains(source) ? 32_768 : nil))
                 }
             }
         }

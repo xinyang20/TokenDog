@@ -6,11 +6,12 @@ import TokenDogCore
 enum LibrarySection: String, CaseIterable { case sessions = "会话", projects = "项目" }
 
 enum Page: String, CaseIterable {
-    case dashboard = "总览", sessions = "会话与项目", models = "模型", quota = "额度"
+    case dashboard = "总览", sessions = "会话与项目", requests = "请求分析", models = "模型", quota = "额度"
     var symbol: String {
         switch self {
         case .dashboard: "chart.bar.xaxis"
         case .sessions: "folder"
+        case .requests: "list.bullet.rectangle"
         case .models: "cpu"
         case .quota: "gauge.with.dots.needle.50percent"
         }

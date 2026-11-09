@@ -14,12 +14,18 @@ enum LegacyOpenCodeReader {
             let (sum, overflow) = count.addingReportingOverflow(reasoning ?? 0)
             return overflow ? nil : sum
         }
+        let outcome: RequestOutcome?
+        if let error = message.field("error") {
+            outcome = ["MessageAbortedError", "AbortError"].contains(error.string("name") ?? "") ? .cancelled : .failed
+        } else {
+            outcome = ["stop", "tool-calls", "length"].contains(message.string("finish") ?? "") ? .completed : nil
+        }
         return [UsageEvent(id: id, source: .openCode, sessionID: session,
                            project: message.field("path")?.string("root") ?? message.field("path")?.string("cwd"),
                            model: message.string("modelID"), provider: message.string("providerID"),
                            timestamp: start.map { Date(timeIntervalSince1970: Double($0) / 1000) },
                            input: tokens.count("input"), output: output, cacheRead: tokens.field("cache")?.count("read"),
                            cacheWrite: tokens.field("cache")?.count("write"), reasoning: reasoning,
-                           reportedTotal: tokens.count("total"), durationMS: duration)]
+                           reportedTotal: tokens.count("total"), durationMS: duration, outcome: outcome)]
     }
 }
