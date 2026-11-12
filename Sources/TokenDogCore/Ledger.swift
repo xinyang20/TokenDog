@@ -16,7 +16,7 @@ public final class UsageLedger: @unchecked Sendable {
         try readDB.execute("PRAGMA query_only=ON")
         try db.transaction {
             let version = try db.prepare("PRAGMA user_version")
-            guard try version.next(), let value = version.integer(0), value <= 7 else { throw DatabaseError.invalidLedger }
+            guard try version.next(), let value = version.integer(0), value <= 8 else { throw DatabaseError.invalidLedger }
             _ = try version.next()
             if value == 0 {
                 try db.execute("""
@@ -54,6 +54,20 @@ public final class UsageLedger: @unchecked Sendable {
                 }
                 try db.execute("CREATE INDEX IF NOT EXISTS facts_by_time ON event_facts(event_time DESC,source,id DESC)")
             }
+            if value < 8 {
+                for table in ["events", "event_facts"] {
+                    let existing = try db.columns(in: table)
+                    for column in ["factory_credits", "observation_start", "observation_end"] where !existing.contains(column) {
+                        try db.execute("ALTER TABLE \(table) ADD COLUMN \(column) REAL")
+                    }
+                }
+                let hourlyColumns = try db.columns(in: "hourly")
+                for column in ["fsc_sum", "fsc_count"] where !hourlyColumns.contains(column) {
+                    try db.execute("ALTER TABLE hourly ADD COLUMN \(column) NUMERIC NOT NULL DEFAULT 0")
+                }
+                try db.execute("CREATE INDEX IF NOT EXISTS droid_facts_time ON event_facts(event_time,observation_start) WHERE source='droid'")
+                try db.execute("CREATE TABLE IF NOT EXISTS droid_baselines(session_id TEXT PRIMARY KEY, payload TEXT NOT NULL, conflict INTEGER NOT NULL) WITHOUT ROWID")
+            }
             if value < 3 {
                 try rebuildAllFacts()
                 try db.execute("PRAGMA user_version=3")
@@ -84,7 +98,7 @@ public final class UsageLedger: @unchecked Sendable {
                     PRAGMA user_version=5;
                     """)
             }
-            if value < 7 { try db.execute("PRAGMA user_version=7") }
+            if value < 8 { try db.execute("PRAGMA user_version=8") }
         }
     }
 
@@ -278,6 +292,7 @@ public final class UsageLedger: @unchecked Sendable {
                     try delete.bind(.text(source.rawValue), at: 1)
                     _ = try delete.next()
                 }
+                if source == .droid { try db.execute("DELETE FROM droid_baselines") }
                 if source == .devinCLI || source == .devinDesktop { try rebuildDevin() }
                 if source == .cursor { try db.execute("DELETE FROM cursor_pending") }
                 try LedgerProjection.flush(db)

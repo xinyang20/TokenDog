@@ -2,11 +2,11 @@ import Foundation
 
 public enum SubscriptionPlan: String, Codable, CaseIterable, Sendable {
   case deepSeekAPI, openCodeGo, glmDomestic, glmStart, glmInternational, chatGPT, devin,
-    cursorLegacy, xSubscription
+    cursorLegacy, xSubscription, factory
 }
 
 public enum SubscriptionPool: String, Codable, CaseIterable, Sendable {
-  case plan, cursorModels, otherModels, grokBot, shared, prepaid
+  case plan, cursorModels, otherModels, grokBot, shared, prepaid, factoryStandard, factoryCore, factoryPremium
 }
 
 public enum SubscriptionUsageStatus: String, Codable, Sendable {
@@ -26,6 +26,7 @@ public struct SubscriptionAmounts: Equatable, Sendable {
   }
   public var usd: Double?
   public var cny: Double?
+  public var factoryCredits: Double?
   public var pricedTokens = 0
   public var pricedRecords = 0
   public var priceCoverage: Double? {
@@ -98,9 +99,9 @@ extension UsageLedger {
                sum(\(SubscriptionAttribution.requestMeter)),
                sum(CASE WHEN currency='USD' THEN amount END),
                sum(CASE WHEN currency='CNY' THEN amount END),
-               sum(CASE WHEN amount IS NOT NULL THEN total END),count(amount)
+               sum(CASE WHEN amount IS NOT NULL THEN total END),count(amount),sum(factory_credits)
         FROM event_facts INDEXED BY facts_by_hour
-        WHERE hour BETWEEN ? AND ? AND event_time>=? AND event_time<? AND (\(rule.eligible))
+        WHERE hour BETWEEN ? AND ? AND event_time>=? AND event_time<? AND (source<>\'droid\' OR observation_start>=?3) AND (\(rule.eligible))
         GROUP BY attributed
         """, [.integer(lo), .integer(hi), .real(start), .real(end)])
       var confirmed = SubscriptionAmounts()
@@ -116,6 +117,7 @@ extension UsageLedger {
         amounts.cny = rows.real(6)
         amounts.pricedTokens = rows.integer(7) ?? 0
         amounts.pricedRecords = rows.integer(8) ?? 0
+        amounts.factoryCredits = rows.real(9)
         if rows.integer(0) == 1 { confirmed = amounts } else { unattributed = amounts }
       }
 
@@ -123,9 +125,17 @@ extension UsageLedger {
         "SELECT count(*) FROM event_facts INDEXED BY facts_by_hour WHERE hour=? AND (\(rule.eligible))",
         [.integer(LedgerProjection.unknownHour)])
       _ = try undated.next()
+      var omitted = undated.integer(0) ?? 0
+      if plan == .factory {
+        let crossing = try readDB.statement("""
+          SELECT count(*) FROM event_facts WHERE source='droid' AND event_time>=?1 AND observation_start<?2
+            AND (observation_start<?1 OR event_time>=?2)
+          """, [.real(start), .real(end)])
+        if try crossing.next() { omitted += crossing.integer(0) ?? 0 }
+      }
       return SubscriptionWindowUsage(
         plan: plan, pool: pool, interval: interval,
-        confirmed: confirmed, unattributed: unattributed, untimedRecords: undated.integer(0) ?? 0,
+        confirmed: confirmed, unattributed: unattributed, untimedRecords: omitted,
         note: rule.note)
     }
   }
@@ -160,12 +170,20 @@ private struct SubscriptionAttribution {
         note = "同期候选活动按已知模型类别筛选。Auto、未知路由可出现在两个池，无法确定是否消耗月额度或按量付费。"
       case .shared:
         note = "仅列本地可见的 Grok Bot 和可能使用第一方模型的活动。账本未区分共享周额度与超额预付。"
+      case .factoryStandard, .factoryCore, .factoryPremium: throw ImportError.incompatibleFormat
       case .prepaid:
         note = "第三方模型和超额的第一方活动都可能使用预付余额。账本未记录每次扣款或余额变化。"
       }
       return
     }
 
+    if plan == .factory {
+      guard [.factoryStandard, .factoryCore, .factoryPremium, .plan].contains(pool) else { throw ImportError.incompatibleFormat }
+      confirmed = "0"
+      eligible = "source='droid'"
+      note = "本地会话未报告账户和扣款池，仅列完整落在窗口内的同期观测。"
+      return
+    }
     guard pool == .plan else { throw ImportError.incompatibleFormat }
     let channel: String
     let tools: String
@@ -190,7 +208,7 @@ private struct SubscriptionAttribution {
       (channel, tools) = ("GLM 国内 Start Plan", "'zcode'")
     case .glmInternational:
       (channel, tools) = ("GLM 国际 Coding Plan", "'openCode'")
-    case .cursorLegacy, .xSubscription:
+    case .cursorLegacy, .xSubscription, .factory:
       throw ImportError.incompatibleFormat
     }
     confirmed = "channel='\(channel)'"

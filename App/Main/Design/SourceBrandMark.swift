@@ -16,6 +16,7 @@ struct SourceBrandMark: View {
         let bundle: String = switch source {
         case .codex: "com.openai.codex"
         case .cursor: "com.todesktop.230313mzl4w4u92"
+        case .droid: "com.electron.factory"
         case .devinCLI, .devinDesktop: "com.exafunction.windsurf"
         case .openCode: "ai.opencode.desktop"
         case .zcode: "dev.zcode.app"

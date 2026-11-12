@@ -1,10 +1,11 @@
 import Foundation
 
 public enum SourceKind: String, CaseIterable, Codable, Sendable {
-    case codex, dsh, devinCLI, devinDesktop, openCode, zcode, cursor
+    case codex, dsh, devinCLI, devinDesktop, openCode, zcode, cursor, droid
 
     public var label: String {
         switch self {
+        case .droid: "Factory Droid"
         case .codex: "Codex"
         case .dsh: "DeepSeek Harness"
         case .devinCLI: "Devin CLI"
@@ -59,7 +60,8 @@ public struct UsageEvent: Identifiable, Codable, Equatable, Sendable {
                 input: Int? = nil, output: Int? = nil, cacheRead: Int? = nil, cacheWrite: Int? = nil,
                 reasoning: Int? = nil, reportedTotal: Int? = nil, durationMS: Double? = nil,
                 firstTokenMS: Double? = nil, reportedSpeed: Double? = nil,
-                contextTokens: Int? = nil, contextWindow: Int? = nil, turnDurationMS: Int? = nil, turnFirstTokenMS: Int? = nil, turnOutputTokens: Int? = nil, outcome: RequestOutcome? = nil) {
+                contextTokens: Int? = nil, contextWindow: Int? = nil, turnDurationMS: Int? = nil, turnFirstTokenMS: Int? = nil, turnOutputTokens: Int? = nil, outcome: RequestOutcome? = nil,
+                factoryCredits: Double? = nil, observationStart: Date? = nil, observationEnd: Date? = nil) {
         self.id = id
         self.source = source
         self.sessionID = sessionID
@@ -82,10 +84,19 @@ public struct UsageEvent: Identifiable, Codable, Equatable, Sendable {
         self.turnFirstTokenMS = turnFirstTokenMS
         self.turnOutputTokens = turnOutputTokens
         self.outcome = outcome
+        self.factoryCredits = factoryCredits
+        self.observationStart = observationStart
+        self.observationEnd = observationEnd
     }
+
+    public internal(set) var factoryCredits: Double?
+    public internal(set) var observationStart: Date?
+    public internal(set) var observationEnd: Date?
+    public var isDroidAggregate: Bool { source == .droid }
 
     public var total: Int? {
         if let reportedTotal { return reportedTotal >= 0 ? reportedTotal : nil }
+        if isDroidAggregate { return nil }
         guard let input, let output else { return nil }
         var total = 0
         for count in [input, output, cacheRead ?? 0, cacheWrite ?? 0] {
@@ -99,6 +110,7 @@ public struct UsageEvent: Identifiable, Codable, Equatable, Sendable {
     /// The total prompt includes uncached input and both cache lanes. A reported total
     /// can establish the missing lanes when its difference from output is consistent.
     public var promptTokens: Int? {
+        if isDroidAggregate && reportedTotal == nil { return nil }
         guard let input, input >= 0 else { return nil }
         let lanes = [input, cacheRead ?? 0, cacheWrite ?? 0]
         var known = 0
@@ -147,6 +159,7 @@ public struct UsageEvent: Identifiable, Codable, Equatable, Sendable {
         case (.openCode, "zhipuai-coding-plan"): "GLM 国内 Coding Plan"
         case (.openCode, "deepseek"), (.dsh, "deepseek"): "DeepSeek API"
         case (.cursor, _): "Cursor（套餐代际以额度页为准）"
+        case (.droid, _): "Factory Droid（计费池待确认）"
         case (.devinCLI, _), (.devinDesktop, _): "Devin"
         case (.codex, "openai"): "OpenAI（付费渠道待确认）"
         case (_, nil), (_, ""): "渠道未知"
@@ -172,6 +185,7 @@ public struct ScanReport: Sendable {
     public var filesSkipped = 0
     public var imported = 0
     public var missingPreviouslySeen = 0
+    public var counterConflicts = 0
     public var filesFailed = 0
     public var firstFailure: String?
 }

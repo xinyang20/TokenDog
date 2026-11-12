@@ -52,10 +52,10 @@ extension QuotaCenter {
             }
             if let match { matchedMetrics.insert(match) }
             let existing = match.map { lines[$0] }
-            guard existing != nil || quantity != nil else { continue }
+            guard sample.plan == .factory || existing != nil || quantity != nil else { continue }
             let value = [existing?.value, quantity].compactMap { $0 }.joined(separator: " · ")
             let line = QuotaDisplayLine(id: "\(sample.plan.rawValue)/\(sample.pool.rawValue)/\(sample.windowKey)", label: sample.label,
-                usedPercent: sample.percentUsed, value: value, reset: sample.resetsAt, observedAt: sample.observedAt)
+                usedPercent: sample.percentUsed, value: value.isEmpty ? "未知" : value, reset: sample.resetsAt, observedAt: sample.observedAt)
             if let match { lines[match] = line } else { lines.append(line) }
         }
         return lines.map { line in
@@ -88,6 +88,7 @@ extension QuotaCenter {
     }
 
     func displayedIssue(_ key: String) -> QuotaProblem? {
+        if key == "factory" && displaysManualFactory { return nil }
         if key == "cursor" && showsManualCursor { return nil }
         return desktopProblems[key] ?? QuotaProvider(rawValue: key).flatMap { problems[$0] }
     }
@@ -133,7 +134,7 @@ struct QuotaCardPresentation {
 
         if refreshing { label = "正在刷新"; guidance = nil }
         else if let failed { label = stale ? "保留的旧值" : failed.label; guidance = stale ? failed.label + "。" + failed.action : failed.action }
-        else if let provider = QuotaProvider(rawValue:key), !connected {
+        else if let provider = QuotaProvider(rawValue:key), !connected, !(key == "factory" && origin == "手动记录") {
             label = configured ? "读取已停用" : "未连接"
             guidance = configured ? "可在管理连接中重新启用读取。" : "连接\(provider.label)后可读取账户额度。"
         } else if snapshot?.available == false {
@@ -162,6 +163,7 @@ struct QuotaView: View {
     @Environment(\.openSettings) private var openSettings
     @State private var connect: QuotaProvider?
     @State private var cursor = false
+    @State private var factoryEntry = false
     @State private var calculator: String?
     @State private var showsWindows = false
     @State private var windowPlan: SubscriptionPlan?
@@ -210,12 +212,12 @@ struct QuotaView: View {
                         }
                         if !disconnected.isEmpty {
                             DisclosureGroup(isExpanded: $showsDisconnected) {
-                                HStack {
+                                LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), alignment: .leading)], alignment: .leading) {
                                     ForEach(disconnected) { provider in
                                         Button("连接" + provider.label) { connect = provider }
                                             .buttonStyle(DashboardButton())
                                     }
-                                    Spacer()
+                                    if disconnected.contains(.factory) { Button("手动记录 Factory") { factoryEntry = true } }
                                 }.padding(.top, 8)
                             } label: {
                                 Text("未连接 · " + disconnected.map(\.label).joined(separator: "、"))
@@ -228,6 +230,7 @@ struct QuotaView: View {
         }.background(Theme.background)
         .sheet(item: $connect) { provider in QuotaConnectionSheet(provider: provider, center: center) }
         .sheet(isPresented: $cursor) { CursorQuotaForm(center: center) }
+        .sheet(isPresented: $factoryEntry) { OfficialWindowEntry(center: center, plan: .factory) }
         .sheet(isPresented: $showsVisibility) { QuotaVisibilitySheet(center: center) }
     }
     private func planForWindow(_ key: String) -> SubscriptionPlan? {
@@ -236,6 +239,7 @@ struct QuotaView: View {
         case "codex": return .chatGPT
         case "cursor": return center.displayedSnapshot(key)?.plan == "The X Subscription" ? .xSubscription : .cursorLegacy
         case "go": return .openCodeGo
+        case "factory": return .factory
         case "devin": return .devin
         case "glmCN": return .glmDomestic
         case "glmGlobal": return .glmInternational
@@ -292,11 +296,18 @@ struct QuotaView: View {
                         else { openSettings() }
                     }.buttonStyle(DashboardButton())
                     Spacer()
-                    Button("额度换算") { calculator = key }.buttonStyle(DashboardButton())
-                        .help("按已用比例和窗口上限换算额度")
-                        .popover(isPresented: Binding(get: { calculator == key }, set: { if !$0 { calculator = nil } })) {
-                            UsageCalculator(percent: lines.compactMap(\.usedPercent).first)
+                    if key == "factory" {
+                        Button("手动记录") { factoryEntry = true }.buttonStyle(DashboardButton())
+                        if center.snapshots["factory.manual"] != nil && center.snapshots["factory"] != nil {
+                            Button(center.displaysManualFactory ? "查看 API" : "查看手动") { center.selectManualFactory(!center.displaysManualFactory) }
                         }
+                    } else {
+                        Button("额度换算") { calculator = key }.buttonStyle(DashboardButton())
+                            .help("按已用比例和窗口上限换算额度")
+                            .popover(isPresented: Binding(get: { calculator == key }, set: { if !$0 { calculator = nil } })) {
+                                UsageCalculator(percent: lines.compactMap(\.usedPercent).first)
+                            }
+                    }
                 }
             }
         }

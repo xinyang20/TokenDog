@@ -140,6 +140,15 @@ public enum PriceBook {
             default: return (nil, "缺该模型与渠道的适用价目")
             }
         }
+        if event.isDroidAggregate && event.total == nil { return (nil, "累计分项是否重叠尚未确认") }
+        if event.isDroidAggregate, let start = event.observationStart {
+            if rate(for: model, provider: event.provider, at: start, rows: rows)?.since != row.since {
+                return (nil, "观测区间跨越价目生效时间")
+            }
+            if ["deepseek", "deepseek-go"].contains(row.rule), floor(start.timeIntervalSince1970 / 3600) != floor(time.timeIntervalSince1970 / 3600) {
+                return (nil, "跨小时汇总缺少分时计价明细")
+            }
+        }
         guard let input = event.input, let output = event.output, input >= 0, output >= 0 else { return (nil, "缺有效输入或输出计数") }
         let write = event.cacheWrite ?? 0
         // When the independent total is exhausted by known categories, an omitted
@@ -166,7 +175,7 @@ public enum PriceBook {
         case "grok47-aggregate" where prompt > 256_000:
             return (nil, "汇总记录缺少单次上下文档位")
         case "long272k" where prompt > 272_000:
-            guard event.source != .cursor else { return (nil, "汇总记录缺少单次上下文档位") }
+            guard event.source != .cursor && !event.isDroidAggregate else { return (nil, "汇总记录缺少单次上下文档位") }
             inputFactor = 2
             outputFactor = 1.5
         case "deepseek", "deepseek-go":

@@ -151,6 +151,7 @@ enum Theme {
         switch source {
         case .codex: color(0x236EA8, 0x79BEFF)
         case .dsh: color(0x193765, 0x6489C1)
+        case .droid: color(0x96471A, 0xF19859)
         case .devinCLI, .devinDesktop: color(0x83858B, 0xC0C3C9)
         case .openCode: color(0x7952A5, 0xC3A1ED)
         case .zcode: color(0x484C54, 0x858994)
@@ -162,6 +163,7 @@ enum Theme {
         switch source {
         case .codex: "terminal"
         case .dsh: "waveform"
+        case .droid: "shippingbox"
         case .devinCLI, .devinDesktop: "command"
         case .openCode: "chevron.left.forwardslash.chevron.right"
         case .zcode: "sparkles"
@@ -391,6 +393,7 @@ struct ProviderTile: View {
     let key: String
     var body: some View {
         switch key {
+        case "factory": SourceBrandMark(source: .droid, size: 32)
         case "codex": SourceBrandMark(source: .codex, size: 32)
         case "cursor": SourceBrandMark(source: .cursor, size: 32)
         case "go": SourceBrandMark(source: .openCode, size: 32)

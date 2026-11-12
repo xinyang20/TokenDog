@@ -19,6 +19,7 @@ private struct Selection {
       predicate(
         "\(timeColumn)>=? AND \(timeColumn)<?", .real(interval.start.timeIntervalSince1970),
         .real(interval.end.timeIntervalSince1970))
+      if timeColumn == "event_time" { predicate("source<>'droid' OR observation_start>=?", .real(interval.start.timeIntervalSince1970)) }
     }
   }
 }
@@ -40,19 +41,26 @@ private struct Slices {
     let hi = interval.end.timeIntervalSince1970
     let fullStart = ceil(lo / 3600) * 3600
     let fullEnd = floor(hi / 3600) * 3600
-    selected.predicate("hour>=? AND hour<?", .real(fullStart), .real(fullEnd))
+    selected.predicate("source<>'droid' AND hour>=? AND hour<?", .real(fullStart), .real(fullEnd))
     var statements = ["SELECT " + columns + " FROM hourly" + selected.sql]
     var bindings = selected.parameters
     // Half-hour time zones and partial-hour user ranges must not silently
     // include a complete hour. Read only the boundary requests in SQL.
     if fullStart != lo || fullEnd != hi {
       var edge = Selection(filter, timeColumn: "event_time", session: session)
-      edge.predicate("(hour<? OR hour>=?)", .real(fullStart), .real(fullEnd))
+      edge.predicate("source<>'droid' AND (hour<? OR hour>=?)", .real(fullStart), .real(fullEnd))
       statements.append(
         "SELECT " + dims + ","
           + metrics.map { "coalesce(" + $0.1 + ",0) AS " + $0.0 }.joined(separator: ",")
           + ",event_time AS first_at,event_time AS last_at FROM event_facts" + edge.sql)
       bindings += edge.parameters
+    }
+    if filter.source == nil || filter.source == .droid {
+      var droid = Selection(filter, timeColumn: "event_time", session: session)
+      droid.predicate("source='droid'")
+      statements.append("SELECT " + dims + "," + metrics.map { "coalesce(" + $0.1 + ",0) AS " + $0.0 }.joined(separator: ",")
+        + ",observation_start AS first_at,event_time AS last_at FROM event_facts" + droid.sql)
+      bindings += droid.parameters
     }
     sql = statements.joined(separator: " UNION ALL ")
     parameters = bindings
@@ -87,6 +95,7 @@ private func amount(_ q: SQLiteStatement, _ start: Int32 = 0) -> LedgerTotals {
   result.totalTimed = r(17)
   result.totalMS = r(18)
   result.speedSamples = n(19)
+  result.factoryCredits = n(21) > 0 ? r(20) : nil
   return result
 }
 
@@ -163,12 +172,12 @@ extension UsageLedger {
           filter.interval?.end.timeIntervalSince1970 ?? period.end.timeIntervalSince1970)
         let firstWhole = ceil(lo / 3600) * 3600
         let afterWhole = floor(hi / 3600) * 3600
-        if firstWhole < afterWhole { whole.append([key, firstWhole, afterWhole]) }
+        if firstWhole < afterWhole { whole.append([key, firstWhole, afterWhole, lo, hi]) }
         if lo < firstWhole {
-          edges.append([key, floor(lo / 3600) * 3600, lo, min(firstWhole, hi)])
+          edges.append([key, floor(lo / 3600) * 3600, lo, min(firstWhole, hi), lo, hi])
         }
         if afterWhole < hi && afterWhole >= firstWhole {
-          edges.append([key, afterWhole, afterWhole, hi])
+          edges.append([key, afterWhole, afterWhole, hi, lo, hi])
         }
         lastEnd = period.end.timeIntervalSince1970
         at = lastEnd
@@ -196,7 +205,7 @@ extension UsageLedger {
     if !whole.isEmpty {
       var select = Selection(filter)
       select.predicate(
-        "hour >= json_extract(b.value,'$[1]') AND hour < json_extract(b.value,'$[2]')")
+        "source<>'droid' AND hour >= json_extract(b.value,'$[1]') AND hour < json_extract(b.value,'$[2]')")
       inputs.append(
         "SELECT " + key + " AS slice," + band + " AS band,"
           + LedgerProjection.metrics.map(\.0).joined(separator: ",")
@@ -206,7 +215,7 @@ extension UsageLedger {
     if !edges.isEmpty {
       var select = Selection(filter)
       select.predicate(
-        "hour=json_extract(b.value,'$[1]') AND event_time>=json_extract(b.value,'$[2]') AND event_time<json_extract(b.value,'$[3]')"
+        "source<>'droid' AND hour=json_extract(b.value,'$[1]') AND event_time>=json_extract(b.value,'$[2]') AND event_time<json_extract(b.value,'$[3]')"
       )
       inputs.append(
         "SELECT " + key + " AS slice," + band + " AS band,"
@@ -214,6 +223,15 @@ extension UsageLedger {
             separator: ",")
           + " FROM json_each(?) b CROSS JOIN event_facts INDEXED BY facts_by_hour" + select.sql)
       parameters += [try ranges(edges)] + select.parameters
+    }
+    if filter.source == nil || filter.source == .droid {
+      let bounds = Set((whole + edges).map { [$0[0]] + Array($0.suffix(2)) })
+      var droid = Selection(filter)
+      droid.predicate("source='droid' AND observation_start>=json_extract(b.value,'$[1]') AND event_time>=json_extract(b.value,'$[1]') AND event_time<json_extract(b.value,'$[2]')")
+      inputs.append("SELECT " + key + " AS slice," + band + " AS band,"
+        + LedgerProjection.metrics.map { "coalesce(" + $0.1 + ",0) AS " + $0.0 }.joined(separator: ",")
+        + " FROM json_each(?) b CROSS JOIN event_facts INDEXED BY droid_facts_time" + droid.sql)
+      parameters += [try ranges(Array(bounds))] + droid.parameters
     }
     let q = try readDB.statement(
       "SELECT slice,band," + sums() + " FROM (" + inputs.joined(separator: " UNION ALL ")

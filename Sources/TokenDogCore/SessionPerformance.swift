@@ -59,7 +59,7 @@ extension UsageLedger {
                 outputPerSecond: statement.real(2), tokensPerMinute: statement.real(3),
                 firstTokenMedianMS: statement.real(4), reportedMedianSpeed: statement.real(5),
                 firstTokenSamples: statement.integer(6) ?? 0, nativeSamples: statement.integer(7) ?? 0,
-                observedOutputPerSecond: statement.real(8), observedSeconds: statement.real(9))
+                observedOutputPerSecond: source == .droid ? nil : statement.real(8), observedSeconds: source == .droid ? nil : statement.real(9))
         }
     }
 }

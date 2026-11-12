@@ -16,6 +16,9 @@ public extension SubscriptionWindowSample {
         case "cursor.auto":
             return (snapshot.windowSamples ?? []).filter { [.cursorLegacy, .xSubscription].contains($0.plan) }
                 .map { $0.scopedForHistory(scope, origin: .provider) }
+        case "factory":
+            return (snapshot.windowSamples ?? []).filter { $0.plan == .factory }
+                .map { $0.scopedForHistory(scope, origin: $0.origin) }
         case "go": basePlan = .openCodeGo
         case "devin": basePlan = .devin
         case "glmCN": basePlan = .glm(provider: .glmCN, reportedPlan: snapshot.plan)

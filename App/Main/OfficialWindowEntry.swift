@@ -18,6 +18,7 @@ struct VisibleWindowDraft {
     struct FieldIssue: Error { let guidance: String }
     static func pools(for plan: SubscriptionPlan) -> [SubscriptionPool] {
         switch plan {
+        case .factory: [.factoryStandard, .factoryCore, .factoryPremium]
         case .cursorLegacy: [.cursorModels, .otherModels, .grokBot]
         case .xSubscription: [.shared]
         default: [.plan]
@@ -64,9 +65,11 @@ struct VisibleWindowDraft {
            let consumption = spent ?? left.map({ total - $0 }), abs(p - 100 * consumption / total) > 1 {
             throw FieldIssue(guidance: "已用比例与同单位的用量相差超过一个百分点。请核对官网数值或将未知项留空。")
         }
+        let rollingMinutes: [SubscriptionCycle: Int] = [.fiveHours: 300, .weekly: 10_080, .monthly: 43_200]
+        let series = plan == .factory ? pool.rawValue + "/" + cycle.rawValue : pool.rawValue
         return SubscriptionWindowSample(plan: plan, pool: pool, scope: "",
-            windowKey: "manual/" + pool.rawValue + "/" + title, label: title, cycle: cycle,
-            observedAt: observed, startsAt: start, resetsAt: end, percentUsed: p,
+            windowKey: "manual/" + series + "/" + title, label: title, cycle: cycle,
+            observedAt: observed, startsAt: start, resetsAt: end, durationMinutes: plan == .factory ? rollingMinutes[cycle] : nil, percentUsed: p,
             cap: maximum, used: spent, remaining: left, unit: nativeUnit.isEmpty ? nil : nativeUnit, origin: .manual)
     }
 }
@@ -118,6 +121,16 @@ struct OfficialWindowEntry: View {
         .onChange(of: draft.plan) { _, p in draft.pool = VisibleWindowDraft.pools(for: p)[0]; issue = nil }
     }
 
+    init(center: QuotaCenter, plan: SubscriptionPlan? = nil) {
+        self.center = center
+        if let plan {
+            var value = VisibleWindowDraft()
+            value.plan = plan
+            value.pool = VisibleWindowDraft.pools(for: plan)[0]
+            _draft = State(initialValue: value)
+        }
+    }
+
     private func boundary(_ name: String, selection: Binding<Date?>, initial: Date) -> some View {
         HStack {
             Toggle(name, isOn: Binding(get: { selection.wrappedValue != nil },
@@ -134,6 +147,9 @@ struct OfficialWindowEntry: View {
         case .otherModels: "Other Models"
         case .grokBot: "Grok Bot"
         case .shared: "共享周池"
+        case .factoryStandard: "Standard"
+        case .factoryCore: "Droid Core"
+        case .factoryPremium: "Premium"
         case .prepaid: "预付余额"
         }
     }

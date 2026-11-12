@@ -23,6 +23,10 @@ private struct SourceFileScope {
         if isFile {
             openCodeHome = false
             trees = []
+        } else if source.kind == .droid {
+            openCodeHome = false
+            let sessions = root.appending(path: "sessions")
+            trees = root.lastPathComponent == ".factory" || FileManager.default.fileExists(atPath: sessions.path) ? [sessions] : [root]
         } else if source.kind == .codex {
             openCodeHome = false
             let children = ["sessions", "archived_sessions"].map { root.appending(path: $0) }
@@ -160,6 +164,16 @@ private struct SourceFileScope {
             }
             if let traversalError { throw traversalError }
         }
+        if source.kind == .droid {
+            return candidates.sorted { lhs, rhs in
+                let a = DroidFiles.id(lhs), b = DroidFiles.id(rhs)
+                if a != b { return a < b }
+                let earlier = try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                let later = try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                if let earlier, let later, earlier != later { return earlier < later }
+                return lhs.path < rhs.path
+            }
+        }
         return candidates.sorted {
             let left = SourceLocator.codexStateVersion($0) != nil
             let right = SourceLocator.codexStateVersion($1) != nil
@@ -189,10 +203,14 @@ extension SourceLocator {
     public static func shouldObserve(_ url: URL, for source: LocalSource) -> Bool {
         let scope = SourceFileScope(source)
         let file = scope.anchored(baseFile(url))
+        if source.kind == .droid && DroidFiles.indexURLs(for: source).contains(where: { $0.path == file.path }) { return true }
         if file.path == scope.configPath || file.path == scope.root.path { return true }
         guard scope.isDiscoverable(file) else { return false }
         if (try? file.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
             return scope.isRelevantDirectory(file)
+        }
+        if source.kind == .droid, let settings = DroidFiles.settings(forTranscript: file) {
+            return (try? scope.allowsFile(settings)) == true
         }
         return (try? scope.allowsFile(file)) == true
     }
@@ -203,6 +221,10 @@ extension SourceLocator {
         var result: Set<URL> = []
         for change in changed {
             var file = scope.anchored(baseFile(change))
+            if source.kind == .droid {
+                if DroidFiles.indexURLs(for: source).contains(where: { $0.path == file.path }) { return nil }
+                if let settings = DroidFiles.settings(forTranscript: file) { file = settings }
+            }
             if file.path == scope.configPath {
                 guard let state = try scope.stateFile() else { continue }
                 file = state

@@ -40,7 +40,7 @@ struct WindowSummaryRow: View {
                         .font(Theme.heading.monospacedDigit()).foregroundStyle(Theme.accent)
                 }
             }
-            Text(periodText).font(Theme.small).foregroundStyle(Theme.muted)
+            Text(row.plan == .factory ? row.latest.origin.label + " · " + periodText : periodText).font(Theme.small).foregroundStyle(Theme.muted)
             if !officialAmounts.isEmpty {
                 Text(officialAmounts.joined(separator: "   ·   ")).font(Theme.label.monospacedDigit())
             }
@@ -62,7 +62,7 @@ struct WindowSummaryRow: View {
                     Text("本地没有此周期的用量记录。").font(Theme.small).foregroundStyle(Theme.muted)
                 }
                 if usage.untimedRecords > 0 {
-                    Text("缺少时间的记录未计入。").font(Theme.small).foregroundStyle(Theme.muted)
+                    Text("\(usage.untimedRecords) 条记录缺少时间或跨越窗口，未计入同期用量。").font(Theme.small).foregroundStyle(Theme.muted)
                 }
             } else if failed {
                 HStack { Text("同期用量读取失败"); Button("重试") { retry += 1 } }.font(Theme.small)
@@ -112,6 +112,8 @@ struct WindowSummaryRow: View {
             Spacer()
             let tokens = value.tokens.map { (value.knownTokenRecords < value.records ? "≥ " : "") + $0.formatted() } ?? "—"
             Text(tokens + " token")
+            if let credits = value.factoryCredits { Text(credits.formatted(.number.precision(.significantDigits(1...15))) + " FSC") }
+            if row.plan == .factory, let coverage = value.priceCoverage { Text("定价覆盖 " + coverage.formatted(.percent)) }
             let costs = [value.usd.map { ShortFormat.money($0) }, value.cny.map { ShortFormat.money($0, currency: "CNY") }]
                 .compactMap { $0 }
             Text("API 等价值 " + (costs.isEmpty ? "—" : (value.pricedRecords < value.records ? "部分 " : "") + costs.joined(separator: " / ")))

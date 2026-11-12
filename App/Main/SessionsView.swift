@@ -204,6 +204,7 @@ private struct SessionDetail: View {
     let selected: SessionSelection
     let project: String?
     @State private var session: LedgerSession?
+    @State private var droidReading: DroidSessionReading?
     @State private var performance: SessionPerformance?
     @State private var performanceRevision: Int?
     @State private var rows: [RequestRow] = []
@@ -243,7 +244,27 @@ private struct SessionDetail: View {
                             }.joined(separator: " — ")
                         ).font(Theme.small).foregroundStyle(Theme.muted)
                         TokenComposition(totals: s.totals, showLegend: false)
-                        if project != nil {
+                        if selected.source == .droid {
+                            HStack {
+                                Text("会话累计观测").foregroundStyle(Theme.muted)
+                                if let credits = s.totals.factoryCredits { Text(credits.formatted(.number.precision(.significantDigits(1...15))) + " FSC") }
+                            }.font(Theme.label)
+                            if let reading = droidReading {
+                                Text("整场最近累计读数 · " + reading.observedAt.formatted()).font(Theme.small)
+                                Text([("输入", "inputTokens"), ("输出", "outputTokens"), ("推理", "thinkingTokens"),
+                                      ("缓存读", "cacheReadTokens"), ("缓存写", "cacheCreationTokens")].map {
+                                    $0.0 + " " + (reading.counters[$0.1]?.formatted() ?? "未报告")
+                                }.joined(separator: "  ·  ")).font(Theme.label)
+                                let labels = [("配置模型", reading.configuredModel), ("路由模型", reading.routedModel),
+                                              ("渠道", reading.provider), ("推理强度", reading.reasoningEffort)]
+                                Text(labels.compactMap { label, value in value.map { label + " " + $0 } }.joined(separator: "  ·  "))
+                                    .font(Theme.small).foregroundStyle(Theme.muted)
+                                if let n = reading.unallocatedDayTokens, n > 0 {
+                                    Text("时间未分配到具体日期 · " + n.formatted() + " token").font(Theme.small)
+                                }
+                                if reading.conflict { Text("累计读数出现冲突，当前展示最近可信读数。").font(Theme.small) }
+                            }
+                        } else if project != nil {
                             MetricRibbon(items: [
                                 .init(label: "项目记录", value: s.totals.events.formatted(), icon: "list.bullet.rectangle"),
                                 .init(label: "项目估值", value: s.totals.costText, icon: "banknote"),
@@ -268,7 +289,7 @@ private struct SessionDetail: View {
                 }
                 let sourceURL = selected.source != .cursor && store.enabled.contains(selected.source) ? store.paths[selected.source] : nil
                 HStack {
-                    SectionHeading(title: sourceURL != nil && wantsMessages ? "整场会话消息" : "请求明细")
+                    SectionHeading(title: sourceURL != nil && wantsMessages ? "整场会话消息" : selected.source == .droid ? "用量观测明细" : "请求明细")
                     Spacer()
                     if project != nil {
                         Button("整场会话") {
@@ -279,7 +300,7 @@ private struct SessionDetail: View {
                     if sourceURL != nil {
                         Picker("查看", selection: $wantsMessages) {
                             Text("消息").tag(true)
-                            Text("请求明细").tag(false)
+                            Text(selected.source == .droid ? "用量观测" : "请求明细").tag(false)
                         }.pickerStyle(.segmented).labelsHidden().fixedSize()
                     }
                 }
@@ -337,6 +358,7 @@ private struct SessionDetail: View {
         let revision = store.revision
         do {
             let s = try await service.session(source: selected.source, id: selected.id, filter: f)
+            let reading = selected.source == .droid ? try await service.droidReading(sessionID: selected.id) : nil
             let timing: SessionPerformance?
             if project != nil { timing = nil }
             else if let performance, performanceRevision == revision { timing = performance }
@@ -345,6 +367,7 @@ private struct SessionDetail: View {
                 source: selected.source, sessionID: selected.id, filter: f, limit: 101, offset: page * 100)
             guard !Task.isCancelled else { return }
             session = s
+            droidReading = reading
             performance = timing
             performanceRevision = revision
             rows = Array(items.prefix(100)).map(RequestRow.init)

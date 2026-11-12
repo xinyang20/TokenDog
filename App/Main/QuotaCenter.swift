@@ -60,7 +60,7 @@ struct QuotaProblem: Equatable {
     private let database = CredentialDatabase(directory: URL.applicationSupportDirectory.appending(path: "TokenDog/Credentials"))
 
     func save(_ login: Login, for provider: QuotaProvider, replacingLegacy: Bool) throws {
-        try database.store(JSONEncoder().encode(login), for: provider, removeLegacyAfterSave: replacingLegacy)
+        try database.store(JSONEncoder().encode(login), for: provider, removeLegacyAfterSave: replacingLegacy && provider != .factory)
     }
 
     nonisolated static func readQuery(_ provider: QuotaProvider, allowCredentialPrompt: Bool) -> [String: Any] {
@@ -91,6 +91,7 @@ struct QuotaProblem: Equatable {
             }
             return login
         }
+        guard provider != .factory else { throw QuotaFailure.credential }
         guard allowCredentialPrompt else {
             let attributes = Self.legacyPresenceQuery(provider)
             let status = try QuotaKeychain.withInteraction(allowed: false) {
@@ -123,6 +124,7 @@ struct QuotaProblem: Equatable {
     }
 
     private func removeLegacy(_ provider: QuotaProvider) throws {
+        guard provider != .factory else { return }
         let status = SecItemDelete(Self.query(provider) as CFDictionary)
         guard [errSecSuccess, errSecItemNotFound].contains(status) else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
@@ -182,6 +184,7 @@ final class QuotaCenter: ObservableObject {
     private var tasks: [QuotaProvider: Task<Void, Never>] = [:]
     private var generations: [QuotaProvider: UUID] = [:]
     private var retryAfter: [QuotaProvider: Date] = [:]
+    private var prefersManualFactory = false
     private var scopes: [String: String]
     @Published private(set) var lastRefreshAttempt: Date?
     private var lastProviderAttempt: [String: Date] = [:]
@@ -220,13 +223,16 @@ final class QuotaCenter: ObservableObject {
                     QuotaMetric("5 小时", 37, "%", now.addingTimeInterval(11520)), QuotaMetric("每周", 78, "%", now.addingTimeInterval(192000))], plan: "Go")
                 snapshots["cursor"] = .init(observedAt: now.addingTimeInterval(-600), metrics: [QuotaMetric("共享周池", 52, "%", now.addingTimeInterval(242000)), QuotaMetric("预付余额", 12.5, "USD")], plan: "The X Subscription")
                 snapshots["glmCN"] = .init(observedAt: now.addingTimeInterval(-4300), metrics: [QuotaMetric("5 小时", 94, "%", now.addingTimeInterval(2900))], plan: "Coding Plan")
-                enabled = [.go, .glmCN]
+                let factory = Data(#"{"usesTokenRateLimitsBilling":true,"limits":{"standard":{"fiveHour":{"usedPercent":18,"secondsRemaining":7200},"weekly":{"usedPercent":31,"secondsRemaining":345600}},"core":{"monthly":{"usedPercent":0,"secondsRemaining":1728000}}},"extraUsageBalanceCents":250}"#.utf8)
+                snapshots["factory"] = try? QuotaDecoder.decode(factory, for: .factory, at: now)
+                enabled = [.go, .glmCN, .factory]
                 demoHistory = snapshots.flatMap { key,snap in SubscriptionWindowSample.sourceSamples(snap,provider:key,scope:"demo") }
                 archivedRecords = SubscriptionWindowRecord.group(demoHistory)
                 windowHistory = archivedRecords
             }
             return
         }
+        prefersManualFactory = defaults.bool(forKey: "quota.factory.preferManual")
         pinned = defaults.string(forKey: "quota.pinned") ?? ""
         minutes = defaults.object(forKey: "quota.interval") as? Int ?? 5
         scopes = defaults.dictionary(forKey: "quota.scopes") as? [String: String] ?? [:]
@@ -440,6 +446,7 @@ final class QuotaCenter: ObservableObject {
         defaults.set(scopes, forKey: "quota.scopes")
         snapshots[provider.rawValue] = nil
         if historyRequested { queueHistory([]) }
+        if provider == .factory { selectManualFactory(false) }
         setEnabled(true, provider)
         refresh(provider)
     }
@@ -529,12 +536,30 @@ final class QuotaCenter: ObservableObject {
         let provider: String?
         switch sample.plan {
         case .openCodeGo: provider = "go"
+        case .factory: provider = "factory"
         case .devin: provider = "devin"
         case .glmDomestic: provider = "glmCN"
         case .glmInternational: provider = "glmGlobal"
         case .cursorLegacy, .xSubscription: provider = "cursor"
         case .deepSeekAPI: provider = "deepSeek"
         default: provider = nil
+        }
+        if sample.plan == .factory {
+            let key = "factory.manual"
+            let scope = newScope ? UUID().uuidString : scopes[key] ?? UUID().uuidString
+            var points = scopes[key] == scope ? snapshots[key]?.windowSamples ?? [] : []
+            let point = sample.scopedForHistory(scope, origin: .manual)
+            if !points.contains(where: { $0.windowKey == point.windowKey && $0.observedAt > point.observedAt }) {
+                points.removeAll { $0.windowKey == point.windowKey && $0.pool == point.pool }
+                points.append(point)
+            }
+            let current = QuotaSnapshot(observedAt: points.map(\.observedAt).max() ?? point.observedAt,
+                metrics: points.compactMap { s in s.percentUsed.map { QuotaMetric(s.label, $0, "%", s.resetsAt) } }, windowSamples: points)
+            if usesDiskHistory { try await historyArchive.add([point]) }
+            try keep(current, key: key, scopeOverride: scope, historyAlreadySaved: true)
+            if !usesDiskHistory { queueHistory([point]) }
+            selectManualFactory(true)
+            return
         }
         let id = sample.plan.rawValue
         let configuredScope = provider.flatMap { scopes[$0] }
@@ -547,7 +572,8 @@ final class QuotaCenter: ObservableObject {
     }
 
     func keep(_ snapshot: QuotaSnapshot, key: String, scopeOverride:String? = nil, historyAlreadySaved:Bool = false) throws {
-        let scope = scopeOverride ?? scopes[key] ?? UUID().uuidString
+        let identityChanged = key == "factory" && snapshots[key] != nil && (snapshot.factoryIdentity == nil || snapshots[key]?.factoryIdentity != snapshot.factoryIdentity)
+        let scope = scopeOverride ?? (identityChanged ? nil : scopes[key]) ?? UUID().uuidString
         let isLatest = scopes[key] != scope || (snapshots[key]?.observedAt ?? .distantPast) <= snapshot.observedAt
         let samples = historyAlreadySaved ? [] : SubscriptionWindowSample.sourceSamples(snapshot,provider:key,scope:scope)
         if !usesDiskHistory {
@@ -689,6 +715,8 @@ extension QuotaCenter {
     }
 
     func displayedSnapshot(_ key: String) -> QuotaSnapshot? {
+        if key == "factory", let manual = snapshots["factory.manual"],
+           snapshots[key] == nil || prefersManualFactory { return manual }
         if key == "codex" { return liveCodex?.snapshot }
         if key == "cursor" {
             if showsManualCursor || !desktopEnabled.contains(key) { return snapshots[key] }
@@ -697,7 +725,16 @@ extension QuotaCenter {
         return snapshots[key]
     }
 
+    var displaysManualFactory: Bool { displayedSnapshot("factory")?.windowSamples?.first?.origin == .manual }
+
+    func selectManualFactory(_ manual: Bool) {
+        prefersManualFactory = manual
+        if demoState == nil { defaults.set(manual, forKey: "quota.factory.preferManual") }
+        objectWillChange.send()
+    }
+
     func currentSource(_ key: String) -> String? {
+        if key == "factory" { return displaysManualFactory ? "手动记录" : snapshots[key] == nil ? nil : "Factory API" }
         if key == "codex" {
             if liveCodex != nil { return "Codex app-server" }
             return localCodex == nil ? nil : "本地会话日志"

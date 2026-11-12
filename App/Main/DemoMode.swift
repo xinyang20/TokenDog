@@ -68,6 +68,13 @@ enum DemoMode {
                 }
             }
         }
+        let observed = now.addingTimeInterval(-600)
+        let started = observed.addingTimeInterval(-240)
+        sessions.append(SessionMetadata(source: .droid, id: "demo-factory", title: "核对 Factory 会话累计用量",
+            project: "TokenDog", projectName: "TokenDog", startedAt: started, updatedAt: observed))
+        events.append(UsageEvent(id: "demo-factory/snapshot/1", source: .droid, sessionID: "demo-factory", project: "TokenDog",
+            timestamp: observed, input: 1100, output: 400, cacheRead: 0, cacheWrite: 0, reasoning: 0, reportedTotal: 1500,
+            factoryCredits: 0.75, observationStart: started, observationEnd: observed))
         try ledger.upsert(events)
         for source in SourceKind.allCases {
             let subset = sessions.filter { $0.source == source }

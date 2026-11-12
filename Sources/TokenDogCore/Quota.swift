@@ -1,10 +1,11 @@
 import Foundation
 
 public enum QuotaProvider: String, CaseIterable, Codable, Sendable {
-    case deepSeek, go, devin, glmCN, glmGlobal
+    case deepSeek, go, devin, glmCN, glmGlobal, factory
 
     public var label: String {
         switch self {
+        case .factory: "Factory Droid"
         case .deepSeek: "DeepSeek"
         case .go: "OpenCode Go"
         case .devin: "Devin"
@@ -29,6 +30,7 @@ public struct QuotaSnapshot: Codable, Sendable {
     public let observedAt: Date
     public let metrics: [QuotaMetric]
     public var plan: String?
+    public var factoryIdentity: [String]?
     public let available: Bool?
     public var windowSamples: [SubscriptionWindowSample]?
     public init(observedAt: Date, metrics: [QuotaMetric], plan: String? = nil, available: Bool? = nil,
@@ -77,6 +79,7 @@ public enum QuotaDecoder {
         var details = [SubscriptionWindowSample]()
         var confirmedEmpty = false
         switch provider {
+        case .factory: return try FactoryQuota.snapshot(body, at: time)
         case .deepSeek:
             guard let rows = body["balance_infos"] as? [LogFields] else { throw QuotaFailure.invalidFormat }
             confirmedEmpty = rows.isEmpty
@@ -237,6 +240,7 @@ public enum QuotaClient {
         let bare = try normalizedKey(key, for: provider)
         let url: String
         switch provider {
+        case .factory: url = "https://api.factory.ai/api/billing/limits"
         case .deepSeek: url = "https://api.deepseek.com/user/balance"
         case .go: url = "https://opencode.ai/zen/go/v1/usage"
         case .glmCN: url = "https://open.bigmodel.cn/api/monitor/usage/quota/limit"
@@ -290,6 +294,9 @@ public enum QuotaClient {
             return data
         }
         let payload = try await get(request(provider, key: key, org: org))
+        if provider == .factory {
+            return try await FactoryQuota.fetch(payload, request: request(provider, key: key, org: ""), get: get)
+        }
         var snapshot = try QuotaDecoder.decode(payload, for: provider)
         if provider == .devin, snapshot.plan == nil, !Task.isCancelled,
            let data = try? await get(request(provider, key: key, org: org, plan: true)),

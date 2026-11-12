@@ -144,9 +144,11 @@ import TokenDogCore
                 do {
                     let report = try await scanner.refresh(LocalSource(kind: kind, url: root), changedFiles: changes)
                     if report.filesRead > 0 { harnessMonitor.receive(report.activity, source: kind) }
-                    if discovering, report.filesFailed == 0,
+                    if discovering, report.filesFailed == 0, report.counterConflicts == 0,
                        !(try await scanner.sourceStats().contains(where: { $0.source == kind && $0.events > 0 })) {
                         markAbsent(kind)
+                    } else if report.counterConflicts > 0 {
+                        statuses[kind] = "\(report.counterConflicts) 份累计读数回退或副本冲突，已保留上一份可信读数。"
                     } else if report.filesFailed > 0 {
                         statuses[kind] = "\(report.filesFailed) 份文件未完成。请检查来源格式和读取权限后重试。"
                     } else {

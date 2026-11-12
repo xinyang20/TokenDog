@@ -41,6 +41,9 @@ public enum SessionTranscript {
             var page = Page(offset: offset)
             do {
                 switch source.kind {
+                case .droid:
+                    guard DroidFiles.id(file) == sessionID, let log = DroidFiles.transcript(file, source: source) else { continue }
+                    try lines(log, kind: .droid, sessionID: sessionID, page: &page)
                 case .codex, .dsh, .devinDesktop:
                     if SourceLocator.codexStateVersion(file) != nil { continue }
                     if source.kind == .devinDesktop && file.deletingPathExtension().lastPathComponent != sessionID { continue }
@@ -156,6 +159,13 @@ public enum SessionTranscript {
                           let role = payload.string("role"), !eventRoles.contains(role),
                           payload["internal_chat_message_metadata_passthrough"] == nil {
                     try page.append(role: role, text: text(payload["content"]))
+                }
+            } else if kind == .droid {
+                if type == "session_start" {
+                    if let id = row.string("id"), id != sessionID { throw Stop.differentSession }
+                    matched = true
+                } else if matched, type == "message", let message = row.field("message") {
+                    try page.append(role: message.string("role"), text: text(message["content"]))
                 }
             } else if kind == .dsh {
                 if type == "session" {

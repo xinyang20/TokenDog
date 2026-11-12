@@ -31,11 +31,16 @@ struct RequestMeasurementDetails: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            SectionHeading(title: "请求计量")
+            SectionHeading(title: event.isDroidAggregate ? "会话用量观测" : "请求计量")
+            if event.isDroidAggregate {
+                field("Factory 点数", event.factoryCredits.map { $0.formatted(.number.precision(.significantDigits(1...15))) + " FSC" } ?? "未报告")
+                field("用量归属区间", event.observationStart.map { $0.formatted() + " — " + (event.observationEnd?.formatted() ?? "未知") } ?? "时间未分配")
+                field("原始输入", count(event.input))
+            }
             field("总 token", count(event.total))
             field("请求结果", RequestFormat.outcome(event.outcome))
             field("输入长度（含缓存）", count(event.promptTokens))
-            field("输出长度（含推理）", count(event.output))
+            field(event.isDroidAggregate ? "来源输出长度" : "输出长度（含推理）", count(event.output))
             field("推理长度", count(event.reasoning))
             field("缓存读取 / 写入", count(event.cacheRead) + " / " + count(event.cacheWrite))
             field("缓存命中率", RequestFormat.ratio(event.cacheHitRatio))
@@ -187,7 +192,7 @@ struct RequestAnalyticsView: View {
                 Button { inspected = row } label: {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(ShortFormat.model(row.event.model)).lineLimit(1)
-                        Text(ShortFormat.tokens(row.event.total) + (row.event.source == .devinDesktop && row.event.id.hasSuffix("/usage") ? " · 会话汇总" : ""))
+                        Text(ShortFormat.tokens(row.event.total) + (row.event.isDroidAggregate || (row.event.source == .devinDesktop && row.event.id.hasSuffix("/usage")) ? " · 会话汇总" : ""))
                             .font(Theme.small).foregroundStyle(Theme.muted)
                     }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain).help("查看请求明细")

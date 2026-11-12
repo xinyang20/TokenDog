@@ -83,6 +83,7 @@ public struct SubscriptionWindowSample: Equatable, Codable, Sendable {
     }
     public var resolvedCap: SubscriptionAmount? {
         if let cap { return quantity(cap,derived:false) }
+        if plan == .factory { return nil }
         if let used, let remaining { return quantity(used + remaining,derived:true) }
         if let p = percentUsed, p > 0, let used { return quantity(used / (p/100),derived:true) }
         if let p = percentUsed, p < 100, let remaining { return quantity(remaining / (1-p/100),derived:true) }
@@ -90,12 +91,14 @@ public struct SubscriptionWindowSample: Equatable, Codable, Sendable {
     }
     public var resolvedUsed: SubscriptionAmount? {
         if let used { return quantity(used,derived:false) }
+        if plan == .factory { return nil }
         guard let cap = resolvedCap?.value else { return nil }
         if let remaining { return quantity(cap - remaining,derived:true) }
         return quantity(percentUsed.map { cap * ($0/100) },derived:true)
     }
     public var resolvedRemaining: SubscriptionAmount? {
         if let remaining { return quantity(remaining,derived:false) }
+        if plan == .factory { return nil }
         guard let cap = resolvedCap?.value else { return nil }
         if let used { return quantity(cap - used,derived:true) }
         return quantity(percentUsed.map { cap * (1-$0/100) },derived:true)
@@ -184,6 +187,7 @@ public struct SubscriptionWindowRecord: Identifiable, Equatable, Sendable {
     }
     public var resolvedUsed: SubscriptionAmount? {
         if let amount = latest.resolvedUsed { return amount }
+        if plan == .factory { return nil }
         guard let total = resolvedCap else { return nil }
         if let remaining = latest.remaining, latest.unit == total.unit {
             return SubscriptionAmount(value:total.value-remaining,unit:total.unit,isDerived:true)
@@ -193,6 +197,7 @@ public struct SubscriptionWindowRecord: Identifiable, Equatable, Sendable {
     }
     public var resolvedRemaining: SubscriptionAmount? {
         if let amount = latest.resolvedRemaining { return amount }
+        if plan == .factory { return nil }
         guard let total = resolvedCap else { return nil }
         if let used = latest.used, latest.unit == total.unit {
             return SubscriptionAmount(value:total.value-used,unit:total.unit,isDerived:true)

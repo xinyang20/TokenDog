@@ -58,7 +58,7 @@ struct SubscriptionWindowsView: View {
                 if !Task.isCancelled { codexError = "Codex 窗口历史暂时不可读。请检查本地账本后重新载入。" }
             }
         }
-        .sheet(isPresented: $recording) { OfficialWindowEntry(center: center) }
+        .sheet(isPresented: $recording) { OfficialWindowEntry(center: center, plan: initialPlan) }
     }
     private struct HistoryRequest: Equatable {
         let root: URL?
@@ -223,6 +223,7 @@ extension SubscriptionPlan {
     var tileKey: String {
         switch self {
         case .chatGPT: "codex"
+        case .factory: "factory"
         case .devin: "devin"
         case .cursorLegacy, .xSubscription: "cursor"
         case .deepSeekAPI: "deepSeek"
@@ -239,6 +240,7 @@ extension SubscriptionPlan {
         case .glmStart: "GLM 国内 Start Plan"
         case .glmInternational: "GLM 国际 Coding Plan"
         case .chatGPT: "Codex / ChatGPT"
+        case .factory: "Factory Droid"
         case .devin: "Devin"
         case .cursorLegacy: "旧版 Cursor"
         case .xSubscription: "The X Subscription"

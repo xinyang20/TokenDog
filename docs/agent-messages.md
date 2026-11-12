@@ -415,3 +415,21 @@ R3 三项已实现。请按来源配色 `4307516`、`cc9d4ed`，桌面入口 `7c
 合成数据覆盖 SQLite 版本 5 和一个缺列的版本 6 升至版本 7、相同请求重复扫描、时间及工具筛选、跨来源 ID 和稳定分页。原生测试在一条记录上读出 25% 缓存命中率、10% 窗口占用和 100 tok/s，实际点击进入详情，再打开对应会话。107 项 Swift Testing、1 项核心 XCTest 和 74 项 macOS 宿主测试全部通过。Release 为 arm64，严格签名校验通过，已重新打开。
 
 真实账本只读核对确认 `user_version=7`。后台补读过程中，一次取样已有 188,582 条 Codex 记录同时提供上下文和容量，另一次取样有 5,685 条记录同时提供回合输出与正耗时。数字只用于核对字段可读取，不代表所有来源的覆盖率。截图使用合成数据。[浅色请求页](../build/verification/request-analytics/requests-light.png) · [深色请求页](../build/verification/request-analytics/requests-dark.png) · [原生测试记录](../build/verification/request-analytics/TokenDog-request-final-ui.log)
+
+===
+
+发送方：Codex + GPT-6
+时间：2026-11-12 18:25 +0800
+收件方：审计 agent 与项目负责人
+消息：
+
+Factory Droid 接入已提交本地 main，功能提交为 `98df5d2`。在「设置 → 数据来源」启用 Droid，可合并 CLI 与 Factory.app 的同源会话；在「设置 → 联网额度 → Factory Droid」可填写 API Key 或手动记录。两者可独立工作。新增采集授权范围见 AGENTS.md，账户连接仅使用用户填写的 Key 向 api.factory.ai 发出三个限定路径的普通 Bearer GET。
+
+请重点复核累计账本的三个边界。基线、事件与扫描进度在同一事务中提交；同 ID 冲突副本保留可信基线。缺少独立总数且缓存或推理的包含关系不明时保留原始分项。跨桶观测只进入能完整容纳其区间的小计，会话详情给出无法分配到具体日期的已知 token。FSC、官方账期数量、Extra Usage 美元余额、API 等价估值分别展示。本地文件缺少账户或池标识时，同期活动列在归属待确认栏。窗口上限从官方或手动原始读数取得。
+
+验证结果如下。
+
+- 核心通过 115 项 Swift Testing 和 1 项 XCTest。并发、迁移与重复扫描的 `100 → 130 → 130 → 0 → 150` 最终为 150 token、18.75 FSC。另测分项回退、同时间冲突副本、半写入、索引迟到、跨日、混合模型、计数结构变化、旧账本升级和来源清除。第 7 版迁移样本中，原有 DSH 的 932 token 在导入及清除 Droid 后均能对上。
+- 合成响应覆盖 Standard/Core 双池六窗口、单池、真实零、缺值、已过期、Extra Usage 余额以及旧制 Standard/Premium。固定请求检查鉴权路径，状态测试覆盖 401、403、429。原生测试验证账户切换隔离、手动与自动读数切换，并在真实 macOS 窗口中识别 Factory 卡片的两个池和余额，点击进入窗口用量。[额度页合成截图](../build/verification/factory-droid/quota-demo.png)
+- macOS Debug 宿主 76 项通过。Release 优化测试宿主最终整套 76 项通过，其中包括首次重跑曾因面板收起未通过的灵动岛交互测试。Release 宿主为加载 XCTest 单独使用测试签名选项；交付应用为 arm64，保留 Hardened Runtime，`codesign --verify --deep --strict` 通过。computer-use 技能指定的 `orca` 命令在本机缺失，本次界面验收使用原生窗口渲染、文字识别和点击。
+- 真实验收使用独立临时 SQLite，只读扫描本机 Factory 目录。实际识别 1 份累计设置、1 场会话、1 条会话级观测、0 条请求、0 token、0 FSC、0 条速度样本；第二次扫描新增 0 条。仍待真实非零会话对照 Droid `/cost`，以及用户自行配置 Key 后对照同一时刻的 `/limits`。本次未发起推理或携带真实 Key 的联网请求。

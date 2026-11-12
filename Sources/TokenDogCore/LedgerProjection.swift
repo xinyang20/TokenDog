@@ -3,7 +3,7 @@ import Foundation
 enum LedgerProjection {
   static let unknownHour: Int = -9_000_000_000_000
   static let eventColumns =
-    "source,id,session_id,project,model,provider,event_time,input,output,cache_read,cache_write,reasoning,reported_total,duration_ms,first_token_ms,reported_speed,context_tokens,context_window,turn_duration_ms,turn_first_token_ms,outcome,turn_output_tokens"
+    "source,id,session_id,project,model,provider,event_time,input,output,cache_read,cache_write,reasoning,reported_total,duration_ms,first_token_ms,reported_speed,context_tokens,context_window,turn_duration_ms,turn_first_token_ms,outcome,turn_output_tokens,factory_credits,observation_start,observation_end"
   static let metadataColumns =
     "source,id,title,project,project_name,directory,started_at,updated_at,parent_id,role,model,git_origin,git_branch,title_updated_at"
   static let dimensions =
@@ -24,6 +24,7 @@ enum LedgerProjection {
     ("timed_total", "CASE WHEN duration_ms>0 AND total IS NOT NULL THEN total ELSE 0 END"),
     ("total_ms", "CASE WHEN duration_ms>0 AND total IS NOT NULL THEN duration_ms ELSE 0 END"),
     ("speed_samples", "duration_ms>0 AND output IS NOT NULL"),
+    ("fsc_sum", "coalesce(factory_credits,0)"), ("fsc_count", "factory_credits IS NOT NULL"),
   ]
   static func install(_ db: SQLiteConnection, upgrading: Bool) throws {
     if upgrading {
@@ -75,7 +76,8 @@ enum LedgerProjection {
     try db.execute(
       """
       DELETE FROM hourly WHERE \(scope);
-      INSERT INTO hourly SELECT \(dimensions),\(metrics.map { "coalesce(sum(" + $0.1 + "),0)" }.joined(separator: ",")),
+      INSERT INTO hourly(\(dimensions),\(metrics.map(\.0).joined(separator: ",")),first_at,last_at)
+      SELECT \(dimensions),\(metrics.map { "coalesce(sum(" + $0.1 + "),0)" }.joined(separator: ",")),
             min(event_time),max(event_time) FROM event_facts INDEXED BY facts_by_session_hour WHERE \(scope) GROUP BY \(dimensions);
       DELETE FROM dirty_hours;
       """)
@@ -87,7 +89,7 @@ enum LedgerProjection {
     else {
       throw DatabaseError.invalidLedger
     }
-    return UsageEvent(
+    var event = UsageEvent(
       id: id, source: source, sessionID: session, project: q.text(3), model: q.text(4),
       provider: q.text(5),
       timestamp: q.real(6).map(Date.init(timeIntervalSince1970:)), input: q.integer(7),
@@ -97,6 +99,10 @@ enum LedgerProjection {
       durationMS: q.real(13), firstTokenMS: q.real(14), reportedSpeed: q.real(15),
       contextTokens: q.integer(16), contextWindow: q.integer(17), turnDurationMS: q.integer(18), turnFirstTokenMS: q.integer(19),
       turnOutputTokens: q.integer(21), outcome: q.text(20).flatMap(RequestOutcome.init(rawValue:)))
+    event.factoryCredits = q.real(22)
+    event.observationStart = q.real(23).map(Date.init(timeIntervalSince1970:))
+    event.observationEnd = q.real(24).map(Date.init(timeIntervalSince1970:))
+    return event
   }
 
   static func metadata(_ q: SQLiteStatement) throws -> SessionMetadata {
@@ -119,6 +125,7 @@ enum LedgerProjection {
       .integer(e.cacheRead), .integer(e.cacheWrite),
       .integer(e.reasoning), .integer(e.reportedTotal), .real(e.durationMS), .real(e.firstTokenMS),
       .real(e.reportedSpeed), .integer(e.contextTokens), .integer(e.contextWindow), .integer(e.turnDurationMS), .integer(e.turnFirstTokenMS), .text(e.outcome?.rawValue), .integer(e.turnOutputTokens),
+      .real(e.factoryCredits), .real(e.observationStart?.timeIntervalSince1970), .real(e.observationEnd?.timeIntervalSince1970),
     ]
   }
   static func metadataBindings(_ m: SessionMetadata) -> [SQLiteValue] {
@@ -185,7 +192,7 @@ final class FactWriter {
       """
       INSERT INTO event_facts(\(LedgerProjection.eventColumns),project_key,display_name,model_key,channel,bot,
          hour,total,currency,amount,price_status,price_reason,price_version,price_detail)
-      VALUES(\(Array(repeating:"?",count:35).joined(separator:","))) ON CONFLICT(source,id) DO UPDATE SET
+      VALUES(\(Array(repeating:"?",count:LedgerProjection.eventColumns.split(separator:",").count + 13).joined(separator:","))) ON CONFLICT(source,id) DO UPDATE SET
       \((LedgerProjection.eventColumns.components(separatedBy:",").dropFirst(2) +
                ["project_key","display_name","model_key","channel","bot","hour","total","currency","amount","price_status","price_reason","price_version","price_detail"])
                 .map{"\($0)=excluded.\($0)"}.joined(separator:","))
@@ -230,7 +237,7 @@ final class FactWriter {
       override ?? m.projectName ?? project.map { ($0 as NSString).lastPathComponent } ?? "未归属"
     let fallback = e.source == .codex ? m.model : nil
     let model = e.model ?? fallback
-    let normalized = UsageEvent(
+    var normalized = UsageEvent(
       id: e.id, source: e.source, sessionID: e.sessionID, project: e.project, model: model,
       provider: e.provider,
       timestamp: e.timestamp, input: e.input, output: e.output, cacheRead: e.cacheRead,
@@ -238,7 +245,10 @@ final class FactWriter {
       reportedTotal: e.reportedTotal, durationMS: e.durationMS, firstTokenMS: e.firstTokenMS,
       reportedSpeed: e.reportedSpeed, contextTokens: e.contextTokens, contextWindow: e.contextWindow,
       turnDurationMS: e.turnDurationMS, turnFirstTokenMS: e.turnFirstTokenMS, turnOutputTokens: e.turnOutputTokens, outcome: e.outcome)
-    let (price, reason) = PriceBook.valuation(normalized)
+    normalized.factoryCredits = e.factoryCredits
+    normalized.observationStart = e.observationStart
+    normalized.observationEnd = e.observationEnd
+    let (price, reason) = e.isDroidAggregate && e.total == nil ? (nil, "来源未确认总 token 口径") : PriceBook.valuation(normalized)
     let priceStatus: LedgerPriceStatus =
       price.map { $0.isCarriedForward ? .carried : .priced } ?? .unpriced
     let detail = try price.map {

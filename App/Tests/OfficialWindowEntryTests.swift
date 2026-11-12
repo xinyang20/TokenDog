@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 import TokenDogCore
 @testable import TokenDog
@@ -44,6 +45,68 @@ final class OfficialWindowEntryTests: XCTestCase {
         entry.remaining = "40"
         entry.end = now
         XCTAssertThrowsError(try entry.sample(now: now))
+    }
+
+    @MainActor func testFactoryManualAndAPIViewsKeepScopesAndResetStatesSeparate() async throws {
+        let center = QuotaCenter(demoState: .empty)
+        let now = Date.now
+        var entry = VisibleWindowDraft()
+        entry.plan = .factory
+        entry.pool = .factoryCore
+        entry.cycle = .monthly
+        entry.label = "Core · 30 天"
+        entry.observed = now
+        entry.end = now.addingTimeInterval(600)
+        entry.percent = "11"
+        let first = try entry.sample(now: now)
+        XCTAssertEqual(first.durationMinutes, 43_200)
+        try await center.keepVisibleWindow(first)
+        XCTAssertEqual(center.lines(for: "factory").first?.usedPercent, 11)
+        entry.pool = .factoryStandard
+        entry.cycle = .weekly
+        entry.label = "Standard · 7 天"
+        try await center.keepVisibleWindow(entry.sample(now: now))
+        XCTAssertEqual(center.lines(for: "factory").count, 2)
+        let raw = #"{"usesTokenRateLimitsBilling":true,"limits":{"standard":{"fiveHour":{"usedPercent":0,"secondsRemaining":30},"monthly":{"secondsRemaining":30}}}}"#
+        var automatic = try QuotaDecoder.decode(Data(raw.utf8), for: .factory, at: now)
+        automatic.factoryIdentity = ["orgA", "userA"]
+        try center.keep(automatic, key: "factory")
+        center.selectManualFactory(false)
+        XCTAssertEqual(center.lines(for: "factory", now: now).map(\.usedPercent), [0, nil])
+        XCTAssertEqual(center.lines(for: "factory", now: now).last?.value, "未知")
+        XCTAssertTrue(center.lines(for: "factory", now: now.addingTimeInterval(60)).allSatisfy { $0.value.contains("已重置") })
+        let scope = center.windowHistory.first { $0.latest.origin == .provider }?.scope
+        automatic.factoryIdentity = ["orgB", "userB"]
+        try center.keep(automatic, key: "factory")
+        let changedScope = center.windowHistory.first { $0.latest.origin == .provider }?.scope
+        XCTAssertNotNil(scope)
+        XCTAssertNotEqual(scope, changedScope)
+        center.selectManualFactory(true)
+        XCTAssertTrue(center.displaysManualFactory)
+        XCTAssertEqual(center.visibleLines(for: "factory").count, 2)
+    }
+
+    @MainActor func testFactoryQuotaCardRendersPoolNamesAndOpensWindowUsage() async throws {
+        let center = QuotaCenter(demoState: .ready)
+        for key in QuotaCenter.providerKeys where key != "factory" { center.setVisible(false, provider: key) }
+        let host = NSHostingView(rootView: QuotaView(center: center))
+        let window = NSWindow(contentRect: .init(x: 20, y: 20, width: 1050, height: 700),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+        try await Task.sleep(for: .milliseconds(350))
+        let labels = try visibleLabels(in: host)
+        let text = labels.map(\.0).joined(separator: " ")
+        for title in ["Factory", "Standard", "Droid Core", "Extra Usage"] {
+            XCTAssertTrue(text.localizedCaseInsensitiveContains(title), text)
+        }
+        let point = try XCTUnwrap(labels.first { $0.0.contains("查看窗口用量") }?.1, text)
+        try click(point, in: window)
+        try await Task.sleep(for: .milliseconds(350))
+        let detail = try visibleLabels(in: host).map(\.0).joined(separator: " ")
+        XCTAssertTrue(detail.contains("Standard") || detail.contains("Droid Core"), detail)
+        XCTAssertFalse(detail.contains("立即刷新"), detail)
     }
 
     func testPoolsCannotCrossPlans() throws {

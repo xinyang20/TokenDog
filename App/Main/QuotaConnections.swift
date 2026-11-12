@@ -4,6 +4,7 @@ import TokenDogCore
 struct QuotaConnections: View {
     @ObservedObject var center: QuotaCenter
     @State private var selected: QuotaProvider?
+    @State private var manualFactory = false
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.spacing) {
             PageHeading(title: "联网额度", subtitle: "手动填写的凭据保存在本机加密凭据库，每个平台可独立关闭。")
@@ -30,11 +31,13 @@ struct QuotaConnections: View {
                             Text(center.status[provider] ?? (center.enabled.contains(provider) ? "已连接" : "未启用")).font(Theme.label).foregroundStyle(Theme.muted)
                         }
                         Spacer()
+                        if provider == .factory { Button("手动记录") { manualFactory = true } }
                         Button(center.enabled.contains(provider) ? "管理" : "连接") { selected = provider }
                     }
                 }
             }
         }.sheet(item: $selected) { QuotaConnectionSheet(provider: $0, center: center) }
+        .sheet(isPresented: $manualFactory) { OfficialWindowEntry(center: center, plan: .factory) }
     }
 }
 
@@ -50,6 +53,7 @@ struct QuotaConnectionSheet: View {
     @State private var confirmReset = false
     private var steps: [String] {
         switch provider {
+        case .factory: ["在 Factory 账户的 API Keys 页面创建个人 Key。", "仅向 api.factory.ai 查询额度、账期和账户。也可从 /limits 手动录入窗口。"]
         case .devin: [
             "登录 Devin 官网，选择组织，进入 Settings → Usage & limits。",
             "在浏览器开发者工具的 Network 中找到成功的 billing/quota/usage 请求。",

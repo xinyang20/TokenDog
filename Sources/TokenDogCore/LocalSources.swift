@@ -5,6 +5,7 @@ public enum SourceLocator {
         let environment = ProcessInfo.processInfo.environment
         let data = environment["XDG_DATA_HOME"].map { URL(fileURLWithPath: $0) } ?? home.appending(path: ".local/share")
         let locations: [SourceKind: URL] = [
+            .droid: environment["FACTORY_HOME_OVERRIDE"].map { URL(fileURLWithPath: $0) } ?? home.appending(path: ".factory"),
             .codex: environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) } ?? home.appending(path: ".codex"),
             .dsh: home.appending(path: ".dsh/sessions"),
             .openCode: environment["OPENCODE_DB"].map { URL(fileURLWithPath: $0) } ?? data.appending(path: "opencode"),
@@ -41,6 +42,7 @@ public enum SourceLocator {
             return ["session", "session.v3", "session.v4"].contains { stem in
                 [".jsonl", ".jsonl.zst", ".jsonl.zstd"].contains { name == stem + $0 }
             }
+        case .droid: return name.hasSuffix(".settings.json")
         case .devinDesktop: return name.hasSuffix(".ndjson")
         case .cursor: return (name.hasPrefix("usage") && name.hasSuffix(".json")) || name.hasSuffix(".csv")
         case .devinCLI: return name == "sessions.db"
@@ -66,7 +68,11 @@ public actor TokenDogService {
         let previous = targeted == nil ? try ledger.knownFileKeys(for:source.kind) : []
         let files: [URL]
         do {
-            if let targeted, source.kind == .openCode, targeted.contains(where:{ $0.pathExtension == "json" }) {
+            if let targeted, source.kind == .droid, !targeted.isEmpty {
+                // A notification for one copy must also check its siblings before accepting a new baseline.
+                let ids = Set(targeted.map(DroidFiles.id))
+                files = try SourceLocator.files(for: source).filter { ids.contains(DroidFiles.id($0)) }
+            } else if let targeted, source.kind == .openCode, targeted.contains(where:{ $0.pathExtension == "json" }) {
                 let known = try ledger.knownFileKeys(for:.openCode).map { URL(fileURLWithPath:String($0.dropFirst(SourceKind.openCode.rawValue.count + 1))) }
                 let databaseCandidates = Set(known.filter { $0.pathExtension == "db" })
                 let databases = try SourceLocator.changedFiles(databaseCandidates, for: source) ?? []
@@ -82,12 +88,28 @@ public actor TokenDogService {
         }
         let current = Set(files.map { source.kind.rawValue + ":" + $0.path })
         report.missingPreviouslySeen = previous.filter { !current.contains($0) }.count
+        let conflictingCopies = source.kind == .droid ? try DroidMeter.conflictingCopies(files) : []
+        var droidIndex: (stamp: String, entries: [String: LogFields])?
         var legacyOpenCodeChanged = false
         for file in files {
             try Task.checkCancellation()
             do {
                 let key = source.kind.rawValue + ":" + file.path
-                let before = try Self.stamp(file, source:source.kind)
+                if conflictingCopies.contains(file) {
+                    try ledger.markDroidConflict(file, fileKey: key)
+                    report.counterConflicts += 1
+                    continue
+                }
+                func indexReceipt() throws -> String {
+                    try DroidFiles.indexURLs(for: source).map { $0.lastPathComponent + ":" + (try Self.stamp($0, source: .droid)) }.joined(separator: "|")
+                }
+                func stamp() throws -> String {
+                    let base = try Self.stamp(file, source: source.kind)
+                    guard source.kind == .droid else { return base }
+                    let log = try DroidFiles.transcript(file, source: source).map { try Self.stamp($0, source: .droid) }
+                    return try [base, indexReceipt(), log ?? ""].joined(separator: "|")
+                }
+                let before = try stamp()
                 // A file may be selected directly and later under a containing directory.
                 // Usage stays deduplicated, but each selected scope needs its own quota observations.
                 let receipt = before.hasPrefix("quota-v4:")
@@ -101,6 +123,19 @@ public actor TokenDogService {
                 var windows: [CodexQuotaWindow] = []
                 var sessions: [SessionMetadata] = []
                 switch source.kind {
+                case .droid:
+                    let version = try indexReceipt()
+                    if droidIndex?.stamp != version {
+                        droidIndex = (version, DroidFiles.index(for: source))
+                        guard try indexReceipt() == version else { throw ImportError.sourceChanged }
+                    }
+                    let observation = try DroidObservation(file: file, source: source, index: droidIndex?.entries ?? [:])
+                    guard try stamp() == before else { throw ImportError.sourceChanged }
+                    let outcome = try ledger.ingestDroid(observation, fileKey: key, stamp: receipt)
+                    report.imported += outcome.imported
+                    if outcome.conflict { report.counterConflicts += 1 }
+                    report.filesRead += 1
+                    continue
                 case .codex where SourceLocator.codexStateVersion(file) != nil:
                     events = []
                     sessions = try SessionMetadataReader.readDatabase(file,source:.codex)
