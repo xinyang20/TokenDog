@@ -19,11 +19,14 @@ struct DSHLog {
     private var events: [String: UsageEvent] = [:]
     private(set) var activity: HarnessActivity?
 
-    private mutating func mark(_ phase: HarnessActivity.Phase, at time: Int?, sequence: Int?) {
+    private mutating func mark(_ phase: HarnessActivity.Phase, at time: Int?, sequence: Int?, stepOnly: Bool = false) {
         guard let session, let time, (sequence ?? seedLength) >= seedLength else { return }
         let date = Date(timeIntervalSince1970: Double(time) / 1000)
         guard date >= (activity?.observedAt ?? .distantPast) else { return }
-        activity = HarnessActivity(source: .dsh, sessionID: session, observedAt: date, phase: phase)
+        // A step keeps the island active while the menu continues measuring the same turn.
+        var latest = HarnessActivity(source: .dsh, sessionID: session, observedAt: date, phase: phase)
+        if stepOnly { latest.taskBoundary = activity?.taskBoundary }
+        activity = latest
     }
 
     mutating func consume(_ row: LogFields) {
@@ -59,7 +62,7 @@ struct DSHLog {
             provider = config?.string("provider")
         case "step/start":
             if let slot { steps[slot] = Attempt(start: time) }
-            mark(.running, at: time, sequence: row.count("seq"))
+            mark(.running, at: time, sequence: row.count("seq"), stepOnly: true)
         case "turn/start":
             mark(.running, at: time, sequence: row.count("seq"))
         case "turn/end", "session/cancel":

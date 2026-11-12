@@ -176,6 +176,11 @@ final class QuotaCenter: ObservableObject {
     }
     @Published private(set) var status: [QuotaProvider: String] = [:]
     @Published private(set) var problems: [QuotaProvider: QuotaProblem] = [:]
+    private enum MenuReadFailure: Equatable {
+        case stale(scope: String)
+        case invalid(scope: String)
+    }
+    private var menuReadFailures: [QuotaProvider: MenuReadFailure] = [:]
     @Published private(set) var enabled: Set<QuotaProvider> = []
     @Published var minutes: Int {
         didSet { if demoState == nil { defaults.set(minutes, forKey: "quota.interval"); schedule() } }
@@ -222,7 +227,12 @@ final class QuotaCenter: ObservableObject {
                 snapshots["go"] = .init(observedAt: now.addingTimeInterval(-150), metrics: [
                     QuotaMetric("5 小时", 37, "%", now.addingTimeInterval(11520)), QuotaMetric("每周", 78, "%", now.addingTimeInterval(192000))], plan: "Go")
                 snapshots["cursor"] = .init(observedAt: now.addingTimeInterval(-600), metrics: [QuotaMetric("共享周池", 52, "%", now.addingTimeInterval(242000)), QuotaMetric("预付余额", 12.5, "USD")], plan: "The X Subscription")
-                snapshots["glmCN"] = .init(observedAt: now.addingTimeInterval(-4300), metrics: [QuotaMetric("5 小时", 94, "%", now.addingTimeInterval(2900))], plan: "Coding Plan")
+                let glmRead = now.addingTimeInterval(-4300), glmReset = now.addingTimeInterval(2900)
+                let glmWindow = SubscriptionWindowSample(plan: .glmDomestic, pool: .plan, scope: "demo",
+                    windowKey: "fiveHours", label: "5 小时", cycle: .fiveHours, observedAt: glmRead,
+                    resetsAt: glmReset, durationMinutes: 300, percentUsed: 94, cap: 500, used: 470, unit: "积分")
+                snapshots["glmCN"] = .init(observedAt: glmRead, metrics: [QuotaMetric("5 小时", 94, "%", glmReset)],
+                                           plan: "Coding Plan", windowSamples: [glmWindow])
                 let factory = Data(#"{"usesTokenRateLimitsBilling":true,"limits":{"standard":{"fiveHour":{"usedPercent":18,"secondsRemaining":7200},"weekly":{"usedPercent":31,"secondsRemaining":345600}},"core":{"monthly":{"usedPercent":0,"secondsRemaining":1728000}}},"extraUsageBalanceCents":250}"#.utf8)
                 snapshots["factory"] = try? QuotaDecoder.decode(factory, for: .factory, at: now)
                 enabled = [.go, .glmCN, .factory]
@@ -427,6 +437,7 @@ final class QuotaCenter: ObservableObject {
         vaultNeedsReset = false
         for provider in QuotaProvider.allCases where hasStoredConfiguration(provider) || enabled.contains(provider) {
             setEnabled(false, provider)
+            if let scope = scopes[provider.rawValue] { menuReadFailures[provider] = .invalid(scope: scope) }
             let problem = QuotaProblem("需要重新填写凭据", "本机凭据库已重置。请打开连接设置重新填写凭据。")
             problems[provider] = problem
             status[provider] = problem.label
@@ -453,7 +464,11 @@ final class QuotaCenter: ObservableObject {
 
     func setEnabled(_ active: Bool, _ provider: QuotaProvider) {
         guard demoState == nil else { return }
-        defaults.set(active, forKey: "quota.enabled." + provider.rawValue)
+        applyReadingEnabled(active, for: provider)
+    }
+
+    func applyReadingEnabled(_ active: Bool, for provider: QuotaProvider) {
+        if demoState == nil { defaults.set(active, forKey: "quota.enabled." + provider.rawValue) }
         problems.removeValue(forKey:provider)
         if active { enabled.insert(provider) }
         else {
@@ -485,11 +500,7 @@ final class QuotaCenter: ObservableObject {
     func refresh(_ provider: QuotaProvider, allowCredentialPrompt: Bool = true) {
         guard demoState == nil, enabled.contains(provider), tasks[provider] == nil else { return }
         if let earliest = retryAfter[provider], earliest > .now { return }
-        lastProviderAttempt[provider.rawValue] = .now
-        let version = UUID()
-        generations[provider] = version
-        problems.removeValue(forKey:provider)
-        status[provider] = "正在刷新"
+        let version = beginProviderRefresh(provider)
         tasks[provider] = Task {
             defer { if generations[provider] == version { tasks[provider] = nil } }
             do {
@@ -497,25 +508,51 @@ final class QuotaCenter: ObservableObject {
                 guard generations[provider] == version, enabled.contains(provider), !Task.isCancelled else { return }
                 let snap = try await QuotaClient.fetch(provider, key: login.key, org: login.organization)
                 guard generations[provider] == version, enabled.contains(provider), !Task.isCancelled else { return }
-                try keep(snap, key: provider.rawValue)
-                status[provider] = "已更新"
+                try acceptProvider(snap, for: provider)
             } catch {
                 guard generations[provider] == version, !Task.isCancelled else { return }
-                if let failure = error as? QuotaFailure {
-                    switch failure {
-                    case .credential, .forbidden, .organization, .noPlan:
-                        setEnabled(false, provider)
-                    case .rateLimited(let until):
-                        retryAfter[provider] = until ?? .now.addingTimeInterval(900)
-                    default: break
-                    }
-                }
-                if error as? CredentialRecoveryError == .cannotDecrypt { vaultNeedsReset = true }
-                let problem = QuotaProblem(error)
-                problems[provider] = problem
-                status[provider] = problem.label
+                rejectProvider(provider, error: error)
             }
         }
+    }
+
+    @discardableResult
+    func beginProviderRefresh(_ provider: QuotaProvider) -> UUID {
+        let version = UUID()
+        generations[provider] = version
+        lastProviderAttempt[provider.rawValue] = .now
+        problems.removeValue(forKey: provider)
+        status[provider] = "正在刷新"
+        return version
+    }
+
+    func acceptProvider(_ snapshot: QuotaSnapshot, for provider: QuotaProvider) throws {
+        let key = provider.rawValue
+        try keep(snapshot, key: key)
+        if snapshots[key]?.observedAt == snapshot.observedAt { menuReadFailures.removeValue(forKey: provider) }
+        problems.removeValue(forKey: provider)
+        status[provider] = "已更新"
+    }
+
+    func rejectProvider(_ provider: QuotaProvider, error: Error) {
+        let scope = scopes[provider.rawValue]
+        if let scope, menuReadFailures[provider] != .invalid(scope: scope) {
+            menuReadFailures[provider] = .stale(scope: scope)
+        }
+        if let failure = error as? QuotaFailure {
+            switch failure {
+            case .credential, .forbidden, .organization, .noPlan:
+                menuReadFailures[provider] = scope.map { .invalid(scope: $0) }
+                applyReadingEnabled(false, for: provider)
+            case .rateLimited(let until):
+                retryAfter[provider] = until ?? .now.addingTimeInterval(900)
+            default: break
+            }
+        }
+        if error as? CredentialRecoveryError == .cannotDecrypt { vaultNeedsReset = true }
+        let problem = QuotaProblem(error)
+        problems[provider] = problem
+        status[provider] = problem.label
     }
 
     func keepCursor(_ snapshot:QuotaSnapshot, windowSamples:[SubscriptionWindowSample], newScope:Bool = false) async throws {
@@ -731,6 +768,33 @@ extension QuotaCenter {
         prefersManualFactory = manual
         if demoState == nil { defaults.set(manual, forKey: "quota.factory.preferManual") }
         objectWillChange.send()
+    }
+
+    /// Match a saved menu selection only against the currently displayed profile or account.
+    func menuQuotaScope(for key: String) -> String? {
+        if key == "factory", displaysManualFactory { return scopes["factory.manual"] }
+        if let provider = QuotaProvider(rawValue: key) {
+            guard enabled.contains(provider), let scope = scopes[key] ?? (demoState != nil ? "demo" : nil),
+                  menuReadFailures[provider] != .invalid(scope: scope) else { return nil }
+            return scope
+        }
+        switch key {
+        case "codex" where liveCodex != nil: return codexLiveScope
+        case "codex": return activeCodexScope ?? (demoState != nil ? "demo-local" : nil)
+        case "cursor" where !showsManualCursor && desktopEnabled.contains(key) && cursorReading != nil:
+            return cursorScopeConfirmed ? cursorReading?.scope : nil
+        default: return scopes[key] ?? (demoState != nil ? "demo" : nil)
+        }
+    }
+
+    func menuRetainsFailedReading(for key: String) -> Bool {
+        if let provider = QuotaProvider(rawValue: key) {
+            guard let scope = menuQuotaScope(for: key) else { return false }
+            return menuReadFailures[provider] == .stale(scope: scope)
+        }
+        // A failed RPC did not read the separately observed local Codex log.
+        if key == "codex", liveCodex == nil { return false }
+        return displayedIssue(key) != nil
     }
 
     func currentSource(_ key: String) -> String? {

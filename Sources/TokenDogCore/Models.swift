@@ -177,7 +177,15 @@ public struct LocalSource: Identifiable, Equatable, Sendable {
 
 public struct ScanReport: Sendable {
     public internal(set) var activity: [String: HarnessActivity] = [:]
-    mutating func observed(_ sample: HarnessActivity) {
+    public private(set) var recentOutput: [String: [HarnessActivity.OutputReading]] = [:]
+    public private(set) var taskBoundaries: [String: Date] = [:]
+    mutating func observed(_ sample: HarnessActivity, collectOutput: Bool) {
+        if collectOutput {
+            if !sample.readings.isEmpty { recentOutput[sample.sessionID, default: []].append(contentsOf: sample.readings) }
+            if let boundary = sample.taskBoundary {
+                taskBoundaries[sample.sessionID] = max(taskBoundaries[sample.sessionID] ?? .distantPast, boundary)
+            }
+        }
         if let old = activity[sample.sessionID], old.observedAt > sample.observedAt { return }
         activity[sample.sessionID] = sample
     }

@@ -5,7 +5,6 @@ import TokenDogCore
 struct PreferencesWindow: View {
     @ObservedObject var store: DesktopStore
     @ObservedObject private var quotas = QuotaCenter.shared
-    @AppStorage("menuShowsTokens", store: DemoMode.defaults) private var menuNumbers = true
     @AppStorage("islandLeftMetric", store: DemoMode.defaults) private var leftMetric = IslandMetric.today
     @AppStorage("islandRightMetric", store: DemoMode.defaults) private var rightMetric = IslandMetric.cost
     @AppStorage("islandShape", store: DemoMode.defaults) private var islandShape = IslandShape.automatic
@@ -51,6 +50,7 @@ struct PreferencesWindow: View {
             case .accounts: pane { QuotaConnections(center: quotas) }
             case .display: pane {
                 PageHeading(title: "显示", subtitle: "主题、外观与桌面入口")
+                MenuBarSettings(store: store, quotas: quotas)
                 Card {
                     @Bindable var appearance = AppearanceSettings.shared
                     VStack(alignment: .leading, spacing: 12) {
@@ -103,13 +103,7 @@ struct PreferencesWindow: View {
                     }.pickerStyle(.segmented)
                 }
                 Card {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Toggle("隐藏 Dock 栏图标", isOn: $store.hideDockIcon)
-                        Toggle("显示菜单栏图标", isOn: $store.menuBarEnabled)
-                        if store.menuBarEnabled {
-                            Toggle("在图标旁显示今日 token", isOn: $menuNumbers)
-                        }
-                    }
+                    Toggle("隐藏 Dock 栏图标", isOn: $store.hideDockIcon)
                 }
                 Card {
                     VStack(alignment: .leading, spacing: 10) {

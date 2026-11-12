@@ -62,8 +62,10 @@ public actor TokenDogService {
         queryWorker = LedgerQueryWorker(ledger)
     }
 
-    public func refresh(_ source: LocalSource, changedFiles: Set<URL>? = nil) throws -> ScanReport {
+    public func refresh(_ source: LocalSource, changedFiles: Set<URL>? = nil, collectMenuOutput: Bool = false) throws -> ScanReport {
         var report = ScanReport()
+        // Cursor's menu throughput uses reconciled ledger rows instead of individual files.
+        let collectOutput = collectMenuOutput && source.kind != .cursor
         let targeted = try changedFiles.flatMap { try SourceLocator.changedFiles($0, for:source) }
         let previous = targeted == nil ? try ledger.knownFileKeys(for:source.kind) : []
         let files: [URL]
@@ -162,9 +164,11 @@ public actor TokenDogService {
                 if source.kind == .openCode && file.pathExtension == "json" { legacyOpenCodeChanged = true }
                 let now = Date.now
                 let since = now.addingTimeInterval(-45)
-                for sample in HarnessActivity.recentRequests(events, now: now) { report.observed(sample) }
+                for sample in HarnessActivity.recentRequests(events, now: now, collectOutput: collectOutput) {
+                    report.observed(sample, collectOutput: collectOutput)
+                }
                 if let fileActivity, fileActivity.observedAt <= now, fileActivity.observedAt >= since {
-                    report.observed(fileActivity)
+                    report.observed(fileActivity, collectOutput: collectOutput)
                 }
                 report.filesRead += 1
                 report.imported += events.count

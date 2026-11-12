@@ -10,8 +10,40 @@ actor LedgerQueryWorker {
 }
 
 extension TokenDogService {
+  /// Read the reconciled Cursor records, including corrections to already imported exports.
+  public nonisolated func recentCursorOutput(at now: Date = .now) async throws -> [String: [HarnessActivity.OutputReading]] {
+    try await queryWorker.perform { ledger in
+      try ledger.read {
+        let bounds: [SQLiteValue] = [.real(now.addingTimeInterval(-45).timeIntervalSince1970), .real(now.timeIntervalSince1970)]
+        let pending = try ledger.readDB.statement("""
+          SELECT DISTINCT session_id FROM events AS e INDEXED BY events_by_time
+          WHERE e.event_time > ? AND e.event_time <= ? AND e.source='cursor'
+            AND EXISTS (SELECT 1 FROM cursor_pending AS p WHERE p.id=e.id)
+          """, bounds)
+        var uncertain = Set<String>()
+        while try pending.next() {
+          if let id = pending.text(0) { uncertain.insert(id) }
+        }
+        let facts = try ledger.readDB.statement("""
+          SELECT session_id,id,event_time,output FROM event_facts INDEXED BY facts_by_time
+          WHERE event_time > ? AND event_time <= ? AND source='cursor'
+          """, bounds)
+        var result: [String: [HarnessActivity.OutputReading]] = [:]
+        while try facts.next() {
+          guard let session = facts.text(0), !session.hasPrefix("未关联会话/"), !uncertain.contains(session),
+                let id = facts.text(1), let time = facts.real(2) else { continue }
+          result[session, default: []].append(.init(id: id, date: Date(timeIntervalSince1970: time), tokens: facts.integer(3)))
+        }
+        return result
+      }
+    }
+  }
+
   public nonisolated func totals(_ filter: LedgerFilter = .init()) async throws -> LedgerTotals {
     try await queryWorker.perform { try $0.totals(filter) }
+  }
+  public nonisolated func periodUsage(_ filter: LedgerFilter, bucket: LedgerBucket, timeZone: TimeZone) async throws -> LedgerPeriodUsage {
+    try await queryWorker.perform { try $0.periodUsage(filter, bucket: bucket, timeZone: timeZone) }
   }
   public nonisolated func dashboard(_ filter: LedgerFilter = .init(), bucket: LedgerBucket = .day)
     async throws -> LedgerDashboard

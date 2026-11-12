@@ -10,7 +10,7 @@ struct SourceBrandMark: View {
     @MainActor private static var images: [SourceKind: NSImage] = [:]
     @MainActor private static var missing = Set<SourceKind>()
 
-    private func image(_ source: SourceKind) -> NSImage? {
+    @MainActor static func installedImage(for source: SourceKind) -> NSImage? {
         if let cached = Self.images[source] { return cached }
         if Self.missing.contains(source) { return nil }
         let bundle: String = switch source {
@@ -33,7 +33,7 @@ struct SourceBrandMark: View {
 
     var body: some View {
         Group {
-            if let source, let icon = image(source) {
+            if let source, let icon = Self.installedImage(for: source) {
                 Image(nsImage: icon).resizable().scaledToFit()
             } else {
                 Text(wordmark.isEmpty ? String((source?.label ?? "").prefix(3)) : wordmark)

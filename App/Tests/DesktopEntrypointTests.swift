@@ -1,5 +1,4 @@
 import AppKit
-import Vision
 import XCTest
 
 @testable import TokenDog
@@ -48,27 +47,37 @@ import XCTest
         NSApp.windows.contains { $0.isVisible && $0.identifier?.rawValue == "TokenDog.Island" }
     }
 
+    private func scrollingPane(in view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView, let document = scroll.documentView,
+           document.frame.height > scroll.contentView.bounds.height + 1 {
+            return scroll
+        }
+        for child in view.subviews {
+            if let scroll = scrollingPane(in: child) { return scroll }
+        }
+        return nil
+    }
+
     private func clickLabel(_ label: String, in window: NSWindow) async throws {
         let host = try XCTUnwrap(window.contentView)
-        host.layoutSubtreeIfNeeded()
-        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: bitmap)
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.recognitionLanguages = ["zh-Hans", "en-US"]
-        try VNImageRequestHandler(cgImage: XCTUnwrap(bitmap.cgImage)).perform([request])
-        let match = try XCTUnwrap(request.results?.first { $0.topCandidates(1).first?.string.replacingOccurrences(of: " ", with: "").contains(label) == true },
-                                  "在实际设置窗口中没有找到 \(label)")
-        let x = host.bounds.minX + match.boundingBox.midX * host.bounds.width
-        let yFraction = host.isFlipped ? 1 - match.boundingBox.midY : match.boundingBox.midY
-        let point = host.convert(NSPoint(x: x, y: host.bounds.minY + yFraction * host.bounds.height), to: nil)
-        func event(_ type: NSEvent.EventType) throws -> NSEvent {
-            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
+        func location() throws -> CGPoint? {
+            let labels = try visibleLabels(in: host).map { ($0.0.replacingOccurrences(of: " ", with: ""), $0.1) }
+            return labels.first { $0.0 == label }?.1 ?? labels.first { $0.0.contains(label) }?.1
         }
-        NSApp.postEvent(try event(.leftMouseUp), atStart: true)
-        window.sendEvent(try event(.leftMouseDown))
+        var point = try location()
+        if point == nil, let scroll = scrollingPane(in: host), let document = scroll.documentView {
+            let clip = scroll.contentView
+            let maximum = max(0, document.frame.height - clip.bounds.height)
+            let step = max(1, clip.bounds.height * 0.65)
+            for offset in stride(from: 0, through: maximum + step, by: step) {
+                clip.scroll(to: CGPoint(x: 0, y: min(offset, maximum)))
+                scroll.reflectScrolledClipView(clip)
+                try await Task.sleep(for: .milliseconds(100))
+                point = try location()
+                if point != nil { break }
+            }
+        }
+        try click(XCTUnwrap(point, "在实际设置页面中没有找到 \(label)"), in: window)
         try await Task.sleep(for: .milliseconds(350))
     }
 
@@ -82,6 +91,25 @@ import XCTest
         let settings = try XCTUnwrap(NSApp.windows.first { $0.isVisible && !windowsBefore.contains($0.windowNumber) && $0.frame.width >= 800 })
         defer { settings.close() }
         try await clickLabel("显示", in: settings)
+        let host = try XCTUnwrap(settings.contentView)
+        XCTAssertFalse(menuBarActive)
+        let originalConfiguration = MenuBarConfiguration.load(from: DemoMode.defaults)
+        defer {
+#if DEBUG
+            MenuTestScene.store?.menuConfiguration = originalConfiguration
+#endif
+            originalConfiguration.save(to: DemoMode.defaults)
+        }
+        let inlineLabels = try visibleLabels(in: host).map(\.0).joined().replacingOccurrences(of: " ", with: "")
+        for title in ["图标", "指标排列", "第一项", "第二项"] {
+            XCTAssertTrue(inlineLabels.contains(title), "关闭菜单栏时应能直接在显示页看到 \(title)：\(inlineLabels)")
+        }
+        try await clickLabel(originalConfiguration.stacked ? "单行" : "上下两行", in: settings)
+        var edited = originalConfiguration
+        edited.stacked.toggle()
+        XCTAssertEqual(MenuBarConfiguration.load(from: DemoMode.defaults), edited)
+        XCTAssertNil(settings.attachedSheet)
+        XCTAssertFalse(menuBarActive, "预先配置指标不应开启系统菜单栏入口")
         let appearance = AppearanceSettings.shared
         let originalPack = appearance.pack, originalMode = appearance.mode
         let originalAccent = appearance.accentChoice
@@ -102,14 +130,16 @@ import XCTest
         XCTAssertEqual(NSApp.appearance?.name, .aqua)
         XCTAssertFalse(menuBarActive)
         XCTAssertFalse(islandActive)
-        try await clickLabel("显示菜单栏图标", in: settings)
+        try await clickLabel("菜单栏入口", in: settings)
         XCTAssertTrue(menuBarActive, "菜单栏图标应实际出现")
+        XCTAssertEqual(MenuBarConfiguration.load(from: DemoMode.defaults), edited)
         XCTAssertFalse(islandActive)
         try await clickLabel("显示灵动岛", in: settings)
         XCTAssertTrue(menuBarActive)
         XCTAssertTrue(islandActive, "灵动岛面板应实际出现")
-        try await clickLabel("显示菜单栏图标", in: settings)
+        try await clickLabel("菜单栏入口", in: settings)
         XCTAssertFalse(menuBarActive, "关闭菜单栏后系统状态项应移除")
+        XCTAssertEqual(MenuBarConfiguration.load(from: DemoMode.defaults), edited, "关闭入口应保留图标、排列和两个指标位")
         XCTAssertTrue(islandActive)
         try await clickLabel("显示灵动岛", in: settings)
         XCTAssertFalse(menuBarActive)

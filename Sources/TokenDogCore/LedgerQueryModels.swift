@@ -64,6 +64,11 @@ public struct LedgerSeriesPoint: Sendable {
   public let totals: LedgerTotals
 }
 
+public struct LedgerPeriodUsage: Sendable {
+  public let sources: [LedgerGroup]
+  public let series: [LedgerSeriesPoint]
+}
+
 public struct ModelRateRoute: Sendable {
   public let source: SourceKind
   public let provider: String?

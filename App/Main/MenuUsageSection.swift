@@ -1,0 +1,148 @@
+import Charts
+import SwiftUI
+import TokenDogCore
+
+struct MenuUsageSection: View {
+    let window: MenuUsageWindow
+    let service: TokenDogService?
+    let revision: Int
+    let retry: Int
+    let phase: QueryPhase
+
+    @State private var summary: MenuUsageSummary?
+    @State private var queryFailed = false
+
+    private struct Request: Equatable {
+        let service: ObjectIdentifier?
+        let revision: Int
+        let retry: Int
+    }
+
+    private var status: String {
+        if queryFailed || (service == nil && phase == .failed) || (DemoMode.isEnabled && DemoMode.state == .failed) { return "用量读取失败" }
+        if summary == nil { return "正在读取用量…" }
+        return summary?.events == 0 ? "暂无用量记录" : "暂无可用 Token 读数"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    metric("Token 用量", value: ShortFormat.tokens(summary?.tokens))
+                    Rectangle().fill(Theme.onHero.opacity(0.22)).frame(width: 1, height: 32)
+                    metric("API 等价美元", value: ShortFormat.money(summary?.usd))
+                }
+                Text(window.period == .today ? "分时用量" : "每日用量")
+                    .font(Theme.small.weight(.semibold)).foregroundStyle(Theme.onHero)
+                if let summary, !summary.observedSegments.isEmpty {
+                    trend(summary)
+                } else {
+                    Text(summary?.tokens == nil ? status : (window.period == .today ? "暂无可归入单个小时的读数" : "暂无可归入单日的读数"))
+                        .font(Theme.small).foregroundStyle(Theme.onHero.opacity(0.87))
+                        .frame(maxWidth: .infinity, minHeight: 46, alignment: .center)
+                }
+            }
+            .padding(13)
+            .background(LinearGradient(colors: [Theme.heroStart, Theme.heroEnd], startPoint: .topLeading, endPoint: .bottomTrailing),
+                        in: RoundedRectangle(cornerRadius: 12))
+
+            VStack(alignment: .leading, spacing: 7) {
+                Text("工具用量前三").font(Theme.label.weight(.semibold))
+                if let tools = summary?.tools, !tools.isEmpty {
+                    ForEach(tools) { tool in
+                        HStack(spacing: 6) {
+                            SourceBrandMark(source: tool.source, wordmark: String(tool.id.prefix(2)), size: 16)
+                            Text(tool.source?.label ?? tool.id).lineLimit(1).truncationMode(.tail)
+                            Spacer(minLength: 4)
+                            Text(ShortFormat.tokens(tool.tokens)).monospacedDigit()
+                            Text(tool.share?.formatted(.percent.precision(.fractionLength(0...1))) ?? "—")
+                                .foregroundStyle(Theme.muted).monospacedDigit()
+                                .frame(minWidth: 42, alignment: .trailing)
+                        }
+                        .font(Theme.label)
+                        .accessibilityElement(children: .combine)
+                    }
+                } else {
+                    Text(status).font(Theme.small).foregroundStyle(Theme.muted)
+                }
+            }
+        }
+        .task(id: Request(service: service.map(ObjectIdentifier.init), revision: revision, retry: retry)) {
+            guard let service else { return }
+            if DemoMode.isEnabled, DemoMode.state == .loading || DemoMode.state == .failed { return }
+            do {
+                let usage = try await service.periodUsage(.init(interval: window.interval), bucket: window.bucket.ledger,
+                                                         timeZone: window.calendar.timeZone)
+                try Task.checkCancellation()
+                summary = MenuUsageSummary(window: window, usage: usage)
+                queryFailed = false
+            } catch is CancellationError {
+                // SwiftUI cancels the old range or revision when the selection changes.
+            } catch {
+                guard !Task.isCancelled else { return }
+                summary = nil
+                queryFailed = true
+            }
+        }
+    }
+
+    private func metric(_ title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(Theme.small).foregroundStyle(Theme.onHero.opacity(0.86))
+            Text(value).font(.system(size: 25, weight: .bold, design: .rounded).monospacedDigit())
+                .foregroundStyle(Theme.onHero).lineLimit(1).minimumScaleFactor(0.65)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func tick(_ date: Date) -> String {
+        if window.period == .today {
+            return date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+        }
+        return date.formatted(.dateTime.month(.twoDigits).day(.twoDigits))
+    }
+
+    private func trend(_ summary: MenuUsageSummary) -> some View {
+        let bins = summary.trend
+        return VStack(spacing: 3) {
+            Chart {
+                RuleMark(y: .value("基线", 0)).foregroundStyle(Theme.onHero.opacity(0.25))
+                ForEach(summary.observedSegments, id: \.startIndex) { segment in
+                    ForEach(segment.indices, id: \.self) { index in
+                        if let tokens = bins[index].tokens {
+                            let x = PlottableValue.value("时段", index)
+                            let y = PlottableValue.value("Token", tokens)
+                            if segment.count == 1 {
+                                PointMark(x: x, y: y).symbolSize(18).foregroundStyle(Theme.heroAccent)
+                                    .accessibilityLabel(tick(bins[index].date)).accessibilityValue("\(tokens) Token")
+                            } else {
+                                let series = PlottableValue.value("连续观测", segment.startIndex)
+                                AreaMark(x: x, y: y, series: series, stacking: .unstacked)
+                                    .foregroundStyle(LinearGradient(colors: [Theme.heroAccent.opacity(0.36), .clear],
+                                                                    startPoint: .top, endPoint: .bottom))
+                                    .accessibilityHidden(true)
+                                LineMark(x: x, y: y, series: series)
+                                    .foregroundStyle(Theme.heroAccent).lineStyle(StrokeStyle(lineWidth: 1.8))
+                                    .accessibilityLabel(tick(bins[index].date)).accessibilityValue("\(tokens) Token")
+                            }
+                        }
+                    }
+                }
+            }
+            .chartXScale(domain: 0...max(1, bins.count - 1))
+            .chartYScale(domain: 0...max(1, bins.compactMap(\.tokens).max() ?? 1))
+            .chartXAxis(.hidden).chartYAxis(.hidden).frame(height: 38)
+            if let first = bins.first, let last = bins.last {
+                HStack {
+                    Text(tick(first.date))
+                    Spacer()
+                    Text(tick(bins[bins.count / 2].date))
+                    Spacer()
+                    Text(tick(last.date))
+                }.font(.system(size: 9).monospacedDigit()).foregroundStyle(Theme.onHero.opacity(0.83))
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}

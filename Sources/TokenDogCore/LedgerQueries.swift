@@ -112,6 +112,12 @@ extension UsageLedger {
   public func totals(_ filter: LedgerFilter = .init()) throws -> LedgerTotals {
     try read { try readTotals(filter) }
   }
+  public func periodUsage(_ filter: LedgerFilter, bucket: LedgerBucket, timeZone: TimeZone) throws -> LedgerPeriodUsage {
+    try read {
+      LedgerPeriodUsage(sources: try readGroups(.source, filter: filter),
+                        series: try readSeries(filter, bucket: bucket, by: nil, timeZone: timeZone))
+    }
+  }
   private func readTotals(_ filter: LedgerFilter) throws -> LedgerTotals {
     let slices = Slices(filter)
     let q = try readDB.statement(

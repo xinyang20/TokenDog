@@ -1,6 +1,13 @@
 import SwiftUI
 import TokenDogCore
 
+#if DEBUG
+@MainActor enum MenuTestScene {
+    static weak var store: DesktopStore?
+    static var environment: EnvironmentValues?
+}
+#endif
+
 @MainActor final class ResidentAppDelegate: NSObject, NSApplicationDelegate {
     var showDashboard: (() -> Void)?
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -16,6 +23,9 @@ struct TokenDogApp: App {
     @AppStorage("islandShape", store: DemoMode.defaults) private var islandShape = IslandShape.automatic
     @StateObject private var store = DesktopStore()
     @Environment(\.openWindow) private var openWindow
+#if DEBUG
+    @Environment(\.self) private var testSceneEnvironment
+#endif
     init() {
         AppearanceSettings.shared.apply()
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil { QuotaCenter.shared.start() }
@@ -26,6 +36,12 @@ struct TokenDogApp: App {
         }
             .defaultSize(width: 1170, height: 780)
             .onChange(of: true, initial: true) {
+#if DEBUG
+                if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+                    MenuTestScene.store = store
+                    MenuTestScene.environment = testSceneEnvironment
+                }
+#endif
                 // A menu-bar scene can suppress automatic restoration even when the icon is hidden.
                 delegate.showDashboard = { openWindow(id: "dashboard") }
                 DispatchQueue.main.async { openWindow(id: "dashboard") }

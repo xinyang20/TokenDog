@@ -54,12 +54,29 @@ struct CursorPreference: Codable {
     }
 
     @Published var menuBarEnabled: Bool {
-        didSet { DemoMode.defaults.set(menuBarEnabled, forKey: "menuBarEnabled") }
+        didSet {
+            DemoMode.defaults.set(menuBarEnabled, forKey: "menuBarEnabled")
+            updateActivityObservation()
+            reloadMenuTotals()
+        }
     }
+    @Published private var savedMenuConfiguration: MenuBarConfiguration
+    var menuConfiguration: MenuBarConfiguration {
+        get { savedMenuConfiguration }
+        set {
+            let value = newValue.normalized()
+            guard value != savedMenuConfiguration else { return }
+            savedMenuConfiguration = value
+            value.save(to: DemoMode.defaults)
+            updateActivityObservation()
+            reloadMenuTotals()
+        }
+    }
+    let menuTotals = MenuStatusTotals()
     @Published var islandEnabled: Bool {
         didSet {
             DemoMode.defaults.set(islandEnabled, forKey: "islandEnabled")
-            scans.observeHarnesses(islandEnabled)
+            updateActivityObservation()
         }
     }
     let query: ViewQueries
@@ -79,12 +96,14 @@ struct CursorPreference: Codable {
         hideDockIcon = defaults.bool(forKey: "hideDockIcon")
         refreshOnOpen = defaults.object(forKey: "refreshOnOpen") as? Bool ?? true
         menuBarEnabled = defaults.bool(forKey: "menuBarEnabled")
+        savedMenuConfiguration = .load(from: defaults)
         islandEnabled = defaults.bool(forKey: "islandEnabled")
-        scans.observeHarnesses(islandEnabled)
+        updateActivityObservation()
         cursorUserDirectory = defaults.string(forKey: "cursorUserDirectory").map { URL(fileURLWithPath: $0) }
         if let data = defaults.data(forKey: "cursorPreference") { cursorPreference = try? JSONDecoder().decode(CursorPreference.self, from: data) }
         scans.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &links)
         query.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &links)
+        menuTotals.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &links)
         let calendarChanges = NotificationCenter.default.publisher(for: .NSCalendarDayChanged)
             .merge(with: NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange))
         calendarChanges.sink { [weak self] _ in
@@ -98,6 +117,22 @@ struct CursorPreference: Codable {
                     await self?.clockChanged()
                 }
             }.store(in: &links)
+    }
+
+    private func updateActivityObservation() {
+        var rateSources = Set<SourceKind>()
+        for metric in menuBarEnabled ? menuConfiguration.metrics : [] {
+            guard case let .speed(source) = metric else { continue }
+            if let source { rateSources.insert(source) }
+            else { rateSources.formUnion(SourceKind.allCases) }
+        }
+        scans.observeHarnesses(island: islandEnabled, menuRateSources: rateSources)
+    }
+
+    private func reloadMenuTotals() {
+        let metrics = menuBarEnabled ? menuConfiguration.metrics : []
+        menuTotals.reload(service: queryService, metrics: metrics, revision: revision)
+        scans.harnessMonitor.reloadCursorOutput(from: queryService)
     }
 
     func bootstrap() async {
@@ -150,6 +185,7 @@ struct CursorPreference: Codable {
             }
         }
         revision += 1
+        reloadMenuTotals()
     }
     func useDemonstrationService(_ service: TokenDogService) async throws {
         guard DemoMode.isEnabled || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil else { return }

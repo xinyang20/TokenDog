@@ -13,18 +13,26 @@ final class HarnessMonitor: ObservableObject {
         static let idle = Self(headline: "暂无活动", detail: "等待已启用工具的活动", compactValue: "待机")
     }
     @Published private(set) var display = Display.idle
+    @Published private(set) var menuRates: [SourceKind: MenuOutputRates.Rate] = [:]
+    private var metering: MenuOutputRates?
+    private var menuRateSources: Set<SourceKind> = []
     private var enabled: Set<SourceKind> = []
     private var running: Set<SourceKind> = []
     private var samples: [SourceKind: [String: HarnessActivity]] = [:]
     private var exits: [pid_t: DispatchSourceProcess] = [:]
     private var processChange: Task<Void, Never>?
+    private var cursorRead: Task<Void, Never>?
     private var expiry: Task<Void, Never>?
     private var workspaceObservers: [NSObjectProtocol] = []
     private var watching = false
     private var demo = false
 
-    func configure(watching: Bool, sources: Set<SourceKind>, demo: Bool = false) {
-        if self.watching == watching && sources == enabled && self.demo == demo { return }
+    func configure(watching: Bool, sources: Set<SourceKind>, menuRateSources: Set<SourceKind> = [], demo: Bool = false) {
+        if self.watching == watching && sources == enabled && self.menuRateSources == menuRateSources && self.demo == demo { return }
+        let removed = self.menuRateSources.subtracting(menuRateSources)
+        if removed.contains(.cursor) { cursorRead?.cancel() }
+        for source in removed { metering?.discard(source) }
+        self.menuRateSources = menuRateSources
         self.enabled = sources
         self.demo = demo
         samples = samples.filter { sources.contains($0.key) }
@@ -37,12 +45,16 @@ final class HarnessMonitor: ObservableObject {
             expiry?.cancel()
             processChange?.cancel()
             samples.removeAll()
+            metering = nil
+            menuRates = demo && watching && menuRateSources.contains(.dsh) ? [.dsh: .init(value: 48, date: .now)] : [:]
             running = []
             display = demo && watching
                 ? Display(headline: "DeepSeek Harness · 活动中", detail: "最近请求 48 tok/s · 演示", compactValue: "48 tok/s", measuredRate: 48)
                 : .idle
             return
         }
+        if menuRateSources.isEmpty { metering = nil }
+        else if metering == nil { metering = MenuOutputRates() }
         if workspaceObservers.isEmpty {
             let center = NSWorkspace.shared.notificationCenter
             for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification,
@@ -56,23 +68,45 @@ final class HarnessMonitor: ObservableObject {
     }
 
     func discard(_ kind: SourceKind) {
+        metering?.discard(kind)
         samples.removeValue(forKey: kind)
         present()
     }
 
-    func receive(_ values: [String: HarnessActivity], source: SourceKind) {
+    func receive(_ values: [String: HarnessActivity], source: SourceKind,
+                 output: [String: [HarnessActivity.OutputReading]] = [:], boundaries: [String: Date] = [:]) {
         guard watching, !demo, enabled.contains(source) else { return }
+        if menuRateSources.contains(source) { metering?.receive(source: source, output: output, boundaries: boundaries, now: .now) }
         for (id, value) in values where (samples[source]?[id]?.observedAt ?? .distantPast) <= value.observedAt {
             samples[source, default: [:]][id] = value
         }
         refreshProcesses()
     }
 
+    func reloadCursorOutput(from service: TokenDogService?) {
+        guard menuRateSources.contains(.cursor), watching, !demo else { return }
+        cursorRead?.cancel()
+        guard let service else {
+            metering?.discard(.cursor)
+            if menuRates[.cursor] != nil { present() }
+            return
+        }
+        cursorRead = Task { [weak self] in
+            let output = (try? await service.recentCursorOutput()) ?? [:]
+            guard !Task.isCancelled, let self, watching, !demo, menuRateSources.contains(.cursor) else { return }
+            metering?.replaceCursor(with: output, now: .now)
+            present()
+        }
+    }
+
     func refreshProcesses() {
         guard watching, !demo else { return }
         let found = Self.processes(in: enabled)
         let next = Set(found.values.compactMap(\.source))
-        for kind in running.subtracting(next) { samples.removeValue(forKey: kind) }
+        for kind in running.subtracting(next) {
+            samples.removeValue(forKey: kind)
+            metering?.discard(kind)
+        }
         running = next
         for pid in Array(exits.keys) where found[pid] == nil {
             exits.removeValue(forKey: pid)?.cancel()
@@ -139,11 +173,15 @@ final class HarnessMonitor: ObservableObject {
             }
         }
         let all = samples.values.flatMap(\.values)
+        metering?.prune(at: now)
+        let rates = metering?.latestBySource() ?? [:]
+        if rates != menuRates { menuRates = rates }
         let next = Self.resolve(samples: all, running: running, at: now)
         if next != display { display = next }
         expiry?.cancel()
-        if let oldest = all.map(\.observedAt).filter({ $0.addingTimeInterval(45) > now }).min() {
-            let delay = max(0.02, oldest.addingTimeInterval(45).timeIntervalSince(now))
+        let islandExpiry = all.map { $0.observedAt.addingTimeInterval(45) }.filter { $0 > now }.min()
+        if let deadline = [islandExpiry, metering?.nextExpiry].compactMap({ $0 }).min() {
+            let delay = max(0.02, deadline.timeIntervalSince(now))
             expiry = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(delay)) } catch { return }
                 self?.present()

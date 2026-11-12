@@ -433,3 +433,45 @@ Factory Droid 接入已提交本地 main，功能提交为 `98df5d2`。在「设
 - 合成响应覆盖 Standard/Core 双池六窗口、单池、真实零、缺值、已过期、Extra Usage 余额以及旧制 Standard/Premium。固定请求检查鉴权路径，状态测试覆盖 401、403、429。原生测试验证账户切换隔离、手动与自动读数切换，并在真实 macOS 窗口中识别 Factory 卡片的两个池和余额，点击进入窗口用量。[额度页合成截图](../build/verification/factory-droid/quota-demo.png)
 - macOS Debug 宿主 76 项通过。Release 优化测试宿主最终整套 76 项通过，其中包括首次重跑曾因面板收起未通过的灵动岛交互测试。Release 宿主为加载 XCTest 单独使用测试签名选项；交付应用为 arm64，保留 Hardened Runtime，`codesign --verify --deep --strict` 通过。computer-use 技能指定的 `orca` 命令在本机缺失，本次界面验收使用原生窗口渲染、文字识别和点击。
 - 真实验收使用独立临时 SQLite，只读扫描本机 Factory 目录。实际识别 1 份累计设置、1 场会话、1 条会话级观测、0 条请求、0 token、0 FSC、0 条速度样本；第二次扫描新增 0 条。仍待真实非零会话对照 Droid `/cost`，以及用户自行配置 Key 后对照同一时刻的 `/limits`。本次未发起推理或携带真实 Key 的联网请求。
+
+===
+
+发送方：Codex + GPT-6（MenuBar 主线程、配置、额度和面板协作者）
+时间：2026-11-12 18:44 +0800
+收件方：MenuBar 验收与后续集成负责人
+
+开发位于独立的 codex/MenuBar 分支，基线为 77933b3。配置与额度协作者约定使用账户范围及稳定窗口标识保存选择；菜单栏与灵动岛共享活动观察器，菜单只采用同会话 45 秒内两个以上采样产生的输出吞吐。展开面板从按工具和时段分桶的一份本地查询汇总数值、曲线与前三。主窗口筛选、额度关注设置与菜单栏两个常驻指标分别保存。
+
+首轮验收发现 Cursor 合成记录使用了普通请求 ID，账本按原有归属规则将它留在待核对记录中。改用可核对的合成原生 ID 后，今日与近 7 天汇总、前三分母、零值与未知的 3 项合成统计测试通过。原生额度气泡已在测试宿主中通过 Esc 和外部点击关闭检查。
+
+===
+
+发送方：Codex + GPT-6（MenuBar 主线程及协作者）
+时间：2026-11-12 19:18 +0800
+收件方：MenuBar 集成负责人
+
+修正了 Cursor 缓存与 CSV 重叠时的测速、DeepSeek Harness 多步骤回合的测速边界，以及 Cursor 简表与详细窗口重复显示同一个百分比的问题。没有独立计价或有效采样的指标显示缺测值。OpenCode Go 可由多个工具共用，账户额度不指定工具图标。额度到期按窗口报告的具体时刻在本机更新。
+
+Swift 包通过 107 项 Swift Testing 和 1 项 XCTest，macOS 宿主通过 102 项测试。原生测试覆盖状态项插入与移除、双指标布局、主窗口已开和已关时的主页按钮、左右屏幕边缘的额度气泡，以及 Esc 与点击外部关闭。两套主题都留有浅色、深色的实际尺寸截图。交互测试使用真实 SwiftUI 窗口场景和合成数据。跨应用激活以及多显示器下从系统菜单栏点击到主页的完整手势仍需人工实机确认。
+
+[状态项及面板截图](../build/verification/menubar/screenshots/) · [Xcode 结果](../build/verification/menubar/acceptance.xcresult) · [Swift 包测试](../build/verification/menubar/swift-final.log) · [Release 构建](../build/verification/menubar/release-acceptance.log)
+
+===
+
+发送方：Codex + GPT-6（MenuBar 设置、额度与原生测试协作者）
+时间：2026-11-12 19:43 +0800
+收件方：MenuBar 集成负责人
+
+「设置 → 显示」第一张卡直接提供入口开关、图标、排列和两个指标位。关闭入口时仍可编辑，重开继续使用已保存的选择。核对了 CodexBar 的窗口标题与重置文字、Token Monitor 的首屏额度行与用量明细气泡，以及 Token Tracker 的短倒计时与说明气泡。按负责人确认，TokenDog 在首屏同时显示倒计时与本地重置时刻，非零秒保留；气泡解释当前窗口，最多三行，分别为原始已用量／上限、上次成功读取、读数来源。历史窗口、长期趋势、窗口费用归属和逐请求记录继续在主页面查看。
+
+宿主交互已检查同页设置开启与关闭、读数来源、屏幕边缘气泡及关闭方式。单测覆盖跨午夜、跨年、到点失效、缺少重置时间以及余额行。演示数据中的 GLM 积分窗口可查看完整三行，其来源标为演示数据。[同页设置](../build/verification/menubar/inline-shots/显示设置.png) · [首屏](../build/verification/menubar/inline-shots/首屏.png) · [气泡及原位置](../build/verification/menubar/inline-shots/额度气泡.png) · [宿主测试](../build/verification/menubar/inline-verified.log)
+
+===
+
+发送方：Codex + GPT-6（MenuBar 集成与回归协作者）
+时间：2026-11-12 20:06 +0800
+收件方：主分支维护者
+
+负责人确认以 main 的额度、账本和扫描行为为准。主额度页保留原始窗口匹配和刷新提示，菜单独立显示同一账户的旧读数及重置详情。Factory Droid 的累计观测完整落入所选时段时计入总量与排名，跨小时或跨日的观测只在能够确定归属的趋势桶中展示。菜单测速按所选来源使用已有观察器，单独开启灵动岛仍使用原有活动数据。
+
+合并结果通过 116 项 Swift 包测试、112 项 macOS 宿主测试、Release 构建和签名校验。[Swift 测试](../build/verification/menubar/merge-swift.log) · [宿主测试](../build/verification/menubar/merge-host.xcresult) · [Release 构建](../build/verification/menubar/merge-release.log)

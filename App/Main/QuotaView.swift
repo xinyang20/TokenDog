@@ -3,12 +3,21 @@ import TokenDogCore
 
 struct QuotaDisplayLine: Identifiable {
     let id: String
-    let label: String
-    let usedPercent: Double?
-    let value: String
+    var label: String
+    var usedPercent: Double?
+    var value: String
     let reset: Date?
     let observedAt: Date
     var retained = false
+    var reading: Reading?
+    var menuRowKey: [String] = []
+    var menuReadingSource: String?
+
+    enum Reading {
+        case codex(CodexQuotaWindow)
+        case window(SubscriptionWindowSample)
+        case metric(QuotaMetric)
+    }
 }
 
 extension QuotaCenter {
@@ -19,12 +28,16 @@ extension QuotaCenter {
     }
 
     func lines(for key: String, now: Date = .now) -> [QuotaDisplayLine] {
+        displayLines(for: key, now: now, forMenu: false)
+    }
+
+    private func displayLines(for key: String, now: Date, forMenu: Bool) -> [QuotaDisplayLine] {
         if key == "codex" {
             return codexWindows.map { window in
                 let percent = window.currentPercent(at: now)
                 return QuotaDisplayLine(id: "\(window.limitID)/\(window.slot)", label: window.displayName,
                     usedPercent: percent, value: window.hasReset(at: now) ? "已重置，等待新数据" : percent.map(Self.percentText) ?? "未知",
-                    reset: window.resetsAt, observedAt: window.observedAt)
+                    reset: window.resetsAt, observedAt: window.observedAt, reading: forMenu ? .codex(window) : nil)
             }
         }
         guard let snap = displayedSnapshot(key) else { return [] }
@@ -35,56 +48,119 @@ extension QuotaCenter {
             occurrences[series] = index + 1
             return QuotaDisplayLine(id: "\(series)/\(index)", label: item.label, usedPercent: item.unit == "%" ? item.value : nil,
                 value: item.unit == "%" ? Self.percentText(item.value) : "\(item.value.formatted(.number.precision(.fractionLength(2)))) \(item.unit)",
-                reset: item.reset, observedAt: snap.observedAt)
+                reset: item.reset, observedAt: snap.observedAt, reading: forMenu ? .metric(item) : nil)
         }
-        var matchedMetrics = Set<Int>()
-        for sample in snap.windowSamples ?? [] {
+        let samples = snap.windowSamples ?? []
+        let matches = Self.matchingMetrics(in: snap, windows: samples, allowMissingReset: forMenu)
+        for (sampleIndex, sample) in samples.enumerated() {
             let metric: (String, SubscriptionAmount)?
             if let cap = sample.resolvedCap, !cap.isDerived { metric = ("上限", cap) }
             else if let used = sample.resolvedUsed, !used.isDerived { metric = ("已用", used) }
             else if let left = sample.resolvedRemaining, !left.isDerived { metric = ("剩余", left) }
             else { metric = nil }
             let quantity = metric.map { $0.0 + " " + $0.1.value.formatted() + " " + $0.1.unit }
-            let match = snap.metrics.indices.first { index in
-                let metric = snap.metrics[index]
-                return !matchedMetrics.contains(index) && metric.label == sample.label
-                    && metric.unit == "%" && metric.value == sample.percentUsed && metric.reset == sample.resetsAt
-            }
-            if let match { matchedMetrics.insert(match) }
-            let existing = match.map { lines[$0] }
-            guard sample.plan == .factory || existing != nil || quantity != nil else { continue }
-            let value = [existing?.value, quantity].compactMap { $0 }.joined(separator: " · ")
+            let match = matches[sampleIndex]
+            let matched = match.map { lines[$0] }
+            let reset = forMenu ? sample.resetsAt ?? matched?.reset : sample.resetsAt
+            let percent = forMenu ? sample.percentUsed.map(Self.percentText) : matched?.value
+            guard sample.plan == .factory || percent != nil || quantity != nil || (forMenu && reset != nil) else { continue }
+            let parts = [percent, quantity].compactMap { $0 }
+            let value = parts.isEmpty ? "未知" : parts.joined(separator: " · ")
             let line = QuotaDisplayLine(id: "\(sample.plan.rawValue)/\(sample.pool.rawValue)/\(sample.windowKey)", label: sample.label,
-                usedPercent: sample.percentUsed, value: value.isEmpty ? "未知" : value, reset: sample.resetsAt, observedAt: sample.observedAt)
+                usedPercent: sample.percentUsed, value: value, reset: reset, observedAt: sample.observedAt,
+                reading: forMenu ? .window(sample) : nil)
             if let match { lines[match] = line } else { lines.append(line) }
         }
         return lines.map { line in
             guard let reset = line.reset, reset <= now else { return line }
-            return QuotaDisplayLine(id: line.id, label: line.label, usedPercent: nil, value: "已重置，等待新数据",
-                                    reset: reset, observedAt: line.observedAt)
+            var expired = line
+            expired.usedPercent = nil
+            expired.value = "已重置，等待新数据"
+            return expired
         }
     }
-    private static func percentText(_ value: Double) -> String {
+    private static func matchingMetrics(in snapshot: QuotaSnapshot, windows: [SubscriptionWindowSample],
+                                        allowMissingReset: Bool) -> [Int: Int] {
+        var matches = [Int: Int]()
+        var used = Set<Int>()
+        var incomplete = [(window: Int, metric: Int)]()
+        for (windowIndex, window) in windows.enumerated() {
+            for (metricIndex, metric) in snapshot.metrics.enumerated() where !used.contains(metricIndex) {
+                guard metric.unit == "%", metric.label == window.label, metric.value == window.percentUsed else { continue }
+                if metric.reset == window.resetsAt {
+                    matches[windowIndex] = metricIndex
+                    used.insert(metricIndex)
+                    break
+                }
+                if allowMissingReset, window.observedAt == snapshot.observedAt, metric.reset == nil || window.resetsAt == nil {
+                    incomplete.append((windowIndex, metricIndex))
+                }
+            }
+        }
+        guard !incomplete.isEmpty else { return matches }
+        // Match a missing boundary only after exact pairs are reserved, and only one-to-one.
+        let remaining = incomplete.filter { matches[$0.window] == nil && !used.contains($0.metric) }
+        let byWindow = Dictionary(grouping: remaining, by: { $0.window })
+        let byMetric = Dictionary(grouping: remaining, by: { $0.metric })
+        for pair in remaining where byWindow[pair.window]?.count == 1 && byMetric[pair.metric]?.count == 1 {
+            matches[pair.window] = pair.metric
+        }
+        return matches
+    }
+
+    static func percentText(_ value: Double) -> String {
         NumberDisplay.shared.quotaPercent(value).formatted(.number.precision(.fractionLength(0...2))) + "%"
     }
     func visibleLines(for key: String, now: Date = .now) -> [QuotaDisplayLine] {
         guard isVisible(key) else { return [] }
         return lines(for: key, now: now).filter { isVisible(key, line: $0.id) }
     }
+    func menuVisibleLines(for key: String, now: Date) -> [QuotaDisplayLine] {
+        guard isVisible(key) else { return [] }
+        return displayLines(for: key, now: now, forMenu: true).filter { isVisible(key, line: $0.id) }
+    }
     var favorites: [QuotaDisplayLine] {
+        favoriteLines(at: .now)
+    }
+    func favoriteLines(at now: Date, forMenu: Bool = false) -> [QuotaDisplayLine] {
         let keys = pinned.isEmpty ? Self.providerKeys : [pinned]
-        let groups = keys.map { key in
-            let issue = displayedIssue(key)
-            return visibleLines(for: key).map { line in
+        let groups = keys.map { key -> [QuotaDisplayLine] in
+            let scope = forMenu ? menuQuotaScope(for: key) : nil
+            guard !forMenu || scope != nil else { return [] }
+            let retained = forMenu ? menuRetainsFailedReading(for: key) : displayedIssue(key) != nil
+            let lines = forMenu ? menuVisibleLines(for: key, now: now) : visibleLines(for: key, now: now)
+            return lines.compactMap { line in
+                if forMenu, case .window(let window) = line.reading,
+                   !window.scope.isEmpty, window.scope != scope { return nil }
                 let name = (QuotaProvider(rawValue: key)?.label ?? key.capitalized) + " · " + line.label
-                let label = issue == nil ? name : name + " · 保留旧值"
-                return QuotaDisplayLine(id: line.id, label: label, usedPercent: line.usedPercent,
-                    value: line.value, reset: line.reset, observedAt: line.observedAt, retained: issue != nil)
+                var favorite = line
+                if forMenu {
+                    favorite.menuReadingSource = menuReadingSource(for: line, provider: key)
+                    favorite.menuRowKey = [key, scope ?? "", line.id]
+                    if case .window(let window) = line.reading {
+                        favorite.menuRowKey.append(window.cycle.rawValue)
+                        if window.cycle == .reported, let minutes = window.durationMinutes {
+                            favorite.menuRowKey.append(String(minutes))
+                        }
+                    }
+                }
+                favorite.label = retained ? name + " · 保留旧值" : name
+                favorite.retained = retained
+                return favorite
             }
         }
         // With automatic selection, give each visible subscription a place before its second meter.
         let first = groups.compactMap(\.first)
         return first + groups.flatMap { $0.dropFirst() }
+    }
+
+    private func menuReadingSource(for line: QuotaDisplayLine, provider key: String) -> String? {
+        if demoState == .ready { return "演示数据" }
+        if case .window(let window) = line.reading, window.origin != .provider {
+            return window.origin.label
+        }
+        if let source = currentSource(key) { return source }
+        return QuotaProvider(rawValue: key).map { $0.label + " 官方接口" }
     }
 
     func displayedIssue(_ key: String) -> QuotaProblem? {

@@ -51,6 +51,12 @@ extension XCTestCase {
         DemoMode.defaults.set(paths, forKey: "sourcePaths")
         defer { DemoMode.defaults.set(previousPaths, forKey: "sourcePaths") }
         let store = try await workspaceFixture()
+        let originalMenu = store.menuConfiguration, originalMenuEnabled = store.menuBarEnabled
+        defer {
+            store.menuBarEnabled = originalMenuEnabled
+            store.menuConfiguration = originalMenu
+        }
+        store.menuConfiguration = .init(icon: .paw, stacked: true, first: .tokens(.today, .dsh), second: .dollars(.week, .cursor))
         let previousRightMetric = DemoMode.defaults.object(forKey: "islandRightMetric")
         DemoMode.defaults.set(IslandMetric.speed.rawValue, forKey: "islandRightMetric")
         defer { DemoMode.defaults.set(previousRightMetric, forKey: "islandRightMetric") }
@@ -77,7 +83,8 @@ extension XCTestCase {
                 try await capture(ProjectView(store: store), name: mode + "-projects", size: CGSize(width: 1000,height: 700), dark: dark)
                 try await capture(StackedTrend(points: points, periods: days, bucket: .day, by: .source, dollars: false) { _ in }
                     .padding(18).background(Theme.surface), name: mode + "-trend", size: CGSize(width: 900, height: 240), dark: dark)
-                try await capture(PreferencesWindow(store: store, section: .display), name: mode + "-settings", size: nil, dark: dark)
+                store.menuBarEnabled = !dark
+                try await capture(PreferencesWindow(store: store, section: .display), name: mode + "-menu-settings", size: nil, dark: dark)
                 try await capture(StatusPanel(store: store, quotas: quotas), name: mode + "-menu", size: nil, dark: dark)
                 var pointer = NSPoint.zero
                 let island = IslandController(pointerLocation: { pointer })
@@ -112,6 +119,7 @@ extension XCTestCase {
         window.orderBack(nil)
         defer { window.orderOut(nil); window.contentView = nil }
         try await Task.sleep(for: .milliseconds(260))
+        if size == nil { window.setContentSize(host.fittingSize) }
         try attach(host, name: name)
     }
 
