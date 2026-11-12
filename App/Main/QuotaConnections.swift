@@ -13,7 +13,7 @@ struct QuotaConnections: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(key == "codex" ? "Codex 账户" : "Cursor 账户").font(Theme.heading)
-                            Text(key == "codex" ? "通过本机 codex app-server 读取当前限额" : "使用 Cursor 桌面端登录读取官方额度")
+                            Text(key == "codex" ? "通过本机 codex app-server 读取当前限额" : "首次取得的访问令牌保存在本机加密凭据库，失效后重新读取 Cursor 登录")
                                 .font(Theme.label).foregroundStyle(Theme.muted)
                         }
                         Spacer()

@@ -109,7 +109,7 @@ public actor TokenDogService {
                     let base = try Self.stamp(file, source: source.kind)
                     guard source.kind == .droid else { return base }
                     let log = try DroidFiles.transcript(file, source: source).map { try Self.stamp($0, source: .droid) }
-                    return try [base, indexReceipt(), log ?? ""].joined(separator: "|")
+                    return try ["droid-v2", base, indexReceipt(), log ?? ""].joined(separator: "|")
                 }
                 let before = try stamp()
                 // A file may be selected directly and later under a containing directory.
@@ -133,7 +133,8 @@ public actor TokenDogService {
                     }
                     let observation = try DroidObservation(file: file, source: source, index: droidIndex?.entries ?? [:])
                     guard try stamp() == before else { throw ImportError.sourceChanged }
-                    let outcome = try ledger.ingestDroid(observation, fileKey: key, stamp: receipt)
+                    let outcome = try ledger.ingestDroid(observation, fileKey: key, stamp: receipt,
+                        repairLegacyModels: previousStamp?.hasPrefix("v2:") == true)
                     report.imported += outcome.imported
                     if outcome.conflict { report.counterConflicts += 1 }
                     report.filesRead += 1

@@ -106,6 +106,31 @@ struct SubscriptionUsageTests {
     }
   }
 
+  @Test func factoryWindowsExcludeCustomAPIModelsFromUsageAndOmittedCounts() throws {
+    try fixture { ledger, _ in
+      for (id, model, tokens) in [("api", "custom:test", 90), ("hosted", "hosted-custom:test", 7),
+                                 ("unknown", nil, 3)] as [(String, String?, Int)] {
+        for (suffix, lower, upper) in [("inside", 0, 5), ("crossing", -5, 5),
+                                       ("undated", nil, nil)] as [(String, Int?, Int?)] {
+          let end = upper.map { start.addingTimeInterval(Double($0)) }
+          var event = UsageEvent(id: id + "-" + suffix, source: .droid, sessionID: id,
+                                 model: model, timestamp: end, reportedTotal: tokens)
+          event.observationStart = lower.map { start.addingTimeInterval(Double($0)) }
+          event.observationEnd = end
+          event.factoryCredits = Double(tokens)
+          try ledger.upsert([event])
+        }
+      }
+      for pool: SubscriptionPool in [.plan, .factoryStandard, .factoryCore, .factoryPremium] {
+        let usage = try ledger.subscriptionUsage(plan: .factory, pool: pool, interval: window)
+        #expect(usage.confirmed.records == 0 && usage.unattributed.records == 2)
+        #expect(usage.unattributed.tokens == 10 && usage.unattributed.factoryCredits == 10)
+        #expect(usage.untimedRecords == 4)
+      }
+      #expect(try ledger.totals().tokens == 300)
+    }
+  }
+
   @Test func cursorPoolsKeepAmbiguousModelSeparateAndNeverInferQuotaDebits() throws {
     try fixture { ledger, dir in
       let file = dir.appending(path: "cursor.csv")

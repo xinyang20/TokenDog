@@ -128,7 +128,7 @@ extension UsageLedger {
       var omitted = undated.integer(0) ?? 0
       if plan == .factory {
         let crossing = try readDB.statement("""
-          SELECT count(*) FROM event_facts WHERE source='droid' AND event_time>=?1 AND observation_start<?2
+          SELECT count(*) FROM event_facts WHERE (\(rule.eligible)) AND event_time>=?1 AND observation_start<?2
             AND (observation_start<?1 OR event_time>=?2)
           """, [.real(start), .real(end)])
         if try crossing.next() { omitted += crossing.integer(0) ?? 0 }
@@ -180,8 +180,8 @@ private struct SubscriptionAttribution {
     if plan == .factory {
       guard [.factoryStandard, .factoryCore, .factoryPremium, .plan].contains(pool) else { throw ImportError.incompatibleFormat }
       confirmed = "0"
-      eligible = "source='droid'"
-      note = "本地会话未报告账户和扣款池，仅列完整落在窗口内的同期观测。"
+      eligible = "source='droid' AND model_key NOT GLOB 'custom:*'"
+      note = "custom: 模型使用自接 API。其余本地观测仅在完整落入窗口时列为候选，具体扣款池待确认。"
       return
     }
     guard pool == .plan else { throw ImportError.incompatibleFormat }

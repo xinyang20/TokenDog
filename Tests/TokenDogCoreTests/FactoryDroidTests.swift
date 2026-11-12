@@ -103,6 +103,44 @@ struct FactoryDroidTests {
         #expect(try await service.totals().tokens == 126)
     }
 
+    @Test func toolEchoesDoNotHideTheModelAndLegacyRowsAreRepairedOnce() async throws {
+        let root = try directory()
+        defer { try? fm.removeItem(at: root) }
+        let database = root.appending(path: "ledger.sqlite")
+        let service = try TokenDogService(databaseURL: database)
+        let source = LocalSource(kind: .droid, url: root)
+        let file = root.appending(path: "sessions/test/s.settings.json")
+        try write(sample(40), to: file, at: epoch)
+        let transcript = file.deletingLastPathComponent().appending(path: "s.jsonl")
+        let reply = #"{"type":"message","message":{"role":"assistant","modelId":"custom:test"}}"#
+        let echo = #"{"type":"message","id":"repl-tool-call:example","message":{"role":"assistant","visibility":"user_only"}}"#
+        let unnamed = #"{"type":"message","id":"ordinary","message":{"role":"assistant"}}"#
+        try Data([reply, echo].joined(separator: "\n").utf8).write(to: transcript)
+        #expect(try await service.refresh(source).imported == 1)
+        #expect(try await service.details(source: .droid).first?.event.model == "custom:test")
+
+        let legacy = try UsageLedger(url: database)
+        try legacy.db.execute("""
+            UPDATE events SET model=NULL;
+            UPDATE sessions SET model=NULL;
+            UPDATE scan_progress SET stamp=substr(stamp,length('droid-v2|')+1);
+            """)
+        try legacy.rebuildAllFacts()
+        #expect(try await service.details(source: .droid).first?.event.model == nil)
+        #expect(try await service.refresh(source).imported == 0)
+        #expect(try await service.sessions().first?.metadata.model == "custom:test")
+        let repaired = try await service.details(source: .droid)
+        #expect(repaired.count == 1 && repaired.first?.event.model == "custom:test")
+        #expect(try await service.totals().tokens == 40)
+        #expect(try await service.refresh(source).filesSkipped == 1)
+
+        try Data([reply, echo, unnamed].joined(separator: "\n").utf8).write(to: transcript)
+        try write(sample(50), to: file, at: epoch.addingTimeInterval(5))
+        #expect(try await service.refresh(source).imported == 1)
+        #expect(try await service.sessions().first?.metadata.model == nil)
+        #expect(try await service.details(source: .droid).first { $0.event.total == 10 }?.event.model == nil)
+    }
+
     @Test func divergentCopiesAreHeldUntilTheyAgree() async throws {
         let root = try directory()
         defer { try? fm.removeItem(at: root) }

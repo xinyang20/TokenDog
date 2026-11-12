@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import Testing
 
 @testable import TokenDogCore
@@ -268,6 +269,76 @@ struct CursorQuotaTests {
     let before = try contents()
     #expect(try CursorQuotaCredential.database(path) == jwt("valid"))
     #expect(try contents() == before)
+  }
+
+  @Test func encryptedDesktopRecordFallsBackToKeychain() async throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+      .resolvingSymlinksInPath()
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = dir.appending(path: "state.vscdb")
+    let db = try SQLiteConnection(file, flags: SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE)
+    try db.execute("""
+      CREATE TABLE ItemTable(key TEXT PRIMARY KEY,value TEXT);
+      INSERT INTO ItemTable VALUES('cursorAuth/accessToken','cursor-safe-storage:v1:synthetic');
+      """)
+    let sink = Transport(), clock = stamp
+    let desktop: CursorQuotaClient.ReadAccess = { try CursorQuotaCredential.database(file) }
+    for (token, expected) in [(nil, CursorQuotaIssue.encryptedDesktop), (jwt("old", expires: 1), .expiredKeychain)] {
+      let client = CursorQuotaClient(desktop: desktop, keychain: { _ in token }, now: { clock },
+                                     send: { await sink.call($0) })
+      do { _ = try await client.fetch(); Issue.record("Expected credential failure") }
+      catch let failure as CursorQuotaFailure { #expect(failure.issue == expected) }
+    }
+    #expect(await sink.calls.isEmpty)
+    let valid = jwt("keychain-account")
+    let client = CursorQuotaClient(desktop: desktop, keychain: { _ in valid }, now: { clock },
+                                   send: { await sink.call($0) })
+    #expect(try await client.fetch().snapshot.metrics.count == 1)
+    #expect(await sink.calls.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer " + valid })
+  }
+
+  @Test func authorizedTokenSurvivesRestartAndNetworkFailure() async throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let vault = CredentialDatabase(directory: dir), sink = Transport(), clock = stamp
+    let valid = jwt("saved")
+    let initial = CursorQuotaClient(desktop: { throw CursorQuotaIssue.encryptedDesktop }, keychain: { allowed in
+      #expect(allowed)
+      return valid
+    }, vault: vault, now: { clock }, send: { await sink.call($0) })
+    _ = try await initial.fetch(allowCredentialPrompt: true)
+    let reopened = CursorQuotaClient(desktop: { Issue.record("Unexpected desktop read"); return nil },
+      keychain: { _ in Issue.record("Unexpected Keychain read"); return nil },
+      vault: CredentialDatabase(directory: dir), now: { clock }, send: { await sink.call($0) })
+    #expect(try await reopened.fetch().snapshot.metrics.count == 1)
+    for endpoint in CursorQuotaEndpoint.allCases { await sink.change(endpoint.rawValue, 503, "") }
+    await #expect(throws: CursorQuotaFailure.self) { try await reopened.fetch() }
+    #expect(try vault.cursorAccessToken() == valid)
+    let sealed = try Data(contentsOf: dir.appending(path: "credentials.sqlite"))
+    #expect(sealed.range(of: Data(valid.utf8)) == nil && !sealed.starts(with: Data("SQLite format 3".utf8)))
+  }
+
+  @Test(arguments: [true, false]) func renewsExpiredOrRejectedCacheOnce(expired: Bool) async throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let vault = CredentialDatabase(directory: dir), clock = stamp, sink = Transport()
+    let old = jwt("old", expires: expired ? 1 : 1_800_000_000), new = jwt("new")
+    try vault.cacheCursorToken(old)
+    let client = CursorQuotaClient(desktop: { old }, keychain: { manual in
+      #expect(!manual)
+      return new
+    }, vault: vault, now: { clock }, send: { request in
+      if request.value(forHTTPHeaderField: "Authorization") == "Bearer " + old {
+        #expect(!expired)
+        return .init(status: 401, body: Data())
+      }
+      return await sink.call(request)
+    })
+    #expect(try await client.fetch().snapshot.metrics.count == 1)
+    #expect(await sink.calls.count == 3)
+    try vault.discardCursorToken(old)
+    #expect(try vault.cursorAccessToken() == new)
   }
 
   @Test func sameAccountAcrossInstancesKeepsInstallationScopeButOtherAccountsDoNot() async throws {

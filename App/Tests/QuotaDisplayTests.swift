@@ -105,25 +105,30 @@ import XCTest
         XCTAssertEqual(center.visibleLines(for: "go").count, 2)
     }
 
-    func testGridGivesShortAndLongCardsTheSameBounds() async throws {
+    func testGridMatchesCardHeightsWithinEachRow() async throws {
         var sizes: [Int: CGSize] = [:]
-        let heights: [CGFloat] = [26, 154, 67, 99]
+        let heights: [CGFloat] = [26, 45, 67, 154, 99]
         let layout = QuotaCardGrid {
             ForEach(heights.indices, id: \.self) { i in
                 Text("方案 \(i)").frame(height: heights[i]).frame(maxWidth: .infinity, maxHeight: .infinity)
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { sizes[i] = $0 }
             }
         }
-        let host = NSHostingView(rootView: layout)
+        let host = NSHostingView(rootView: layout.frame(width: 850))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 850, height: 450),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host
         window.orderBack(nil)
         defer { window.orderOut(nil); window.contentView = nil }
         try await Task.sleep(for: .milliseconds(150))
-        XCTAssertEqual(sizes.count, 4)
+        XCTAssertEqual(sizes.count, 5)
         let first = try XCTUnwrap(sizes[0])
-        XCTAssertGreaterThanOrEqual(first.height, 154)
-        for size in sizes.values { XCTAssertEqual(size, first) }
+        XCTAssertEqual(first.height, 67, accuracy: 0.5)
+        XCTAssertEqual(sizes[1], first)
+        XCTAssertEqual(sizes[2], first)
+        let second = try XCTUnwrap(sizes[3])
+        XCTAssertEqual(second.height, 154, accuracy: 0.5)
+        XCTAssertEqual(sizes[4], second)
+        XCTAssertEqual(first.width, second.width)
     }
 }

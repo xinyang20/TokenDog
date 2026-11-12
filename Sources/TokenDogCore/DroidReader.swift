@@ -101,6 +101,7 @@ struct DroidObservation {
     let metadata: SessionMetadata
     let measuredAt: Date
     let model: String?
+    let hasToolEchoes: Bool
     let configured: String?
     let routed: String?
     let route: String?
@@ -118,6 +119,7 @@ struct DroidObservation {
         var end = QuotaDecoder.reset(entry?["modifiedTimeMs"] ?? entry?["mtime"])
         var models = Set<String>()
         var unnamed = false
+        var sawToolEcho = false
         if let transcript = DroidFiles.transcript(file, source: source) {
             try LineStream.read(transcript) { bytes, complete in
                 guard let row = try? JSONSerialization.jsonObject(with: bytes) as? LogFields else {
@@ -132,7 +134,9 @@ struct DroidObservation {
                 if let time { end = max(end ?? time, time) }
                 if row.string("type") == "message", let message = row.field("message"), message.string("role") == "assistant" {
                     if let name = message.string("modelId"), name != "auto" { models.insert(name) }
-                    else { unnamed = true }
+                    else if row.string("id")?.hasPrefix("repl-tool-call:") == true {
+                        sawToolEcho = true
+                    } else { unnamed = true }
                 }
             }
         }
@@ -141,6 +145,7 @@ struct DroidObservation {
         route = settings.string("providerLock")
         effort = settings.string("reasoningEffort")
         model = models.count == 1 && !unnamed ? models.first : nil
+        hasToolEchoes = sawToolEcho
         let directory = cwd ?? entry?.string("cwd")
         var resolver = ProjectResolver()
         let project = resolver.resolve(directory: directory)
@@ -204,7 +209,7 @@ extension UsageLedger {
         }
     }
 
-    func ingestDroid(_ observation: DroidObservation, fileKey: String, stamp: String) throws -> (imported: Int, conflict: Bool) {
+    func ingestDroid(_ observation: DroidObservation, fileKey: String, stamp: String, repairLegacyModels: Bool) throws -> (imported: Int, conflict: Bool) {
         var imported = 0
         var conflict = false
         try lock.withLock {
@@ -215,7 +220,7 @@ extension UsageLedger {
                 let old = try saved.map { try JSONDecoder().decode(DroidBaseline.self, from: Data($0.utf8)) }
                 let now = observation.meter
                 let before = old?.meter
-                let changes = try mergeMetadata([observation.metadata])
+                var changes = try mergeMetadata([observation.metadata])
                 let regressed = before.map { !now.includes($0) } ?? false
                 let booked = old?.accountedTotal ?? before?.total ?? 0
                 if regressed || (now.total.map { $0 < booked } == true) || (old.map { observation.measuredAt <= $0.measuredAt && now != $0.meter } == true) {
@@ -225,6 +230,17 @@ extension UsageLedger {
                     return
                 }
                 let revision = (old?.revision ?? 0) + (before == now ? 0 : 1)
+                // Older scans treated tool echoes as unnamed replies. Reconciliation deltas
+                // deliberately have no model and no lower bound, even for single-model sessions.
+                if repairLegacyModels, old != nil, observation.hasToolEchoes, let model = observation.model {
+                    try db.run("""
+                        UPDATE events SET model=? WHERE source='droid' AND session_id=? AND model IS NULL
+                        AND (id=? OR observation_start IS NOT NULL) AND observation_end<=?
+                        AND (input>0 OR output>0 OR cache_read>0 OR cache_write>0 OR reasoning>0
+                             OR reported_total>0 OR factory_credits>0)
+                        """, [.text(model), .text(id), .text(id + "/snapshot/1"), .real(observation.measuredAt.timeIntervalSince1970)])
+                    changes[.droid, default: []].insert(id)
+                }
                 var events: [UsageEvent] = []
                 if now != before {
                     let expanded = before.map { Set($0.counters.keys) != Set(now.counters.keys) || ($0.credits == nil && now.credits != nil) } ?? false

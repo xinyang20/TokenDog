@@ -4,14 +4,17 @@ import SQLite3
 import Security
 
 public enum CursorQuotaIssue: String, Error, LocalizedError, Sendable, CaseIterable {
-  case notSignedIn, expired, accessDenied, network, forbidden, rateLimited, incompatible,
-    unavailable, noPlan
+  case notSignedIn, expired, encryptedDesktop, expiredKeychain, accessDenied, network, forbidden, rateLimited, incompatible,
+    unavailable, noPlan, credentialStorage
 
   public var label: String {
     switch self {
     case .notSignedIn: "Cursor 未登录"
     case .expired: "Cursor 登录已过期"
+    case .encryptedDesktop: "Cursor 桌面凭据已加密"
+    case .expiredKeychain: "Cursor 钥匙串登录已失效"
     case .accessDenied: "无法读取 Cursor 登录状态"
+    case .credentialStorage: "无法访问 TokenDog 凭据库"
     case .network: "Cursor 额度服务暂时无法连接"
     case .forbidden: "此账户无权读取这项额度"
     case .rateLimited: "Cursor 额度服务已限流"
@@ -23,7 +26,9 @@ public enum CursorQuotaIssue: String, Error, LocalizedError, Sendable, CaseItera
   public var guidance: String {
     switch self {
     case .notSignedIn, .expired: "请打开 Cursor 完成登录，然后重新读取。"
+    case .encryptedDesktop, .expiredKeychain: "在终端运行 cursor-agent login，用要查看额度的 Cursor 账号完成浏览器登录，再点「立即刷新」。"
     case .accessDenied: "请检查 Cursor 桌面端，或点「立即刷新」授权读取钥匙串。未能确认当前账户。"
+    case .credentialStorage: "请检查本机加密凭据库后重新读取。"
     case .network, .rateLimited: "请稍后重新读取。"
     default: "可打开账户页面核对，或手动录入可见额度。"
     }
@@ -95,9 +100,11 @@ public actor CursorQuotaClient {
   private let send: Send
   private let now: @Sendable () -> Date
   private let scopeResolver: CursorQuotaScope
+  private let vault: CredentialDatabase?
   private var currentScope: String?
 
   public init() {
+    vault = CredentialDatabase(directory: URL.applicationSupportDirectory.appending(path: "TokenDog/Credentials"))
     scopeResolver = CursorQuotaScope(
       directory: URL.applicationSupportDirectory.appending(path: "TokenDog"))
     desktop = {
@@ -127,8 +134,10 @@ public actor CursorQuotaClient {
 
   init(
     desktop: @escaping ReadAccess, keychain: @escaping @Sendable (Bool) async throws -> String?,
-    scopeDirectory: URL? = nil, now: @escaping @Sendable () -> Date = { .now }, send: @escaping Send
+    scopeDirectory: URL? = nil, vault: CredentialDatabase? = nil,
+    now: @escaping @Sendable () -> Date = { .now }, send: @escaping Send
   ) {
+    self.vault = vault
     self.scopeResolver = CursorQuotaScope(directory: scopeDirectory)
     self.desktop = desktop
     self.keychain = keychain
@@ -137,7 +146,16 @@ public actor CursorQuotaClient {
   }
 
   public func fetch(allowCredentialPrompt: Bool = false) async throws -> CursorQuotaReading {
+    let cached = try accessVault { try vault?.cursorAccessToken() }
+    if let cached {
+      do { return try await readQuota(token: cached, invalidSession: .expired) }
+      catch let failure as CursorQuotaFailure where failure.issue == .expired {
+        try accessVault { try vault?.discardCursorToken(cached) }
+      }
+    }
+    try Task.checkCancellation()
     let token: String
+    let invalidSession: CursorQuotaIssue
     var desktopError: CursorQuotaIssue?
     do {
       let value: String?
@@ -145,21 +163,41 @@ public actor CursorQuotaClient {
         value = nil
         desktopError = error as? CursorQuotaIssue ?? .accessDenied
       }
-      if let value {
+      if let value, value != cached, let claims = try? CursorQuotaCredential.claims(value), claims.expiry > now() {
         token = value
+        invalidSession = .expired
       } else if let other = try await keychain(allowCredentialPrompt) {
         token = other
+        invalidSession = .expiredKeychain
       } else {
-        throw desktopError ?? .notSignedIn
+        throw desktopError ?? (value != nil || cached != nil ? .expired : .notSignedIn)
       }
     } catch {
       currentScope = nil
       throw CursorQuotaFailure(issue: error as? CursorQuotaIssue ?? .accessDenied, scope: nil)
     }
+    guard token != cached else {
+      currentScope = nil
+      throw CursorQuotaFailure(issue: invalidSession)
+    }
+    try Task.checkCancellation()
+    do { return try await readQuota(token: token, invalidSession: invalidSession, saveCredential: true) }
+    catch let failure as CursorQuotaFailure where failure.issue == invalidSession {
+      try accessVault { try vault?.discardCursorToken(token) }
+      throw failure
+    }
+  }
+
+  private func accessVault<T>(_ operation: () throws -> T) throws -> T {
+    do { return try operation() }
+    catch { throw CursorQuotaFailure(issue: .credentialStorage) }
+  }
+
+  private func readQuota(token: String, invalidSession: CursorQuotaIssue, saveCredential: Bool = false) async throws -> CursorQuotaReading {
     let credentials: (subject: String?, expiry: Date)
     do { credentials = try CursorQuotaCredential.claims(token) } catch {
       currentScope = nil
-      throw CursorQuotaFailure(issue: .expired, scope: nil)
+      throw CursorQuotaFailure(issue: invalidSession, scope: nil)
     }
     let scope: String
     do { scope = try scopeResolver.id(for: credentials.subject) } catch {
@@ -168,8 +206,9 @@ public actor CursorQuotaClient {
     }
     currentScope = scope
     guard credentials.expiry > now() else {
-      throw CursorQuotaFailure(issue: .expired, scope: scope)
+      throw CursorQuotaFailure(issue: invalidSession, scope: scope)
     }
+    if saveCredential { try accessVault { try vault?.cacheCursorToken(token) } }
     var bodies = [CursorQuotaEndpoint: Data]()
     var issues = [CursorQuotaIssue]()
     var notices = [String]()
@@ -179,7 +218,7 @@ public actor CursorQuotaClient {
         let response = try await send(endpoint.request(access: token))
         switch response.status {
         case 200..<300: bodies[endpoint] = response.body
-        case 401: throw CursorQuotaFailure(issue: .expired, scope: scope)
+        case 401: throw CursorQuotaFailure(issue: invalidSession, scope: scope)
         case 403: throw CursorQuotaIssue.forbidden
         case 429: throw CursorQuotaIssue.rateLimited
         default: throw CursorQuotaIssue.network
@@ -254,6 +293,7 @@ enum CursorQuotaCredential {
         return nil
       }
       let token = String(cString: raw).trimmingCharacters(in: .whitespacesAndNewlines)
+      if token.hasPrefix("cursor-safe-storage:") { throw CursorQuotaIssue.encryptedDesktop }
       return token.isEmpty ? nil : token
     default: throw CursorQuotaIssue.accessDenied
     }

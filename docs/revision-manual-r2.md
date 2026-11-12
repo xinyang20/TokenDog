@@ -28,8 +28,8 @@
   - `aiserver.v1.DashboardService/GetCurrentPeriodUsage`（IDE 套餐当期用量）
   - `aiserver.v1.DashboardService/GetPlanInfo`（套餐信息）
   - `aiserver.v1.DashboardService/GetSandUsageStatus`（Grok Bot 周用量池）
-- 令牌只在内存中使用，不写入 TokenDog 的存储、钥匙串、日志、账本或导出，也不写回 Cursor。
-- 不调用 `oauth/token` 刷新令牌。令牌过期时显示「Cursor 登录已过期，请打开 Cursor」，等 Cursor 自己刷新后再读取。
+- 首次取得的访问令牌存入 TokenDog 的本机加密凭据库。有效期间直接读库，过期或收到 HTTP 401 时重新读取本机登录。令牌不进入日志、用量账本和导出，也不写回 Cursor。
+- 不调用 `oauth/token` 刷新令牌。重新读取后令牌仍然失效时，提示用户更新对应的 Cursor 登录。
 - 不读取浏览器 Cookie，不使用 CodexBar 的浏览器会话导入。
 - 现有的手动录入保留，作为读取失败时的备用。
 - 参考：tokscale 的上述文件；CodexBar 的 `docs/cursor.md`、`Sources/CodexBarCore/Providers/Cursor/CursorStatusProbe*.swift`、`CursorSandUsage.swift`；Token Tracker 的 `test/cursor-config.test.js`、`test/cursor-limits-cache-fallback.test.js` 及其对应的 `src/lib/` 实现。三者的字段映射、套餐判断（含 X Subscription 共享周池、Other Model、Cursor Model、Grok Bot）、缓存和失败回退都要对照一遍。
@@ -134,7 +134,7 @@ Codex 的问题很可能在其他平台也存在。请按以下统一规则检�
 ## 5. 验收标准
 
 1. Codex 额度：实时来源可用时，显示的窗口条数、名称、重置时间与官方当次返回一致；界面上不再出现 Spark；没有已过期的窗口；实时来源可用时不显示「数据陈旧」。
-2. Cursor 额度：本机已登录 Cursor 时无需手动录入即可显示额度；令牌过期、未登录、网络失败分别有明确提示；令牌不出现在任何持久化存储和日志中。
+2. Cursor 额度：本机已登录 Cursor 时无需手动录入即可显示额度；令牌过期、未登录、网络失败分别有明确提示；访问令牌仅可保存在 TokenDog 自己的加密凭据库中，日志不得记录令牌。
 3. 第 3.4 节的六条规则全部有合成数据测试并通过。
 4. 视觉：提交主窗口各页、额度页、菜单栏面板、灵动岛在浅色和深色模式下的演示数据截图，并附与 Token Tracker 同类页面的对照说明。
 5. 功能自查：第 3.5 节的清单写入验收记录，列明每项的处理结果。

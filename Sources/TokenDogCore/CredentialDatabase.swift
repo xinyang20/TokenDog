@@ -114,12 +114,37 @@ public struct CredentialDatabase: Sendable {
     }
 
     public func read(_ provider: QuotaProvider) throws -> Data? {
+        try read(key: provider.rawValue)
+    }
+
+    private func read(key: String) throws -> Data? {
         try access { db in
             let q = try db.prepare("SELECT payload FROM credentials WHERE provider=?")
-            try q.bind(.text(provider.rawValue), at: 1)
+            try q.bind(.text(key), at: 1)
             guard try q.next() else { return nil }
             guard let raw = q.text(0), let bytes = Data(base64Encoded: raw) else { throw CocoaError(.fileReadCorruptFile) }
             return bytes
+        }
+    }
+
+    func cursorAccessToken() throws -> String? {
+        guard let bytes = try read(key: "cursor-access-token") else { return nil }
+        guard let token = String(data: bytes, encoding: .utf8) else { throw CocoaError(.fileReadCorruptFile) }
+        return token
+    }
+
+    // Separate processes may be refreshing. A late 401 must only evict the token it rejected.
+    func discardCursorToken(_ token: String) throws {
+        try access(writing: true) { db in
+            try db.run("DELETE FROM credentials WHERE provider='cursor-access-token' AND payload=?",
+                       [.text(Data(token.utf8).base64EncodedString())])
+        }
+    }
+
+    func cacheCursorToken(_ token: String) throws {
+        try access(writing: true) { db in
+            try db.run("INSERT OR IGNORE INTO credentials VALUES('cursor-access-token',?,0)",
+                       [.text(Data(token.utf8).base64EncodedString())])
         }
     }
 

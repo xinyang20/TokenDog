@@ -27,7 +27,7 @@ open build/Xcode/Build/Products/Release/TokenDog.app
 
 在「设置 → 数据来源」启用 Factory Droid，默认读取 `~/.factory/sessions`，也可以选择迁移后的目录。CLI 和桌面端共用会话 ID。会话详情可查看原始累计分项、Factory 点数（FSC）、已观察到的模型及可用消息。首次发现的跨日累计保留在全部用量中，日期图只纳入能归到该日的观测。缺少独立总数且缓存或推理的包含关系不明确时，可以查看各分项。
 
-「设置 → 联网额度 → Factory Droid」支持填写个人 Factory API Key 或手动记录官方页面的读数。新制账户按服务返回的 Standard、Droid Core 池查看 5 小时、7 天和 30 天窗口；旧制账户按账期查看 Standard、Premium。Extra Usage 余额单独显示美元。窗口内可核对服务商读数和同期本地活动，只有来源明确的金额才显示。API 权限取决于实际账户。
+「设置 → 联网额度 → Factory Droid」支持填写个人 Factory API Key 或手动记录官方页面的读数。新制账户按服务返回的 Standard、Droid Core 池查看 5 小时、7 天和 30 天窗口；旧制账户按账期查看 Standard、Premium。Extra Usage 余额单独显示美元。窗口内可核对服务商读数和同期本地活动，只有来源明确的金额才显示。以 `custom:` 开头的模型通过自接 API 使用，其本地用量保留在账本中，并从 Factory 订阅窗口统计中排除。API 权限取决于实际账户。
 
 ## 请求分析
 
@@ -49,4 +49,4 @@ xcodebuild -project TokenDog.xcodeproj -scheme TokenDog -configuration Debug -de
 
 演示模式只使用合成账本、额度和独立设置。可以追加 `-TokenDogDemoState empty`、`loading` 或 `failed` 查看对应页面。两次修订的命令结果、截图、真实账户与合成测试边界分别见 [R1 验收记录](docs/revision-r1-verification.md) 和 [R2 验收记录](docs/revision-r2-verification.md)。产品范围及账户读取约定见[开发计划](docs/development-plan.md)和[仓库规则](AGENTS.md)。
 
-账户凭据库使用 AES-256-GCM 加密整个 SQLite 文件，密钥由本次安装生成的随机秘密和本机标识派生。随机秘密只有当前用户可读。升级后，已配置的账户可在「额度」点一次「立即刷新」迁移旧钥匙串条目。应用核对新库中的内容后移除对应旧条目。日常刷新从本机凭据库读取。Cursor 使用桌面端自己的登录，令牌只在内存中使用。
+账户凭据库使用 AES-256-GCM 加密整个 SQLite 文件，密钥由本次安装生成的随机秘密和本机标识派生。随机秘密只有当前用户可读。升级后，已配置的账户可在「额度」点一次「立即刷新」迁移旧钥匙串条目。应用核对新库中的内容后移除对应旧条目。日常刷新从本机凭据库读取。Cursor 首次读取桌面端或钥匙串中的访问令牌后，会保存到同一本机加密凭据库。后续刷新和重启直接读库；令牌过期或服务返回 HTTP 401 时重新读取本机登录。需要钥匙串授权时，在额度页点「立即刷新」。

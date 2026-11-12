@@ -42,32 +42,38 @@ enum QuotaClock {
     }
 }
 
-/// Measure the tallest visible card at its actual column width; all rows share that size.
+/// Measure cards at their column width and stretch each row to its own tallest card.
 struct QuotaCardGrid: Layout {
     let minimumWidth: CGFloat = 255
     let spacing = Theme.spacing
 
-    private func dimensions(_ available: CGFloat, _ subviews: Subviews) -> (columns: Int, size: CGSize) {
+    private func dimensions(_ available: CGFloat, _ subviews: Subviews) -> (columns: Int, width: CGFloat, heights: [CGFloat]) {
         let columns = max(1, min(subviews.count, Int((available + spacing) / (minimumWidth + spacing))))
         let width = max(0, (available - CGFloat(columns - 1) * spacing) / CGFloat(columns))
         let proposal = ProposedViewSize(width: width, height: nil)
-        let height = subviews.map { $0.sizeThatFits(proposal).height }.max() ?? 0
-        return (columns, CGSize(width: width, height: height))
+        var heights = Array(repeating: CGFloat.zero, count: (subviews.count + columns - 1) / columns)
+        for (index, item) in subviews.enumerated() {
+            let row = index / columns
+            heights[row] = max(heights[row], item.sizeThatFits(proposal).height)
+        }
+        return (columns, width, heights)
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? minimumWidth
-        let (columns, cell) = dimensions(width, subviews)
-        let rows = (subviews.count + columns - 1) / columns
-        return CGSize(width: width, height: CGFloat(rows) * cell.height + CGFloat(max(0, rows - 1)) * spacing)
+        let heights = dimensions(width, subviews).heights
+        return CGSize(width: width, height: heights.reduce(0, +) + CGFloat(max(0, heights.count - 1)) * spacing)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let (columns, cell) = dimensions(bounds.width, subviews)
+        let (columns, width, heights) = dimensions(bounds.width, subviews)
+        var y = bounds.minY
         for (index, item) in subviews.enumerated() {
-            let x = bounds.minX + CGFloat(index % columns) * (cell.width + spacing)
-            let y = bounds.minY + CGFloat(index / columns) * (cell.height + spacing)
-            item.place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(cell))
+            let row = index / columns, column = index % columns
+            if column == 0 && row > 0 { y += heights[row - 1] + spacing }
+            let x = bounds.minX + CGFloat(column) * (width + spacing)
+            item.place(at: CGPoint(x: x, y: y), anchor: .topLeading,
+                       proposal: ProposedViewSize(width: width, height: heights[row]))
         }
     }
 }

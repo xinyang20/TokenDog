@@ -52,7 +52,7 @@ extension UsageLedger {
         startedAt: [incoming.startedAt, old?.startedAt].compactMap { $0 }.min(),
         updatedAt: [incoming.updatedAt, old?.updatedAt].compactMap { $0 }.max(),
         parentID: incoming.parentID ?? old?.parentID, role: incoming.role ?? old?.role,
-        model: incoming.model ?? old?.model,
+        model: incoming.source == .droid ? incoming.model : incoming.model ?? old?.model,
         gitOrigin: incoming.gitOrigin ?? old?.gitOrigin,
         gitBranch: incoming.gitBranch ?? old?.gitBranch,
         titleUpdatedAt: [incoming.titleUpdatedAt, old?.titleUpdatedAt].compactMap { $0 }.max())
