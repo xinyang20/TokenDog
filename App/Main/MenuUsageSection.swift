@@ -3,6 +3,7 @@ import SwiftUI
 import TokenDogCore
 
 struct MenuUsageSection: View {
+    @ObservedObject var moneyDisplay = MoneyDisplay.shared
     let window: MenuUsageWindow
     let service: TokenDogService?
     let revision: Int
@@ -30,7 +31,7 @@ struct MenuUsageSection: View {
                 HStack(spacing: 10) {
                     metric("Token 用量", value: ShortFormat.tokens(summary?.tokens))
                     Rectangle().fill(Theme.onHero.opacity(0.22)).frame(width: 1, height: 32)
-                    metric("API 等价美元", value: ShortFormat.money(summary?.usd))
+                    metric("API 等价值", value: summary.map { MoneyDisplay.shared.value($0.money, total: true).formatted } ?? "—")
                 }
                 Text(window.period == .today ? "分时用量" : "每日用量")
                     .font(Theme.small.weight(.semibold)).foregroundStyle(Theme.onHero)

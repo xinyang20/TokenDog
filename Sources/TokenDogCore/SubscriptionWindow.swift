@@ -5,13 +5,14 @@ public enum SubscriptionCycle: String, Codable, CaseIterable, Sendable {
 }
 
 public enum SubscriptionBoundarySource: String, Codable, Sendable {
-    case reported, duration, calendar, previousReset, unknown
+    case reported, duration, calendar, previousReset, firstObservation, unknown
     public var label: String {
         switch self {
         case .reported: "来源给出起止"
         case .duration: "按重置时间和时长推算"
         case .calendar: "按来源时区和日历推算"
         case .previousReset: "按相邻观测重置推算"
+        case .firstObservation: "部分周期 · 从首次读数起"
         case .unknown: "窗口边界不完整"
         }
     }
@@ -136,11 +137,7 @@ public struct SubscriptionWindowSample: Equatable, Codable, Sendable {
         percentUsed != nil || (unit != nil && [cap,used,remaining].contains(where:{ $0 != nil }))
     }
 
-    // The permitted RPC doesn't identify the account. Keep distinct captures independently
-    // inspectable, without combining a cap or a reset from another login.
-    var seriesKey: String {
-        origin == .codexRPC ? windowKey + "@" + String(observedAt.timeIntervalSince1970.bitPattern) : windowKey
-    }
+    var seriesKey: String { windowKey }
     var bucketID: String {
         let b = bounds
         let outside = b.end.map { observedAt >= $0 } == true || b.start.map { observedAt < $0 } == true
@@ -159,12 +156,14 @@ public struct SubscriptionWindowRecord: Identifiable, Equatable, Sendable {
     public let id: String
     public let first: SubscriptionWindowSample
     public let latest: SubscriptionWindowSample
-    public let start: Date?
-    public let end: Date?
-    public let boundarySource: SubscriptionBoundarySource
+    public private(set) var start: Date?
+    public private(set) var end: Date?
+    public private(set) var boundarySource: SubscriptionBoundarySource
     public let observationCount: Int
     public let isOutsideWindow: Bool
-    public let isSupersededForecast: Bool
+    public private(set) var isSupersededForecast: Bool
+    public private(set) var endedEarly = false
+    public private(set) var truncatedAtObservation = false
     public let capSample: SubscriptionWindowSample?
     public var plan: SubscriptionPlan { latest.plan }
     public var pool: SubscriptionPool { latest.pool }
@@ -212,68 +211,80 @@ public struct SubscriptionWindowRecord: Identifiable, Equatable, Sendable {
     }
 
     private struct Series: Hashable {
-        let plan: SubscriptionPlan, pool: SubscriptionPool, scope: String, key: String, cycle: SubscriptionCycle
+        let plan: SubscriptionPlan, pool: SubscriptionPool, scope: String, key: String
     }
-    private struct WindowID: Hashable { let series: Series; let end: Date?; let isolated: Date? }
     public static func group(_ samples: [SubscriptionWindowSample]) -> [Self] {
-        group(samples, counts:[:],supersededIDs:[],conflictingStarts:[])
+        let series = Dictionary(grouping: samples.filter { $0.hasMeasurements && !$0.scope.isEmpty && !$0.windowKey.isEmpty }) {
+            Series(plan: $0.plan, pool: $0.pool, scope: $0.scope, key: $0.windowKey)
+        }
+        return series.values.flatMap(groupSeries).sorted { ($0.latest.observedAt, $0.id) > ($1.latest.observedAt, $1.id) }
     }
-    static func group(_ samples:[SubscriptionWindowSample],counts:[String:Int],supersededIDs:Set<String>,conflictingStarts:Set<String>) -> [Self] {
-        struct Point:Hashable { let at:Date; let origin:SubscriptionObservationOrigin }
-        var groups = [WindowID:[Point:SubscriptionWindowSample]]()
-        for s in samples where s.hasMeasurements && !s.scope.isEmpty && !s.windowKey.isEmpty {
-            let bounds = s.bounds
-            let outside = bounds.end.map { s.observedAt >= $0 } == true || bounds.start.map { s.observedAt < $0 } == true
-            let series = Series(plan:s.plan,pool:s.pool,scope:s.scope,key:s.seriesKey,cycle:s.cycle)
-            // No reset or stale payload: retain the point without merging it with a cycle.
-            let key = WindowID(series:series,end:bounds.end,isolated:bounds.end == nil || outside ? s.observedAt : nil)
-            groups[key,default:[:]][Point(at:s.observedAt,origin:s.origin)] = s
+
+    private static func groupSeries(_ points: [SubscriptionWindowSample]) -> [Self] {
+        let ordered = points.sorted {
+            ($0.observedAt, $0.origin.rawValue, $0.resetsAt ?? .distantPast) <
+            ($1.observedAt, $1.origin.rawValue, $1.resetsAt ?? .distantPast)
         }
-        var forecasts = [Series:[Date]]()
-        var simultaneous = [Series:[Date:Int]]()
-        for (key, values) in groups where key.isolated == nil {
-            let times = Set(values.keys.map(\.at))
-            forecasts[key.series,default:[]].append(contentsOf:times)
-            for date in times { simultaneous[key.series,default:[:]][date,default:0] += 1 }
-        }
-        for key in forecasts.keys { forecasts[key]?.sort() }
-        var ambiguousStarts = conflictingStarts
-        let records = groups.compactMap { key, observations -> Self? in
-            let ordered = observations.values.sorted { ($0.observedAt,$0.origin.rawValue) < ($1.observedAt,$1.origin.rawValue) }
-            guard let first = ordered.first, let latest = ordered.last else { return nil }
-            let boundarySample = ordered.last(where:{ $0.bounds.kind == .reported }) ??
-                ordered.last(where:{ $0.bounds.start != nil && $0.bounds.end != nil }) ?? latest
-            var bounds = boundarySample.bounds
-            // A single reset can be reported with conflicting explicit starts.
-            if Set(ordered.compactMap(\.startsAt)).count > 1 { ambiguousStarts.insert(latest.bucketID) }
-            if ambiguousStarts.contains(latest.bucketID) { bounds = (nil,bounds.end,.unknown) }
-            let outside = bounds.end.map { latest.observedAt >= $0 } == true || bounds.start.map { first.observedAt < $0 } == true
-            // A new forecast observed before the previous forecast expired may
-            // be a correction. Do not count both overlapping forecasts as spend.
-            let schedule = forecasts[key.series] ?? []
-            var low = 0, high = schedule.count
-            while low < high {
-                let mid = (low+high)/2
-                if schedule[mid] <= latest.observedAt { low = mid+1 } else { high = mid }
+        var windows: [Self] = [], isolated: [Self] = [], cluster: [SubscriptionWindowSample] = []
+        func makeRecord(_ samples: [SubscriptionWindowSample], outside: Bool) -> Self {
+            let first = samples[0], last = samples[samples.count - 1]
+            let explicitStarts = samples.compactMap(\.startsAt)
+            var bounds = last.bounds
+            if let low = explicitStarts.min(), let high = explicitStarts.max() {
+                if high.timeIntervalSince(low) > 120 { bounds = (nil, last.resetsAt, .unknown) }
+                else { bounds = (explicitStarts.last, last.resetsAt, .reported) }
+            } else if bounds.start == nil, let earlier = samples.last(where: { $0.bounds.start != nil }),
+                      let start = earlier.bounds.start, let previousEnd = earlier.resetsAt, let end = last.resetsAt {
+                bounds = (start.addingTimeInterval(end.timeIntervalSince(previousEnd)), end, earlier.bounds.kind)
             }
-            let superseded = supersededIDs.contains(latest.bucketID) || (simultaneous[key.series]?[latest.observedAt] ?? 0) > 1 ||
-                (low < schedule.count && bounds.end.map { schedule[low] < $0 } == true)
-            return Self(id:latest.bucketID,first:first,latest:latest,start:bounds.start,end:bounds.end,boundarySource:bounds.kind,
-                        observationCount:counts[latest.bucketID] ?? ordered.count,isOutsideWindow:outside,isSupersededForecast:superseded,
-                        capSample:ordered.last(where:{ $0.cap != nil && $0.unit != nil }))
+            return Self(id: first.bucketID + "/" + String(first.observedAt.timeIntervalSince1970.bitPattern), first: first, latest: last, start: bounds.start, end: bounds.end,
+                        boundarySource: bounds.kind, observationCount: samples.count, isOutsideWindow: outside,
+                        isSupersededForecast: false, capSample: samples.last { $0.cap != nil && $0.unit != nil })
         }
-        let series = Dictionary(grouping: records) { r in Series(plan:r.plan,pool:r.pool,scope:r.scope,key:r.latest.seriesKey,cycle:r.cycle) }
-        return series.values.flatMap { series in
-            var prior: Date?
-            return series.sorted { ($0.end ?? .distantFuture,$0.id) < ($1.end ?? .distantFuture,$1.id) }.map { r in
-                guard !r.isOutsideWindow, !r.isSupersededForecast, let end = r.end else { return r }
-                defer { prior = end }
-                guard r.start == nil, !ambiguousStarts.contains(r.id), let prior, prior <= r.first.observedAt, r.latest.observedAt < end,
-                      adjacent(prior,end,cycle:r.cycle) else { return r }
-                return Self(id:r.id,first:r.first,latest:r.latest,start:prior,end:end,boundarySource:.previousReset,
-                            observationCount:r.observationCount,isOutsideWindow:false,isSupersededForecast:false,capSample:r.capSample)
+        func finishCluster() {
+            guard !cluster.isEmpty else { return }
+            var next = makeRecord(cluster, outside: false)
+            cluster.removeAll(keepingCapacity: true)
+            if next.start == nil, let end = next.end {
+                if let prior = windows.last?.end, prior <= next.first.observedAt, adjacent(prior, end, cycle: next.cycle) {
+                    next.start = prior
+                    next.boundarySource = .previousReset
+                } else {
+                    next.start = next.first.observedAt
+                    next.boundarySource = .firstObservation
+                }
             }
-        }.sorted { ($0.latest.observedAt,$0.id) > ($1.latest.observedAt,$1.id) }
+            if let i = windows.indices.last, let previousEnd = windows[i].end, let start = next.start, start < previousEnd {
+                if previousEnd <= next.first.observedAt {
+                    next.start = previousEnd
+                    next.boundarySource = .previousReset
+                } else if next.first.observedAt == windows[i].latest.observedAt {
+                    windows[i].isSupersededForecast = true
+                    next.isSupersededForecast = true
+                } else {
+                    let fromReading = next.boundarySource == .firstObservation || start <= (windows[i].start ?? .distantPast)
+                    let cut = min(previousEnd, fromReading ? next.first.observedAt : start)
+                    windows[i].end = cut
+                    windows[i].endedEarly = cut < previousEnd
+                    windows[i].truncatedAtObservation = fromReading && cut < previousEnd
+                    next.start = cut
+                    if fromReading { next.boundarySource = .firstObservation }
+                }
+            }
+            windows.append(next)
+        }
+        for point in ordered {
+            let bounds = point.bounds
+            let outside = bounds.end.map { point.observedAt >= $0 } == true || bounds.start.map { point.observedAt < $0 } == true
+            guard let reset = bounds.end, !outside else {
+                isolated.append(makeRecord([point], outside: outside))
+                continue
+            }
+            if let anchor = cluster.first?.resetsAt, abs(reset.timeIntervalSince(anchor)) > 120 { finishCluster() }
+            if cluster.last != point { cluster.append(point) }
+        }
+        finishCluster()
+        return windows + isolated
     }
 
     private static func adjacent(_ previous: Date,_ next: Date,cycle: SubscriptionCycle) -> Bool {

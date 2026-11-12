@@ -14,6 +14,7 @@ struct PreferencesWindow: View {
     @State private var enabledLogin = false
     @State private var loginInfo: String?
     @State private var priceSearch = ""
+    @State private var showsRates = true
     @State private var priceVersion = ""
     @State private var section = SettingSection.sources
     init(store: DesktopStore, section: SettingSection = .sources) {
@@ -129,6 +130,23 @@ struct PreferencesWindow: View {
             }
             case .prices: pane {
                 PageHeading(title: "模型价目", subtitle: "每百万 token 的标准价。先预览差异，再确认重算。")
+                Toggle("每天自动更新公开价目", isOn: $store.automaticPrices)
+                if !store.priceUpdateStatus.isEmpty { Text(store.priceUpdateStatus).font(Theme.small) }
+                Toggle("读取汇率", isOn: $store.readsRates)
+                Picker("金额币种", selection: $store.moneyMode) {
+                    ForEach(MoneyMode.allCases, id: \.self) { mode in
+                        Text(mode.rawValue).tag(mode).disabled(mode != .automatic && store.monthlyRates.isEmpty)
+                    }
+                }.pickerStyle(.segmented)
+                if !store.fxStatus.isEmpty { Text(store.fxStatus).foregroundStyle(Theme.warning) }
+                if let latest = store.monthlyRates.first {
+                    DisclosureGroup("月汇率 · " + latest.month + " · 最近读取 " + windowDate(store.monthlyRates.map(\.fetched).max()), isExpanded: $showsRates) {
+                        ForEach(store.monthlyRates, id: \.month) { item in
+                            Text(item.month + "　1 USD = " + item.rate.formatted(.number.precision(.fractionLength(4))) + " CNY　" + String(item.days) + " 个发布日")
+                                .help(item.first + " — " + item.last + " · " + item.source.absoluteString)
+                        }
+                    }
+                } else { Text("尚无月汇率，美元和人民币分别显示。").font(Theme.small) }
                 HStack { TextField("搜索模型", text: $priceSearch).textFieldStyle(.roundedBorder)
                     Button("更新公开价目…") { editingPrices = true }.disabled(DemoMode.isEnabled)
                     Button("重算") { Task { await store.reprice() } }

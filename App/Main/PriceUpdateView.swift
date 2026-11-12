@@ -13,7 +13,7 @@ struct PriceUpdateView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("更新模型价目").font(.title2)
-            Text("只在点击预览时访问所选公开来源。内置官方价优先，确认后重算所选生效日期以来的估值。")
+            Text("预览会读取所选公开来源。确认后保存后备价格，并重算所选生效日期以来的估值。")
                 .font(.callout).foregroundStyle(.secondary)
             Picker("公开价目源", selection: $source) {
                 ForEach(PriceFeed.allCases, id: \.self) { Text($0.rawValue).tag($0) }

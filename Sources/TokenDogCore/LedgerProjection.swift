@@ -7,7 +7,7 @@ enum LedgerProjection {
   static let metadataColumns =
     "source,id,title,project,project_name,directory,started_at,updated_at,parent_id,role,model,git_origin,git_branch,title_updated_at"
   static let dimensions =
-    "source,session_id,hour,project_key,display_name,model_key,channel,bot,price_reason"
+    "source,session_id,hour,project_key,display_name,model_key,channel,bot,price_reason,price_tier,rate_provider,quarter"
   static let metrics = [
     ("events", "1"), ("known", "total IS NOT NULL"), ("tokens", "coalesce(total,0)"),
     ("input_tokens", "coalesce(input,0)"), ("output_tokens", "coalesce(output,0)"),
@@ -25,6 +25,9 @@ enum LedgerProjection {
     ("total_ms", "CASE WHEN duration_ms>0 AND total IS NOT NULL THEN duration_ms ELSE 0 END"),
     ("speed_samples", "duration_ms>0 AND output IS NOT NULL"),
     ("fsc_sum", "coalesce(factory_credits,0)"), ("fsc_count", "factory_credits IS NOT NULL"),
+    ("requests", SubscriptionAttribution.requestMeter), ("input_known", "input IS NOT NULL"),
+    ("output_known", "output IS NOT NULL"), ("reads_known", "cache_read IS NOT NULL"),
+    ("writes_known", "cache_write IS NOT NULL"), ("reasoning_known", "reasoning IS NOT NULL"),
   ]
   static func install(_ db: SQLiteConnection, upgrading: Bool) throws {
     if upgrading {
@@ -191,10 +194,10 @@ final class FactWriter {
     insert = try db.prepare(
       """
       INSERT INTO event_facts(\(LedgerProjection.eventColumns),project_key,display_name,model_key,channel,bot,
-         hour,total,currency,amount,price_status,price_reason,price_version,price_detail)
-      VALUES(\(Array(repeating:"?",count:LedgerProjection.eventColumns.split(separator:",").count + 13).joined(separator:","))) ON CONFLICT(source,id) DO UPDATE SET
+         hour,total,currency,amount,price_status,price_reason,price_version,price_detail,price_tier)
+      VALUES(\(Array(repeating:"?",count:LedgerProjection.eventColumns.split(separator:",").count + 14).joined(separator:","))) ON CONFLICT(source,id) DO UPDATE SET
       \((LedgerProjection.eventColumns.components(separatedBy:",").dropFirst(2) +
-               ["project_key","display_name","model_key","channel","bot","hour","total","currency","amount","price_status","price_reason","price_version","price_detail"])
+               ["project_key","display_name","model_key","channel","bot","hour","total","currency","amount","price_status","price_reason","price_version","price_detail","price_tier"])
                 .map{"\($0)=excluded.\($0)"}.joined(separator:","))
       """)
     lookup = try db.prepare(
@@ -263,7 +266,7 @@ final class FactWriter {
         .text(normalized.billingChannelLabel), .integer(bot ? 1 : 0),
         .integer(hour), .integer(e.total), .text(price?.currency),
         .real(price.map { NSDecimalNumber(decimal: $0.amount).doubleValue }),
-        .text(priceStatus.rawValue), .text(reason), .text(version), .text(detail),
+        .text(priceStatus.rawValue), .text(reason), .text(version), .text(detail), .text(price?.tier ?? ""),
       ]
     try insert.bind(values)
     _ = try insert.next()

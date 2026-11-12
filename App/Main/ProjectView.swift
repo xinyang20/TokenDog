@@ -7,7 +7,7 @@ struct ProjectRow: Identifiable {
     var id: String { group.key }
     var name: String { ShortFormat.project(group.displayName) }
     var token: Int { group.totals.tokens }
-    var usd: Double { group.totals.usd }
+    var usd: Double { group.totals.comparableAmount ?? 0 }
     var count: Int { group.sessionCount }
     var latest: Date { group.lastActive ?? .distantPast }
     var model: String { ShortFormat.model(group.mainModel) }
@@ -39,7 +39,7 @@ struct ProjectView: View {
                     MetricRibbon(items: [
                         .init(label: "活跃项目", value: data.projectCount.formatted(), icon: "folder.fill"),
                         .init(label: "所选时段 Token", value: data.totals.tokenText, icon: "waveform", help: data.totals.tokens.formatted()),
-                        .init(label: "API 等价值", value: data.totals.costText, icon: "banknote")])
+                        .init(label: "API 等价值", value: data.totals.totalCostText, icon: "banknote", help: data.totals.totalMoney.notes.joined(separator: "\n"))])
                 }
                 if let row = rows.first(where: { $0.id == store.selectedProject }) {
                     ProjectDetail(store: store, row: row, edit: { editing = row }, close: { store.selectedProject = nil })
@@ -57,8 +57,8 @@ struct ProjectView: View {
                             TableColumn("Token", value: \.token) { r in
                                 Text(r.group.totals.tokenText).monospacedDigit().help(r.token.formatted())
                             }.width(min: 52, ideal: 80)
-                            TableColumn("美元", value: \.usd) { r in
-                                Text(ShortFormat.money(r.group.totals.usdEvents > 0 ? r.usd : nil))
+                            TableColumn("API 等价值", value: \.usd) { r in
+                                Text(r.group.totals.costText).help(r.group.totals.priceComposition)
                                     .monospacedDigit()
                             }.width(min: 54, ideal: 84)
                             TableColumn("会话", value: \.count) { r in Text(r.count.formatted()) }.width(
@@ -171,7 +171,7 @@ private struct ProjectDetail: View {
                 Card {
                     VStack(alignment: .leading, spacing: 7) {
                         Text(row.group.totals.tokenText).font(Theme.bigNumber).help(row.token.formatted())
-                        Text("\(row.group.totals.costText)　·　\(row.count) 个会话").font(Theme.label)
+                        Text("\(row.group.totals.costText) · \(row.group.totals.priceComposition)　·　\(row.count) 个会话").font(Theme.label)
                         Chart(trend, id: \.date) { point in
                             AreaMark(x: .value("日期", point.date), y: .value("Token", point.totals.tokens))
                                 .foregroundStyle(Theme.accent.opacity(0.2))

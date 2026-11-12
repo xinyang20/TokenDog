@@ -132,12 +132,12 @@ struct MenuLabel: View {
             if case .dollars = metric { isDollars = true } else { isDollars = false }
             let text: String
             if isDollars {
-                text = totals.flatMap { $0.usdEvents > 0 ? "≈" + ShortFormat.money($0.usd) : nil } ?? "—"
+                text = totals.flatMap { $0.pricedEvents > 0 ? "≈" + $0.totalMoney.formatted : nil } ?? "—"
             } else {
                 text = totals?.tokenText ?? "—"
             }
             let periodLabel = period == .week ? "7日 " : (store.menuConfiguration.metrics.count > 1 ? "今 " : "")
-            let full = source + " " + period.title + (isDollars ? " API 等价美元 " : " Token 用量 ") + text
+            let full = source + " " + period.title + (isDollars ? " API 等价值 " : " Token 用量 ") + text
             return .init(short: text == "—" ? text : periodLabel + text, description: full, scope: source)
         case .speed(let tool):
             let rates = store.scans.harnessMonitor.menuRates

@@ -147,6 +147,8 @@ struct CursorPreference: Codable {
                 return try TokenDogService(databaseURL: url)
             }.value
             queryService = service
+            monthlyRates = try await service.monthlyRates()
+            MoneyDisplay.shared.configure(moneyMode, rates: monthlyRates)
             if !demo {
                 let aliases = DemoMode.defaults.dictionary(forKey: "projectAliases") as? [String:String] ?? [:]
                 try await service.setProjectAliases(aliases)
@@ -184,11 +186,14 @@ struct CursorPreference: Codable {
                 if paths[.codex] == root { QuotaCenter.shared.updateLocalPacket(packet) }
             }
         }
+        updateCatalogs()
         revision += 1
         reloadMenuTotals()
     }
     func useDemonstrationService(_ service: TokenDogService) async throws {
         guard DemoMode.isEnabled || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil else { return }
+        monthlyRates = try await service.monthlyRates()
+        MoneyDisplay.shared.configure(moneyMode, rates: monthlyRates)
         queryService = service; booted = true
         try await reload()
     }
@@ -275,6 +280,73 @@ struct CursorPreference: Codable {
         for key in originals { aliases[key] = name }
         return name.map { "alias:" + $0 } ?? (originals.count == 1 ? originals.first : nil)
     }
+    @Published var automaticPrices = DemoMode.defaults.bool(forKey: "prices.automatic") {
+        didSet {
+            DemoMode.defaults.set(automaticPrices, forKey: "prices.automatic")
+            if automaticPrices { updateCatalogs() } else { priceTask?.cancel() }
+        }
+    }
+    @Published var readsRates = (DemoMode.defaults.object(forKey: "rates.enabled") as? Bool) ?? true {
+        didSet {
+            DemoMode.defaults.set(readsRates, forKey: "rates.enabled")
+            if readsRates { fxAttempt = nil; updateCatalogs() } else { fxTask?.cancel() }
+        }
+    }
+    @Published var moneyMode = MoneyMode(rawValue: DemoMode.defaults.string(forKey: "money.mode") ?? "") ?? .automatic {
+        didSet {
+            DemoMode.defaults.set(moneyMode.rawValue, forKey: "money.mode")
+            MoneyDisplay.shared.configure(moneyMode, rates: monthlyRates)
+        }
+    }
+    @Published private(set) var monthlyRates: [MonthlyRate] = []
+    @Published private(set) var priceUpdateStatus = DemoMode.defaults.string(forKey: "prices.status") ?? ""
+    @Published private(set) var fxStatus = DemoMode.defaults.string(forKey: "rates.status") ?? ""
+    private var fxAttempt: String?
+    private var fxTask: Task<Void,Never>?
+    private var priceTask: Task<Void,Never>?
+
+    private func updateCatalogs() {
+        guard let service = queryService, !DemoMode.isEnabled,
+              ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        let today = Calendar.current.startOfDay(for: .now)
+        if automaticPrices, priceTask == nil, DemoMode.defaults.object(forKey: "prices.attempt") as? Date != today {
+            DemoMode.defaults.set(today, forKey: "prices.attempt")
+            priceTask = Task {
+                defer { priceTask = nil }
+                var problems: [String] = []
+                var changed = false
+                for feed in PriceFeed.allCases {
+                    do {
+                        let preview = try await PriceBook.preview(source: feed, effectiveFrom: today, uncoveredOnly: true)
+                        try Task.checkCancellation()
+                        try PriceBook.apply(preview)
+                        changed = changed || !preview.changes.isEmpty
+                    } catch { problems.append(feed.rawValue + " · " + PriceUpdateView.previewError(error)) }
+                    if Task.isCancelled { break }
+                }
+                if changed { await reprice() }
+                priceUpdateStatus = Date.now.formatted() + " · " + (problems.isEmpty ? "更新完成" : problems.joined(separator: " / "))
+                DemoMode.defaults.set(priceUpdateStatus, forKey: "prices.status")
+            }
+        }
+        let earliest = sourceStats.values.compactMap(\.first).min() ?? today
+        let attempt = ExchangeRates.month(earliest) + "/" + String(today.timeIntervalSince1970)
+        if readsRates, fxTask == nil, fxAttempt != attempt {
+            fxAttempt = attempt
+            fxTask = Task {
+                defer { fxTask = nil }
+                do {
+                    monthlyRates = try await service.updateRates(earliest: earliest)
+                    MoneyDisplay.shared.configure(moneyMode, rates: monthlyRates)
+                    fxStatus = ""
+                } catch {
+                    if !Task.isCancelled { fxStatus = Date.now.formatted() + " · " + error.localizedDescription }
+                }
+                DemoMode.defaults.set(fxStatus, forKey: "rates.status")
+            }
+        }
+    }
+
     func reprice() async {
         do { try await queryService?.reprice(); try await reload() }
         catch { self.error = "价目已保存，本地估值未完成重算。请在价目设置中重试。" }

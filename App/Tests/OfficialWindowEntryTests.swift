@@ -101,7 +101,7 @@ final class OfficialWindowEntryTests: XCTestCase {
         for title in ["Factory", "Standard", "Droid Core", "Extra Usage"] {
             XCTAssertTrue(text.localizedCaseInsensitiveContains(title), text)
         }
-        let point = try XCTUnwrap(labels.first { $0.0.contains("查看窗口用量") }?.1, text)
+        let point = try XCTUnwrap(labels.first { $0.0.contains("详情") }?.1, text)
         try click(point, in: window)
         try await Task.sleep(for: .milliseconds(350))
         let detail = try visibleLabels(in: host).map(\.0).joined(separator: " ")

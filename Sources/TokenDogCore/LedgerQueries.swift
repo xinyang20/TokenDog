@@ -68,7 +68,9 @@ private struct Slices {
 }
 
 private func sums(_ alias: String = "") -> String {
-  LedgerProjection.metrics.map { "coalesce(sum(" + alias + $0.0 + "),0)" }.joined(separator: ",")
+  let metrics = LedgerProjection.metrics.map { "coalesce(sum(" + alias + $0.0 + "),0)" }
+  let fields = ["source","channel","price_tier","usd","cny","usd_events","cny_events","priced_tokens"].map { alias + $0 }
+  return (metrics + ["monthly_amounts(strftime('%Y-%m'," + alias + "first_at,'unixepoch','localtime')," + fields.joined(separator: ",") + ")"]).joined(separator: ",")
 }
 
 private func amount(_ q: SQLiteStatement, _ start: Int32 = 0) -> LedgerTotals {
@@ -96,6 +98,7 @@ private func amount(_ q: SQLiteStatement, _ start: Int32 = 0) -> LedgerTotals {
   result.totalMS = r(18)
   result.speedSamples = n(19)
   result.factoryCredits = n(21) > 0 ? r(20) : nil
+  if let json = q.text(start + Int32(LedgerProjection.metrics.count)) { result.money = (try? JSONDecoder().decode([MoneyBucket].self, from: Data(json.utf8))) ?? [] }
   return result
 }
 
@@ -213,9 +216,9 @@ extension UsageLedger {
       select.predicate(
         "source<>'droid' AND hour >= json_extract(b.value,'$[1]') AND hour < json_extract(b.value,'$[2]')")
       inputs.append(
-        "SELECT " + key + " AS slice," + band + " AS band,"
+        "SELECT " + key + " AS slice," + band + " AS band,source,channel,price_tier,"
           + LedgerProjection.metrics.map(\.0).joined(separator: ",")
-          + " FROM json_each(?) b CROSS JOIN hourly INDEXED BY hourly_time" + select.sql)
+          + ",first_at FROM json_each(?) b CROSS JOIN hourly INDEXED BY hourly_time" + select.sql)
       parameters += [try ranges(whole)] + select.parameters
     }
     if !edges.isEmpty {
@@ -224,19 +227,19 @@ extension UsageLedger {
         "source<>'droid' AND hour=json_extract(b.value,'$[1]') AND event_time>=json_extract(b.value,'$[2]') AND event_time<json_extract(b.value,'$[3]')"
       )
       inputs.append(
-        "SELECT " + key + " AS slice," + band + " AS band,"
+        "SELECT " + key + " AS slice," + band + " AS band,source,channel,price_tier,"
           + LedgerProjection.metrics.map { "coalesce(" + $0.1 + ",0) AS " + $0.0 }.joined(
             separator: ",")
-          + " FROM json_each(?) b CROSS JOIN event_facts INDEXED BY facts_by_hour" + select.sql)
+          + ",event_time AS first_at FROM json_each(?) b CROSS JOIN event_facts INDEXED BY facts_by_hour" + select.sql)
       parameters += [try ranges(edges)] + select.parameters
     }
     if filter.source == nil || filter.source == .droid {
       let bounds = Set((whole + edges).map { [$0[0]] + Array($0.suffix(2)) })
       var droid = Selection(filter)
       droid.predicate("source='droid' AND observation_start>=json_extract(b.value,'$[1]') AND event_time>=json_extract(b.value,'$[1]') AND event_time<json_extract(b.value,'$[2]')")
-      inputs.append("SELECT " + key + " AS slice," + band + " AS band,"
+      inputs.append("SELECT " + key + " AS slice," + band + " AS band,source,channel,price_tier,"
         + LedgerProjection.metrics.map { "coalesce(" + $0.1 + ",0) AS " + $0.0 }.joined(separator: ",")
-        + " FROM json_each(?) b CROSS JOIN event_facts INDEXED BY droid_facts_time" + droid.sql)
+        + ",event_time AS first_at FROM json_each(?) b CROSS JOIN event_facts INDEXED BY droid_facts_time" + droid.sql)
       parameters += [try ranges(Array(bounds))] + droid.parameters
     }
     let q = try readDB.statement(
@@ -359,12 +362,14 @@ extension UsageLedger {
       params += [.text(search), .text(search)]
     }
     let order =
-      switch sort {
-      case .recent: "last DESC"
-      case .tokens: "sum(d.tokens) DESC"
-      case .cost: "sum(d.usd) DESC"
-      case .title: "coalesce(s.title,'') COLLATE NOCASE"
-      }
+      { switch sort {
+      case .recent: return "last DESC"
+      case .tokens: return "sum(d.tokens) DESC"
+      case .cost, .costCNY:
+        let rate = "(SELECT json_extract(payload,'$.rate') FROM monthly_fx WHERE month <= strftime('%Y-%m',d.first_at,'unixepoch','localtime') ORDER BY month DESC LIMIT 1)"
+        return sort == .costCNY ? "sum(d.cny + coalesce(d.usd * " + rate + ",0)) DESC" : "sum(d.usd + coalesce(d.cny / " + rate + ",0)) DESC"
+      case .title: return "coalesce(s.title,'') COLLATE NOCASE"
+      } }()
     let q = try readDB.statement(
       """
       WITH d AS (\(slices.sql))
@@ -558,4 +563,43 @@ extension UsageLedger {
       return results
     }
   }
+}
+
+public struct SourceModelUsage: Sendable, Identifiable {
+    public let source: SourceKind
+    public let model: String
+    public let routes: [ModelRateRoute]
+    public let totals: LedgerTotals
+    public var id: String { source.rawValue + "/" + model }
+}
+
+extension UsageLedger {
+    public func sourceModels(_ filter: LedgerFilter) throws -> [SourceModelUsage] {
+        try read {
+            let slices = Slices(filter)
+            let q = try readDB.statement("""
+                WITH data AS MATERIALIZED (\(slices.sql)), route_dates AS (
+                  SELECT source,model_key,rate_provider,max(last_at) AS latest FROM data GROUP BY source,model_key,rate_provider
+                ), routes AS (SELECT source,model_key,json_group_object(rate_provider,latest) AS payload
+                  FROM route_dates GROUP BY source,model_key)
+                SELECT source,model_key,payload,\(sums()) FROM data JOIN routes USING(source,model_key) GROUP BY source,model_key
+                """, slices.parameters)
+            var result: [SourceModelUsage] = []
+            while try q.next() {
+                guard let source = q.text(0).flatMap(SourceKind.init(rawValue:)) else { continue }
+                let entries = try JSONDecoder().decode([String: Double?].self,from:Data((q.text(2) ?? "{}").utf8))
+                let routes = entries.sorted { $0.key < $1.key }.map { provider,time in
+                    ModelRateRoute(source:source,provider:provider.isEmpty ? nil : provider,lastActive:time.map(Date.init(timeIntervalSince1970:)))
+                }
+                result.append(SourceModelUsage(source: source, model: q.text(1) ?? "", routes: routes, totals: amount(q, 3)))
+            }
+            return result
+        }
+    }
+}
+
+extension TokenDogService {
+    public nonisolated func sourceModels(_ filter: LedgerFilter) async throws -> [SourceModelUsage] {
+        try await queryWorker.perform { try $0.sourceModels(filter) }
+    }
 }

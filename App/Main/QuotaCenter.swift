@@ -207,8 +207,7 @@ final class QuotaCenter: ObservableObject {
     private var demoHistory: [SubscriptionWindowSample] = []
     private var manualScopes: [String:String] = [:]
     private var lastImportedCodex: [CodexQuotaWindow] = []
-    private var codexHistoryTask: Task<Void,Never>?
-    private var localCodexRecords: [SubscriptionWindowRecord] = []
+    private var legacyRPCScope: String?
     private var archivedRecords: [SubscriptionWindowRecord] = []
     private var activeCodexRoot: String?
     private var activeCodexScope: String?
@@ -237,6 +236,18 @@ final class QuotaCenter: ObservableObject {
                 snapshots["factory"] = try? QuotaDecoder.decode(factory, for: .factory, at: now)
                 enabled = [.go, .glmCN, .factory]
                 demoHistory = snapshots.flatMap { key,snap in SubscriptionWindowSample.sourceSamples(snap,provider:key,scope:"demo") }
+                let current = demoHistory
+                for sample in current {
+                    guard let end = sample.resetsAt else { continue }
+                    let minutes = sample.durationMinutes ?? (sample.cycle == .weekly ? 10080 : sample.cycle == .monthly ? 43200 : 300)
+                    for offset in 1...14 {
+                        let delta = Double(-offset * minutes * 60)
+                        demoHistory.append(.init(plan: sample.plan, pool: sample.pool, scope: sample.scope,
+                            windowKey: sample.windowKey, label: sample.label, cycle: sample.cycle,
+                            observedAt: sample.observedAt.addingTimeInterval(delta), resetsAt: end.addingTimeInterval(delta),
+                            durationMinutes: minutes, percentUsed: Double(20 + offset * 4), origin: sample.origin))
+                    }
+                }
                 archivedRecords = SubscriptionWindowRecord.group(demoHistory)
                 windowHistory = archivedRecords
             }
@@ -274,39 +285,23 @@ final class QuotaCenter: ObservableObject {
         let selected = sourceRoot?.standardizedFileURL.path
         guard selected != activeCodexRoot else { return }
         activeCodexRoot = selected
-        activeCodexScope = selected.map { "local-unverified:" + manualScope("codex-local:" + $0) }
+        activeCodexScope = selected.map { "codex-root:" + manualScope("codex-local:" + $0) }
         cancelDesktop("codex")
         localCodex = nil
         liveCodex = nil
-        codexLiveScope = selected.map { "rpc-unverified:" + manualScope("codex-rpc:" + $0) } ?? UUID().uuidString
-        codexHistoryTask?.cancel()
-        codexHistoryTask = nil
+        legacyRPCScope = selected.flatMap { manualScopes["codex-rpc:" + $0] }.map { "rpc-unverified:" + $0 }
+        codexLiveScope = activeCodexScope ?? UUID().uuidString
         lastImportedCodex = []
-        localCodexRecords = []
         publishHistory()
+        if historyRequested { queueHistory([]) }
         if started && minutes > 0 { refreshDesktop("codex") }
     }
 
     func includeCodexHistory(_ windows:[CodexQuotaWindow],sourceRoot:URL?) {
-        guard let root = sourceRoot?.standardizedFileURL.path, activeCodexRoot == root, let scope = activeCodexScope,
-              windows != lastImportedCodex || windows.isEmpty else { return }
-        codexHistoryTask?.cancel()
+        guard let root = sourceRoot?.standardizedFileURL.path, activeCodexRoot == root,
+              windows != lastImportedCodex else { return }
         lastImportedCodex = windows
-        if windows.isEmpty {
-            localCodexRecords = []
-            publishHistory()
-            return
-        }
-        // Rollout windows already live in the source ledger. Replacing this
-        // projection lets clearing that source remove all of its historical rows.
-        codexHistoryTask = Task { [weak self] in
-            let records = await Task.detached(priority:.utility) {
-                SubscriptionWindowRecord.group(windows.compactMap { SubscriptionWindowSample.codex($0,scope:scope) })
-            }.value
-            guard !Task.isCancelled, let self, self.activeCodexRoot == root else { return }
-            self.localCodexRecords = records
-            self.publishHistory()
-        }
+        queueHistory([])
     }
 
     /// Loading the history is opt-in at the owning view. App startup never reads whole JSONL histories.
@@ -338,18 +333,14 @@ final class QuotaCenter: ObservableObject {
 
     private func publishHistory() {
         let selected = visibleScopes
-        archivedRecords.removeAll { !selected.contains($0.scope) || $0.scope.hasPrefix("local-unverified:") }
-        let liveRows = SubscriptionWindowRecord.group(liveCodex?.snapshot.windowSamples?.map { $0.scopedForHistory(codexLiveScope, origin: .codexRPC) } ?? [])
-        let liveIDs = Set(liveRows.map(\.id))
-        windowHistory = (archivedRecords.filter { !liveIDs.contains($0.id) } + localCodexRecords + liveRows)
-            .sorted { ($0.latest.observedAt,$0.id) > ($1.latest.observedAt,$1.id) }
+        windowHistory = archivedRecords.filter { selected.contains($0.scope) }
     }
 
     private func queueHistory(_ samples:[SubscriptionWindowSample]) {
         let selected = visibleScopes
         if !usesDiskHistory {
             demoHistory += samples
-            archivedRecords = SubscriptionWindowRecord.group(demoHistory.filter { selected.contains($0.scope) })
+            archivedRecords = SubscriptionWindowRecord.group(demoHistory.filter { selected.contains($0.scope) } + lastImportedCodex.compactMap { SubscriptionWindowSample.codex($0, scope: codexLiveScope) })
             publishHistory()
             return
         }
@@ -380,7 +371,7 @@ final class QuotaCenter: ObservableObject {
                     } catch { partial = true }
                 }
                 do {
-                    let records = try await self.historyArchive.records(scopes:scopes)
+                    let records = try await self.historyArchive.records(scopes: scopes, codexLocal: self.lastImportedCodex, codexScope: self.activeCodexScope, legacyRPCScope: self.legacyRPCScope)
                     if !self.historyDirty { self.archivedRecords = records; self.publishHistory() }
                 } catch { problem = "窗口历史未能读取。请检查本机数据目录后刷新，已显示的记录仍保留。" }
                 if partial, problem == nil { problem = "部分旧快照无法导入。已保存的观测仍可查看，请检查本机快照文件后刷新。" }
@@ -738,11 +729,7 @@ extension QuotaCenter {
         } else if let failed = error as? CodexRPCFailure {
             if failed == .notLoggedIn {
                 liveCodex = nil
-                if let path = activeCodexRoot {
-                    let scope = UUID().uuidString
-                    selectManualScope(scope, for: "codex-rpc:" + path)
-                    codexLiveScope = "rpc-unverified:" + scope
-                }
+
             }
             desktopProblems[key] = QuotaProblem("Codex 读取失败", failed.errorDescription ?? "请重新读取。")
         } else {
@@ -771,6 +758,13 @@ extension QuotaCenter {
     }
 
     /// Match a saved menu selection only against the currently displayed profile or account.
+    func currentWindowSamples(for key: String, scope: String) -> [SubscriptionWindowSample] {
+        if key == "codex" { return codexWindows.compactMap { SubscriptionWindowSample.codex($0, scope: scope) } }
+        guard let snapshot = displayedSnapshot(key) else { return [] }
+        let provider = key == "cursor" && !showsManualCursor && cursorReading != nil ? "cursor.auto" : key
+        return SubscriptionWindowSample.sourceSamples(snapshot, provider: provider, scope: scope)
+    }
+
     func menuQuotaScope(for key: String) -> String? {
         if key == "factory", displaysManualFactory { return scopes["factory.manual"] }
         if let provider = QuotaProvider(rawValue: key) {
@@ -830,12 +824,12 @@ extension QuotaCenter {
         func matches(_ samples: [SubscriptionWindowSample]) -> Bool {
             samples.contains {
                 $0.plan == record.plan && $0.pool == record.pool && $0.windowKey == record.windowKey
-                    && $0.resetsAt == record.latest.resetsAt
+                    && abs(($0.resetsAt ?? .distantPast).timeIntervalSince(record.latest.resetsAt ?? .distantPast)) <= 120
                     && ($0.resetsAt != nil || $0.observedAt == record.latest.observedAt)
             }
         }
         if record.scope == activeCodexScope {
-            guard liveCodex == nil else { return false }
+            if let liveCodex { return matches(liveCodex.snapshot.windowSamples ?? []) }
             return matches(codexWindows.compactMap { SubscriptionWindowSample.codex($0, scope: record.scope) })
         }
         if record.scope == codexLiveScope {

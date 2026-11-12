@@ -58,7 +58,7 @@ private struct MenuMetricSettings: View {
                 Button("无") { choice = nil }
                 Divider()
                 Button("Token 用量") { choice = .tokens(period ?? .today, choice?.tool) }
-                Button("API 等价美元") { choice = .dollars(period ?? .today, choice?.tool) }
+                Button("API 等价值") { choice = .dollars(period ?? .today, choice?.tool) }
                 Button("输出速度") { choice = .speed(choice?.tool) }
                 Divider()
                 quotaMenu("额度百分比", field: \.percentText, make: MenuMetricChoice.percent)
@@ -93,7 +93,7 @@ private struct MenuMetricSettings: View {
     private var title: String {
         switch choice {
         case .tokens: return "Token 用量"
-        case .dollars: return "API 等价美元"
+        case .dollars: return "API 等价值"
         case .speed: return "输出速度"
         case .percent(let id): return quotaTitle("额度百分比", id)
         case .reset(let id): return quotaTitle("重置倒计时", id)

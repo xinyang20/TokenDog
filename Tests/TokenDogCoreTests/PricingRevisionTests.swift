@@ -89,11 +89,8 @@ struct PricingRevisionTests {
     let result = try #require(estimate(reopened, laterFeed))
     #expect(result.currency == "CNY" && result.amount == 9 && !result.isCarriedForward)
     #expect(estimate(reopened, early)?.currency == "USD")
-    #expect(throws: (any Error).self) {
-      try reopened.saveManual(
-        model: "openai/protected-2025-10-01", input: 5, output: 8, read: 0, write: nil,
-        currency: "USD", since: early)
-    }
+    try reopened.saveManual(model: "openai/protected-2025-10-01", input: 5, output: 8, read: 0, write: nil, currency: "USD", since: early)
+    #expect(!reopened.candidates(model: "protected", provider: nil).isEmpty)
     #expect(throws: (any Error).self) {
       try reopened.saveManual(
         model: "openai/codex-auto-review", input: 5, output: 8, read: 0, write: nil,
@@ -163,7 +160,7 @@ struct PricingRevisionTests {
     let go = try #require(quote("deepseek-v4.1-flash", "OpenCode-Go"))
     #expect(go.amount == Decimal(string: "0.3") && go.sourceURL.host == "opencode.ai")
     let api = try #require(quote("DeepSeek-V4.1-Flash-1017", "deepseek"))
-    #expect(api.amount == Decimal(string: "0.15") && api.sourceURL.host == "api-docs.deepseek.com")
+    #expect(api.currency == "CNY" && api.amount == 1 && api.sourceURL.host == "api-docs.deepseek.com")
     #expect(go.isCarriedForward && api.isCarriedForward)
     #expect(quote("deepseek-v4.1-flash-expires-on-0910", "opencode-go") == nil)
     #expect(PriceBook.rates(model: "gpt-5.3-codex-spark", asOf: holiday) == nil)

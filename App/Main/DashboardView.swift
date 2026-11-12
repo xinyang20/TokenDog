@@ -5,6 +5,7 @@ import TokenDogCore
 struct DashboardView: View {
     @ObservedObject var store: DesktopStore
     @ObservedObject private var query: ViewQueries
+    @AppStorage("wall.threeD", store: DemoMode.defaults) private var threeD = false
     @State private var dollars = false
     @State private var trendRange = TrendRange()
     init(store: DesktopStore) {
@@ -33,10 +34,12 @@ struct DashboardView: View {
                             HStack {
                                 SectionHeading(title: "用量墙", detail: "过去 365 天 · \(query.daily.count.formatted()) 天有用量记录")
                                 Spacer()
-                                SegmentStrip(options: [false, true], value: $dollars) { $0 ? "美元" : "Token" }
+                                SegmentStrip(options: [false,true], value: $threeD) { $0 ? "3D" : "2D" }
+                                SegmentStrip(options: [false, true], value: $dollars) { $0 ? (MoneyDisplay.shared.usesYuan ? "人民币" : "美元") : "Token" }
                             }
                             ActivityWall(
-                                data: query.daily, dollars: dollars, selected: store.filter.focusedDate?.start
+                                data: query.daily, dollars: dollars, threeD: threeD, service: store.queryService,
+                                filter: store.filter.ledger(interval: nil), revision: store.revision, selected: store.filter.focusedDate?.start
                             ) { day in
                                 store.filter.focusedDate = Calendar.current.dateInterval(of: .day, for: day)
                                 trendRange = TrendRange(bucket: .hour, focus: store.filter.focusedDate)
@@ -186,6 +189,7 @@ private struct DistributionCard: View {
 }
 
 struct UsageSummaryBanner: View {
+    @ObservedObject var moneyDisplay = MoneyDisplay.shared
     let data: LedgerDashboard
     @State private var showsSpeed = false
     @State private var showsExactTokens = false
@@ -220,8 +224,8 @@ struct UsageSummaryBanner: View {
             }
             Rectangle().fill(Theme.onHero.opacity(0.17)).frame(height: 1)
             HStack(spacing: 14) {
-                fact("API 等价美元", ShortFormat.money(data.totals.usdEvents > 0 ? data.totals.usd : nil),
-                     detail: "已定价覆盖 " + data.totals.coverage + (data.totals.cnyEvents > 0 ? " · 另有 " + ShortFormat.money(data.totals.cny, currency: "CNY") : ""))
+                fact("API 等价值", data.totals.totalCostText, detail: "已定价覆盖 " + data.totals.coverage,
+                     help: data.totals.totalMoney.notes.joined(separator: " · "))
                 fact("会话", ShortFormat.tokens(data.sessionCount), detail: "\(data.projectCount.formatted()) 个活跃项目", help: data.sessionCount.formatted())
                 Button { showsSpeed.toggle() } label: {
                     fact("输出速度中位数 ›", ShortFormat.speed(data.medianSpeed), detail: "首 token " + ShortFormat.latency(data.medianFirstTokenMS))

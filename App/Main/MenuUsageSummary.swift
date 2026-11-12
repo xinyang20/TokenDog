@@ -35,6 +35,7 @@ struct MenuUsageSummary {
     }
 
     let tokens: Int?
+    let money: [MoneyBucket]
     let usd: Double?
     let events: Int
     let trend: [Bin]
@@ -48,6 +49,7 @@ struct MenuUsageSummary {
         // A bounded session observation can fit the full period while spanning multiple chart bins.
         let known = usage.sources.filter { $0.totals.known > 0 }
         let totalTokens = known.reduce(0) { $0 + $1.totals.tokens }
+        money = usage.sources.flatMap { $0.totals.money }
         let priced = usage.sources.filter { $0.totals.usdEvents > 0 }
         events = usage.sources.reduce(0) { $0 + $1.totals.events }
         tokens = known.isEmpty ? nil : totalTokens

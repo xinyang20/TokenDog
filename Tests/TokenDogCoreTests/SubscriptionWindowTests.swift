@@ -53,10 +53,17 @@ struct SubscriptionWindowTests {
     @Test func resetsCorrectInterleavedForecastsAndSimultaneousConflicts() {
         let points = [sample(-100, end: 600), sample(-80, end: 610), sample(-60, end: 600), sample(-40, end: 610)]
         let corrected = SubscriptionWindowRecord.group(points.reversed())
-        #expect(corrected.count == 2)
-        #expect(corrected.filter { $0.interval != nil }.map(\.end) == [epoch.addingTimeInterval(610)])
-        #expect(corrected.filter(\.isSupersededForecast).count == 1)
-        let tie = SubscriptionWindowRecord.group([sample(end: 600), sample(end: 610)])
+        #expect(corrected.count == 1 && corrected[0].observationCount == 4)
+        #expect(corrected[0].end == epoch.addingTimeInterval(610))
+        for drift in [1.0, 119, 121] {
+            let rows = SubscriptionWindowRecord.group([sample(-20,end:600),sample(-10,end:600+drift)])
+            #expect(rows.count == (drift <= 120 ? 1 : 2))
+            if drift > 120 {
+                #expect(rows[1].endedEarly && rows[1].end == rows[0].start)
+                #expect(rows.allSatisfy { $0.interval != nil })
+            }
+        }
+        let tie = SubscriptionWindowRecord.group([sample(end: 600), sample(end: 800)])
         #expect(tie.count == 2 && tie.allSatisfy { $0.isSupersededForecast && $0.interval == nil })
     }
 
@@ -72,17 +79,17 @@ struct SubscriptionWindowTests {
         let c = try month("2026-05-01T00:00:00Z", "2026-05-31T00:00:00Z")
         let rows = SubscriptionWindowRecord.group([c, a, b])
         #expect(rows[1].start == a.resetsAt && rows[1].boundarySource == .previousReset)
-        #expect(rows[0].interval == nil && rows[2].interval == nil)
+        #expect(rows[0].boundarySource == .firstObservation && rows[2].boundarySource == .firstObservation)
         let day = 86_400.0
         let previous = sample(-100, end: 0, cycle: .daily)
         let now = sample(1000, end: day, cycle: .daily)
         let conflict = [sample(100, end: day, start: 0, cycle: .daily),
                         sample(200, end: day, start: -60, cycle: .daily)]
         #expect(SubscriptionWindowRecord.group([previous, now]).first?.boundarySource == .previousReset)
-        #expect(SubscriptionWindowRecord.group([previous, now] + conflict).first?.interval == nil)
+        #expect(SubscriptionWindowRecord.group([previous, now] + conflict).first?.start == epoch)
         let corrected = [sample(-150, end: 0, cycle: .daily), sample(-140, end: 600, cycle: .daily),
                          sample(100, end: day, cycle: .daily)]
-        #expect(SubscriptionWindowRecord.group(corrected).first?.interval == nil)
+        #expect(SubscriptionWindowRecord.group(corrected).first?.start == epoch.addingTimeInterval(100))
     }
 
     @Test func sourceCalendarHonorsDSTLeapMonthsAndClippedAnniversaries() throws {
@@ -98,7 +105,7 @@ struct SubscriptionWindowTests {
         let leap = try dated("2024-03-01T00:00:00Z", .monthly, "UTC")
         #expect(SubscriptionWindowRecord.group([leap]).first?.interval?.duration == 2_505_600.0)
         let clipped = try dated("2026-02-28T00:00:00Z", .monthly, "UTC")
-        #expect(SubscriptionWindowRecord.group([clipped]).first?.interval == nil)
+        #expect(SubscriptionWindowRecord.group([clipped]).first?.start == clipped.observedAt)
     }
 
     private func directory() throws -> URL {

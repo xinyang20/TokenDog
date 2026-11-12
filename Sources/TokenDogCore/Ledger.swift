@@ -13,10 +13,11 @@ public final class UsageLedger: @unchecked Sendable {
         try db.execute("PRAGMA busy_timeout=5000")
         try db.execute("PRAGMA journal_mode=WAL")
         readDB = try SQLiteConnection(url, flags: SQLITE_OPEN_READONLY)
+        try readDB.registerMoneyAggregate()
         try readDB.execute("PRAGMA query_only=ON")
         try db.transaction {
             let version = try db.prepare("PRAGMA user_version")
-            guard try version.next(), let value = version.integer(0), value <= 8 else { throw DatabaseError.invalidLedger }
+            guard try version.next(), let value = version.integer(0), value <= 10 else { throw DatabaseError.invalidLedger }
             _ = try version.next()
             if value == 0 {
                 try db.execute("""
@@ -68,10 +69,36 @@ public final class UsageLedger: @unchecked Sendable {
                 try db.execute("CREATE INDEX IF NOT EXISTS droid_facts_time ON event_facts(event_time,observation_start) WHERE source='droid'")
                 try db.execute("CREATE TABLE IF NOT EXISTS droid_baselines(session_id TEXT PRIMARY KEY, payload TEXT NOT NULL, conflict INTEGER NOT NULL) WITHOUT ROWID")
             }
+            if value < 10 {
+                if try !db.columns(in: "event_facts").contains("price_tier") {
+                    try db.execute("ALTER TABLE event_facts ADD COLUMN price_tier TEXT NOT NULL DEFAULT ''")
+                }
+                let virtuals = try db.prepare("SELECT 1 FROM pragma_table_xinfo('event_facts') WHERE name='rate_provider'")
+                let alreadyMigrated = try virtuals.next()
+                if alreadyMigrated { _ = try virtuals.next() }
+                if !alreadyMigrated {
+                    try db.execute("ALTER TABLE event_facts ADD COLUMN rate_provider TEXT GENERATED ALWAYS AS (coalesce(provider,'')) VIRTUAL")
+                    // A quarter-hour subgroup retains each modern local month boundary inside a UTC hour.
+                    try db.execute("ALTER TABLE event_facts ADD COLUMN quarter INTEGER GENERATED ALWAYS AS (coalesce(CAST(event_time / 900 AS INTEGER) % 4,0)) VIRTUAL")
+                }
+                try db.execute("""
+                    DROP TABLE hourly;
+                    CREATE TABLE hourly (source TEXT NOT NULL,session_id TEXT NOT NULL,hour INTEGER NOT NULL,
+                        project_key TEXT NOT NULL,display_name TEXT NOT NULL,model_key TEXT NOT NULL,channel TEXT NOT NULL,
+                        bot INTEGER NOT NULL,price_reason TEXT NOT NULL,price_tier TEXT NOT NULL,rate_provider TEXT NOT NULL,quarter INTEGER NOT NULL,
+                        \(LedgerProjection.metrics.map { $0.0 + " NUMERIC NOT NULL" }.joined(separator: ",")), first_at REAL,last_at REAL,
+                        PRIMARY KEY(\(LedgerProjection.dimensions))) WITHOUT ROWID;
+                    CREATE INDEX hourly_time ON hourly(hour);
+                    CREATE INDEX hourly_project ON hourly(project_key,hour);
+                    CREATE INDEX hourly_model ON hourly(model_key,hour);
+                    CREATE TABLE IF NOT EXISTS monthly_fx (month TEXT PRIMARY KEY,payload TEXT NOT NULL) WITHOUT ROWID;
+                    """)
+            }
             if value < 3 {
+
                 try rebuildAllFacts()
                 try db.execute("PRAGMA user_version=3")
-            } else if (try LedgerProjection.setting(db, "catalog", String.self)) != PriceBook.catalogVersion {
+            } else if try value < 10 || LedgerProjection.setting(db, "catalog", String.self) != PriceBook.catalogVersion {
                 try rebuildAllFacts()
             }
             if value < 4 {
@@ -98,7 +125,7 @@ public final class UsageLedger: @unchecked Sendable {
                     PRAGMA user_version=5;
                     """)
             }
-            if value < 8 { try db.execute("PRAGMA user_version=8") }
+            if value < 10 { try db.execute("PRAGMA user_version=10") }
         }
     }
 
@@ -218,25 +245,11 @@ public final class UsageLedger: @unchecked Sendable {
     func codexQuotaHistory(sourceRoot: URL? = nil) throws -> [CodexQuotaWindow] {
         try read {
             let root = sourceRoot?.resolvingSymlinksInPath().standardizedFileURL.path
-            let args: [SQLiteValue] = [.real(Date.timeIntervalBetween1970AndReferenceDate)] + (root.map { [.text($0)] } ?? [])
             let query = try readDB.statement("""
-                WITH observations AS (
-                    SELECT source_root,limit_id,slot,observed_at,snapshot,
-                           json_extract(snapshot,'$.resetsAt') + ? AS reset,
-                           json_extract(snapshot,'$.windowMinutes') AS duration
-                    FROM codex_quota_windows WHERE json_type(snapshot,'$.usedPercent') IN ('integer','real')
-                        AND json_extract(snapshot,'$.provider')='openai'
-                        \(root == nil ? "" : "AND source_root=?")
-                ), bounds AS (
-                    SELECT source_root,limit_id,slot,min(observed_at) AS first_seen,max(observed_at) AS last_seen
-                    FROM observations GROUP BY source_root,limit_id,slot,reset,duration,
-                        CASE WHEN reset IS NULL OR observed_at >= reset OR observed_at < reset - duration * 60
-                             THEN CAST(observed_at/86400 AS INTEGER) END
-                )
-                SELECT q.snapshot FROM bounds b JOIN codex_quota_windows q
-                  ON q.source_root=b.source_root AND q.limit_id=b.limit_id AND q.slot=b.slot AND q.observed_at IN (b.first_seen,b.last_seen)
-                ORDER BY q.observed_at
-                """, args)
+                SELECT snapshot FROM codex_quota_windows
+                WHERE json_type(snapshot,'$.usedPercent') IN ('integer','real') AND json_extract(snapshot,'$.provider')='openai'
+                  \(root == nil ? "" : "AND source_root=?")
+                """, root.map { [.text($0)] } ?? [])
             return try decodeQuotaSamples(query)
         }
     }

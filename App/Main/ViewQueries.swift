@@ -14,12 +14,28 @@ struct CompactPoint: Identifiable {
 
 extension LedgerTotals {
     @MainActor var tokenText: String { ShortFormat.tokens(known == 0 ? nil : tokens) }
+    var displayMoney: DisplayMoney { MoneyDisplay.shared.value(money) }
+    var totalMoney: DisplayMoney { MoneyDisplay.shared.value(money, total: true) }
+    var totalCostText: String {
+        guard !money.isEmpty else { return costText }
+        return (pricedEvents > 0 && pricedEvents < events ? "≥ " : "") + totalMoney.marked
+    }
     var costText: String {
-        let parts = [
-            usdEvents > 0 ? ShortFormat.money(usd) : nil,
-            cnyEvents > 0 ? ShortFormat.money(cny, currency: "CNY") : nil,
-        ].compactMap { $0 }
-        return parts.isEmpty ? "—" : parts.joined(separator: " / ")
+        let parts = [usdEvents > 0 ? ShortFormat.money(usd) : nil, cnyEvents > 0 ? ShortFormat.money(cny, currency: "CNY") : nil].compactMap { $0 }
+        let text = money.isEmpty ? (parts.isEmpty ? "—" : parts.joined(separator: " / ")) : displayMoney.marked
+        return (pricedEvents > 0 && pricedEvents < events ? "≥ " : "") + text
+    }
+    var priceComposition: String {
+        var parts = Dictionary(grouping: money, by: \.tier).sorted { $0.key < $1.key }.map { tier, buckets in
+            tier + " " + MoneyDisplay.shared.value(buckets, total: Set(money.map(\.channel)).count > 1).formatted
+        }
+        if tokens > pricedTokens { parts.append("未估值 " + (tokens - pricedTokens).formatted() + " token") }
+        return parts.joined(separator: " · ")
+    }
+    var comparableAmount: Double? {
+        if money.isEmpty { return usdEvents > 0 ? usd : nil }
+        let value = totalMoney
+        return MoneyDisplay.shared.usesYuan ? value.cny : value.usd
     }
     var coverage: String {
         guard tokens > 0 else { return "—" }

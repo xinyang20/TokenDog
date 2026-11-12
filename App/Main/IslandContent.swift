@@ -100,7 +100,7 @@ struct IslandContent: View {
         VStack(alignment: .leading, spacing: 2) {
           Text("今日 Token").font(.caption).foregroundStyle(.secondary)
           Text(snap.today.tokenText).font(.system(size: 32, weight: .semibold, design: .rounded)).monospacedDigit()
-          Text(snap.today.costText).font(.caption.monospacedDigit()).foregroundStyle(highlight)
+          Text(snap.today.totalMoney.formatted).font(.caption.monospacedDigit()).foregroundStyle(highlight)
         }
         Spacer(minLength: 0)
         VStack(alignment: .trailing, spacing: 5) {
@@ -194,7 +194,7 @@ struct IslandContent: View {
     VStack(alignment: .leading, spacing: 3) {
       Text(title).font(.caption2).foregroundStyle(foreground.opacity(0.74))
       Text(totals.tokenText).font(.system(size: 19, weight: .bold, design: .rounded))
-      Text(totals.costText).font(.caption.monospacedDigit()).foregroundStyle(highlight)
+      Text(totals.totalMoney.formatted).font(.caption.monospacedDigit()).foregroundStyle(highlight)
         .fixedSize(horizontal: false, vertical: true)
     }
     .frame(maxWidth: .infinity, alignment: .leading).padding(9)
@@ -219,13 +219,12 @@ struct IslandContent: View {
       symbol = "circle.grid.cross"; value = store.query.compact.today.tokenText; compact = value
     case .cost:
       let totals = store.query.compact.today
-      symbol = "dollarsign.circle"; value = totals.costText
+      symbol = "dollarsign.circle"; value = totals.totalMoney.formatted
       func money(_ n: Double, _ symbol: String) -> String {
         n >= 1000 ? symbol + n.formatted(.number.locale(Locale(identifier: "en_US")).notation(.compactName)
           .precision(.significantDigits(1...3))) : ShortFormat.money(n, currency: symbol == "$" ? "USD" : "CNY")
       }
-      let amounts = [totals.usdEvents > 0 ? money(totals.usd, "$") : nil,
-                     totals.cnyEvents > 0 ? money(totals.cny, "¥") : nil].compactMap { $0 }
+      let amounts = [totals.totalMoney.usd.map { money($0, "$") }, totals.totalMoney.cny.map { money($0, "¥") }].compactMap { $0 }
       compact = amounts.isEmpty ? value : amounts.joined(separator: " / ")
     case .speed:
       symbol = "gauge.with.dots.needle.50percent"

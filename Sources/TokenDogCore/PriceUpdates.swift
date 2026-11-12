@@ -37,11 +37,10 @@ public struct PricePreview: Sendable {
 }
 
 private enum PriceUpdateError: LocalizedError {
-    case noPrices, unavailable, stalePreview, damagedStore, protectedPrice
+    case noPrices, unavailable, stalePreview, damagedStore
     var errorDescription: String? {
         switch self {
         case .noPrices: "来源未提供可识别的文本模型价目。"
-        case .protectedPrice: "该模型已有内置官方价目。"
         case .unavailable: "公开价目源不可用或返回数据超出限制。"
         case .stalePreview: "价目已变更，请重新预览后确认。"
         case .damagedStore: "已保存的补充价目无法读取。为保留原有历史，本次更新已停止。"
@@ -96,11 +95,11 @@ final class PriceUpdates: @unchecked Sendable {
         let row = PriceRow(models: [id], currency: currency, source: URL(string: "tokendog://prices/manual")!,
                            since: since, input: input, output: output, read: read, write: write, rule: nil)
         let change = try preview([row])
-        guard change.protectedCount == 0 else { throw PriceUpdateError.protectedPrice }
+
         try apply(change)
     }
 
-    func preview(_ incoming: [PriceRow]) throws -> PricePreview {
+    func preview(_ incoming: [PriceRow], uncoveredOnly: Bool = false) throws -> PricePreview {
         try lock.withLock {
             guard !damaged else { throw PriceUpdateError.damagedStore }
             var protectedCount = 0
@@ -111,9 +110,10 @@ final class PriceUpdates: @unchecked Sendable {
                 let base = String(model.split(separator: "/").last ?? Substring(model))
                 if official[model] != nil || official[base] != nil {
                     protectedCount += 1
-                    continue
+                    if uncoveredOnly { continue }
                 }
-                let old = rows[model]?.filter { $0.since <= row.since && $0.isManual == row.isManual }.max { $0.since < $1.since }
+                if uncoveredOnly, (rows[model] ?? []).contains(where: \.isManual) || (rows[base] ?? []).contains(where: \.isManual) { continue }
+                let old = rows[model]?.filter { $0.since <= row.since && $0.source == row.source }.max { $0.since < $1.since }
                 if let old, old.input == row.input, old.output == row.output, old.read == row.read,
                    old.write == row.write, old.source == row.source, old.currency == row.currency,
                    old.rule == row.rule { continue }
@@ -130,7 +130,7 @@ final class PriceUpdates: @unchecked Sendable {
             guard !preview.changes.isEmpty else { return }
             var next = rows
             for change in preview.changes {
-                next[change.id, default: []].removeAll { $0.since == change.row.since && $0.isManual == change.row.isManual }
+                next[change.id, default: []].removeAll { $0.since == change.row.since && $0.source == change.row.source }
                 next[change.id, default: []].append(change.row)
             }
             let data = try JSONEncoder().encode(next.values.flatMap { $0 })
@@ -150,7 +150,7 @@ final class PriceUpdates: @unchecked Sendable {
     }
 }
 
-private final class PriceNetworkPolicy: NSObject, URLSessionTaskDelegate {
+final class PriceNetworkPolicy: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
@@ -161,7 +161,7 @@ public extension PriceBook {
     static func saveManual(model: String, input: Decimal, output: Decimal, read: Decimal?, write: Decimal?, currency: String, since: Date) throws {
         try updates.saveManual(model: model, input: input, output: output, read: read, write: write, currency: currency, since: since)
     }
-    static func preview(source: PriceFeed, effectiveFrom: Date) async throws -> PricePreview {
+    static func preview(source: PriceFeed, effectiveFrom: Date, uncoveredOnly: Bool = false) async throws -> PricePreview {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
@@ -174,7 +174,7 @@ public extension PriceBook {
               let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 24 * 1024 * 1024
         else { throw PriceUpdateError.unavailable }
         let rows = try PublicPrices.parse(Data(contentsOf: file), source: source, effectiveFrom: effectiveFrom)
-        return try updates.preview(rows)
+        return try updates.preview(rows, uncoveredOnly: uncoveredOnly)
     }
 
     static func apply(_ preview: PricePreview) throws { try updates.apply(preview) }

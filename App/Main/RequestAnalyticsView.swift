@@ -17,8 +17,8 @@ private enum RequestFormat {
         value.map { $0.formatted(.number.precision(.fractionLength(0...1))) + " tok/s" } ?? "—"
     }
     static func cost(_ detail: LedgerDetail) -> String {
-        guard let cost = detail.estimate else { return "未估值" }
-        return ShortFormat.money(NSDecimalNumber(decimal: cost.amount).doubleValue, currency: cost.currency)
+        guard let cost = detail.estimate else { return detail.unpricedReason ?? "未估值" }
+        return detail.money.marked + " · " + cost.tier
     }
     static func occupancy(_ event: UsageEvent) -> Double? {
         guard let used = event.contextTokens, let capacity = event.contextWindow, capacity > 0 else { return nil }
@@ -238,7 +238,7 @@ struct RequestAnalyticsView: View {
             }.width(min: 65, ideal: 76)
             TableColumn("估值 / 结果") { row in
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(RequestFormat.cost(row.detail))
+                    Text(RequestFormat.cost(row.detail)).help(([row.detail.estimate.map { $0.sourceURL.absoluteString + " · " + windowDate($0.effectiveFrom) }].compactMap { $0 } + row.detail.money.notes).joined(separator: "\n"))
                     Text(RequestFormat.outcome(row.event.outcome)).foregroundStyle(Theme.muted)
                 }
             }.width(min: 63, ideal: 78)

@@ -31,7 +31,8 @@ struct PriceUpdateTests {
         let json = #"{"data":[{"id":"p/known","pricing":{"prompt":"0.5","completion":"0.5"}},{"id":"p/model","pricing":{"prompt":"0.000001","completion":"0.000002"}}]}"#
         let rows = try PublicPrices.parse(Data(json.utf8), source:.openRouter, effectiveFrom:stamp)
         let preview = try updates.preview(rows)
-        #expect(preview.changes.map(\.id) == ["p/model"] && preview.protectedCount == 1)
+        #expect(preview.changes.map(\.id) == ["p/known", "p/model"] && preview.protectedCount == 1)
+        #expect(try updates.preview(rows, uncoveredOnly: true).changes.map(\.id) == ["p/model"])
         #expect(updates.candidates(model:"model", provider:"p").isEmpty)
         #expect(!FileManager.default.fileExists(atPath:url.path))
         try updates.apply(preview)

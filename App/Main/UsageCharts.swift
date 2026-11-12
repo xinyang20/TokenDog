@@ -3,8 +3,14 @@ import SwiftUI
 import TokenDogCore
 
 struct ActivityWall: View {
+    @ObservedObject var moneyDisplay = MoneyDisplay.shared
     let data: [Date: LedgerTotals]
     let dollars: Bool
+    var threeD = false
+    var service: TokenDogService?
+    var filter = LedgerFilter()
+    var revision = 0
+    @State private var hoverCache: [Date: [LedgerGroup]] = [:]
     let selected: Date?
     let choose: (Date) -> Void
     @State private var hover: Date?
@@ -14,7 +20,7 @@ struct ActivityWall: View {
     private func amount(_ row: LedgerTotals?) -> Double? {
         guard let row else { return nil }
         return dollars
-            ? (row.usdEvents > 0 ? row.usd : nil) : (row.known > 0 ? Double(row.tokens) : nil)
+            ? row.comparableAmount : (row.known > 0 ? Double(row.tokens) : nil)
     }
     private func color(_ level: Int) -> Color {
         if level == 0 { return Theme.layer }
@@ -32,6 +38,10 @@ struct ActivityWall: View {
             positives.isEmpty ? nil : positives[(positives.count - 1) * index / 5]
         }
         VStack(alignment: .leading, spacing: 8) {
+            if threeD {
+                let levels = data.compactMapValues { row in amount(row).map { value in value > 0 ? 1 + cutoffs.filter { value > $0 }.count : 0 } }
+                ActivityWall3D(dates: dates, leading: leading, levels: levels, data: data, selected: selected, hover: $hover, choose: choose, color: color)
+            } else {
             HStack(alignment: .top, spacing: 6) {
                 VStack(alignment: .leading, spacing: 0) {
                     Color.clear.frame(height: monthHeader)
@@ -96,11 +106,13 @@ struct ActivityWall: View {
                 .frame(height: monthHeader + pitch * 7)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
             }
+            }
             HStack {
                 if let hover {
                     Text(
                         "\(hover.formatted(date: .abbreviated,time: .omitted)) · \(data[hover]?.tokenText ?? "无观测") token · \(data[hover]?.costText ?? "—")"
                     )
+                    if dollars, let t = data[hover] { Text("覆盖 " + t.coverage) }
                 } else {
                     Text("空心表示没有观测，斜线表示指标缺失")
                 }
@@ -111,7 +123,29 @@ struct ActivityWall: View {
                 }
                 Text("多")
             }.font(Theme.small).foregroundStyle(Theme.muted)
+            if let hover, let models = hoverCache[hover] { Text(breakdown(models)).font(Theme.small) }
         }
+        .onChange(of: filter) { hoverCache = [:] }
+        .onChange(of: revision) { hoverCache = [:] }
+        .task(id: HoverRequest(date: hover, filter: filter, revision: revision, dollars: dollars)) {
+            guard let hover, let interval = calendar.dateInterval(of: .day, for: hover), let service, hoverCache[hover] == nil else { return }
+            var day = filter
+            day.interval = interval
+            guard let models = try? await service.groups(.model, filter: day), !Task.isCancelled else { return }
+            hoverCache[hover] = models
+        }
+    }
+    private func breakdown(_ models: [LedgerGroup]) -> String {
+        let ranked = models.map { ($0.displayName, dollars ? $0.totals.comparableAmount ?? 0 : Double($0.totals.tokens)) }.sorted { $0.1 > $1.1 }
+        let sum = ranked.reduce(0.0) { $0 + $1.1 }
+        let parts = Array(ranked.prefix(5)) + (ranked.count > 5 ? [("其他",ranked.dropFirst(5).reduce(0.0) { $0 + $1.1 })] : [])
+        return sum > 0 ? parts.map { $0.0 + " " + ($0.1 / sum).formatted(.percent.precision(.fractionLength(0...1))) }.joined(separator: " · ") : "暂无可拆分用量"
+    }
+    private struct HoverRequest: Equatable {
+        let date: Date?
+        let filter: LedgerFilter
+        let revision: Int
+        let dollars: Bool
     }
     private func date(at point: CGPoint, dates: [Date], leading: Int, pitch: CGFloat) -> Date? {
         let y = point.y - monthHeader
@@ -125,6 +159,7 @@ struct ActivityWall: View {
 }
 
 struct StackedTrend: View {
+    @ObservedObject var moneyDisplay = MoneyDisplay.shared
     let points: [LedgerSeriesPoint]
     let periods: [DateInterval]
     let bucket: Bucket
@@ -140,7 +175,7 @@ struct StackedTrend: View {
 
     private func value(_ item: LedgerSeriesPoint) -> Double? {
         dollars
-            ? (item.totals.usdEvents > 0 ? item.totals.usd : nil)
+            ? item.totals.comparableAmount
             : (item.totals.known > 0 ? Double(item.totals.tokens) : nil)
     }
 
@@ -196,7 +231,7 @@ struct StackedTrend: View {
                     AxisGridLine().foregroundStyle(Theme.border)
                     AxisValueLabel {
                         if let n = tick.as(Double.self) {
-                            Text(dollars ? ShortFormat.money(n) : ShortFormat.tokens(Int(n)))
+                            Text(dollars ? ShortFormat.money(n, currency: MoneyDisplay.shared.usesYuan ? "CNY" : "USD") : ShortFormat.tokens(Int(n)))
                         }
                     }
                 }
@@ -224,13 +259,13 @@ struct StackedTrend: View {
             .frame(height: 152)
             .overlay {
                 if !points.contains(where: { value($0) != nil }) {
-                    Text(dollars ? "此时段没有可核对的美元估值" : "此时段没有可按时间归属的记录")
+                    Text(dollars ? "此时段没有可核对的估值" : "此时段没有可按时间归属的记录")
                         .font(Theme.label).foregroundStyle(Theme.muted).allowsHitTesting(false)
                 }
             }
             if let selected {
                 let amounts = points.filter { $0.date == selected.start }.compactMap { p in
-                    value(p).map { label(p.key) + " " + (dollars ? ShortFormat.money($0) : ShortFormat.tokens(Int($0))) }
+                    value(p).map { label(p.key) + " " + (dollars ? ShortFormat.money($0, currency: MoneyDisplay.shared.usesYuan ? "CNY" : "USD") : ShortFormat.tokens(Int($0))) }
                 }
                 Text(tick(selected.start) + "  ·  " + (amounts.isEmpty ? "无可用观测" : amounts.joined(separator: "   ·   ")))
                     .lineLimit(2).font(Theme.small).foregroundStyle(Theme.muted)

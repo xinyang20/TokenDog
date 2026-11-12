@@ -5,6 +5,43 @@ import XCTest
 @testable import TokenDog
 
 @MainActor final class ActivityWallTests: XCTestCase {
+    func testTopFaceHitAndRotationFrameTime() throws {
+        let dates = (0..<365).map { Date(timeIntervalSince1970: Double($0) * 86400) }
+        let observed = Set(dates)
+        let levels = Dictionary(uniqueKeysWithValues: dates.enumerated().map { ($1, $0 % 6) })
+        var times = [Double]()
+        for frame in 0..<60 {
+            let start = CACurrentMediaTime()
+            let columns = WallProjection.columns(dates: dates, leading: 2, levels: levels, observed: observed,
+                size: CGSize(width: 900, height: 175), angle: -0.2 + Double(frame) * 0.01, pitch: 0.55, zoom: 1)
+            let front = try XCTUnwrap(columns.last)
+            XCTAssertEqual(WallProjection.hit(front.center, columns: columns), front.id)
+            times.append((CACurrentMediaTime() - start) * 1000)
+        }
+        print("R4 · 365 个柱投影及命中首帧 \(times[0]) ms，旋转中位数 \(times.sorted()[30]) ms")
+    }
+
+    func testRenderedRotationFrames() throws {
+        let dates = (0..<365).map { Date(timeIntervalSince1970: Double($0) * 86400) }
+        let observed = Set(dates)
+        let levels = Dictionary(uniqueKeysWithValues: dates.enumerated().map { ($1, $0 % 6) })
+        let size = CGSize(width: 900, height: 175)
+        var times = [Double]()
+        for frame in 0..<24 {
+            let start = CACurrentMediaTime()
+            let columns = WallProjection.columns(dates: dates, leading: 2, levels: levels, observed: observed,
+                size: size, angle: -0.22 + Double(frame) * 0.01, pitch: 0.55, zoom: 1)
+            let view = WallFaces(columns: columns, highlighted: [], color: { .blue.opacity(Double($0 + 1) / 6) })
+                .frame(width: size.width, height: size.height)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let image = try XCTUnwrap(renderer.cgImage)
+            XCTAssertEqual(image.width, 1800)
+            times.append((CACurrentMediaTime() - start) * 1000)
+        }
+        print("R4 · Canvas 365 天 2× 实际绘制，首帧 \(times[0]) ms，连续视角中位数 \(times.sorted()[12]) ms")
+    }
+
     func testResizingKeepsTheRenderedDaySquareAndSelectable() async throws {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: .now)

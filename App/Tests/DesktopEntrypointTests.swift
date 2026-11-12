@@ -47,6 +47,13 @@ import XCTest
         NSApp.windows.contains { $0.isVisible && $0.identifier?.rawValue == "TokenDog.Island" }
     }
 
+    private func waitForMenuBar(_ inserted: Bool) async throws {
+        for _ in 0..<40 {
+            if menuBarActive == inserted { return }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
     private func scrollingPane(in view: NSView) -> NSScrollView? {
         if let scroll = view as? NSScrollView, let document = scroll.documentView,
            document.frame.height > scroll.contentView.bounds.height + 1 {
@@ -131,6 +138,7 @@ import XCTest
         XCTAssertFalse(menuBarActive)
         XCTAssertFalse(islandActive)
         try await clickLabel("菜单栏入口", in: settings)
+        try await waitForMenuBar(true)
         XCTAssertTrue(menuBarActive, "菜单栏图标应实际出现")
         XCTAssertEqual(MenuBarConfiguration.load(from: DemoMode.defaults), edited)
         XCTAssertFalse(islandActive)
@@ -138,6 +146,7 @@ import XCTest
         XCTAssertTrue(menuBarActive)
         XCTAssertTrue(islandActive, "灵动岛面板应实际出现")
         try await clickLabel("菜单栏入口", in: settings)
+        try await waitForMenuBar(false)
         XCTAssertFalse(menuBarActive, "关闭菜单栏后系统状态项应移除")
         XCTAssertEqual(MenuBarConfiguration.load(from: DemoMode.defaults), edited, "关闭入口应保留图标、排列和两个指标位")
         XCTAssertTrue(islandActive)

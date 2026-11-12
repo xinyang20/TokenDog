@@ -1,8 +1,7 @@
 import SwiftUI
 import TokenDogCore
 
-enum WindowTimeFilter: String, CaseIterable {
-    case all = "全部"
+enum WindowTimeFilter: String {
     case current = "当前"
     case history = "历史"
     case undated = "待核实"
@@ -21,202 +20,6 @@ enum WindowTimeFilter: String, CaseIterable {
 func windowDate(_ date: Date?) -> String {
     guard let date else { return "未知" }
     return date.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits).hour().minute())
-}
-
-struct SubscriptionWindowsView: View {
-    @ObservedObject var center: QuotaCenter
-    let service: TokenDogService?
-    let codexRoot: URL?
-    var ledgerRevision = 0
-    var initialPlan: SubscriptionPlan?
-    var close: (() -> Void)?
-    @State private var reload = 0
-    @State private var recording = false
-    @State private var loading = false
-    @State private var codexError: String?
-    var body: some View {
-        SubscriptionWindowLedgerView(
-            history: center.windowHistory, historyError: center.historyError ?? codexError,
-            loading: center.demoState == .loading || ((loading || center.historyLoading) && center.windowHistory.isEmpty),
-            service: service, isLatest: center.isCurrentObservation, confirmsCurrent: center.confirmsCurrentWindow,
-            revision: ledgerRevision + reload, refresh: { reload += 1 }, record: { recording = true }, initialPlan: initialPlan, close: close
-        )
-        .task(id: HistoryRequest(root: codexRoot, revision: ledgerRevision + reload)) {
-            center.activateCodexRoot(codexRoot)
-            center.loadWindowHistory()
-            codexError = nil
-            guard let codexRoot, let service else {
-                loading = false
-                return
-            }
-            loading = true
-            defer { if !Task.isCancelled { loading = false } }
-            do {
-                let samples = try await service.codexQuotaHistory(sourceRoot: codexRoot)
-                if !Task.isCancelled { center.includeCodexHistory(samples, sourceRoot: codexRoot) }
-            } catch {
-                if !Task.isCancelled { codexError = "Codex 窗口历史暂时不可读。请检查本地账本后重新载入。" }
-            }
-        }
-        .sheet(isPresented: $recording) { OfficialWindowEntry(center: center, plan: initialPlan) }
-    }
-    private struct HistoryRequest: Equatable {
-        let root: URL?
-        let revision: Int
-    }
-}
-
-struct SubscriptionWindowLedgerView: View {
-    let history: [SubscriptionWindowRecord]
-    let historyError: String?
-    let loading: Bool
-    let service: TokenDogService?
-    var isLatest: (SubscriptionWindowRecord) -> Bool = { _ in true }
-    var confirmsCurrent: (SubscriptionWindowRecord) -> Bool = { _ in false }
-    var revision = 0
-    var refresh: (() -> Void)?
-    var record: (() -> Void)?
-    var initialPlan: SubscriptionPlan?
-    var close: (() -> Void)?
-    @Environment(\.dismiss) private var dismiss
-    @State private var plan: SubscriptionPlan?
-    @State private var cycle: SubscriptionCycle?
-    @State private var time = WindowTimeFilter.all
-    @State private var historyLimit = 8
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                PageHeading(title: "订阅窗口", subtitle: "额度取自服务读数。API 等价值只统计同期本地用量，具体额度池扣款未确认。")
-                Spacer()
-                if let record { Button("录入窗口", action: record) }
-                if let refresh { Button(action: refresh) { Image(systemName: "arrow.clockwise") }.help("重新读取本地账本") }
-                Button(close == nil ? "完成" : "返回额度") { if let close { close() } else { dismiss() } }
-            }.padding(20)
-            Divider()
-            HStack {
-                Picker("订阅", selection: $plan) {
-                    Text("全部订阅").tag(Optional<SubscriptionPlan>.none)
-                    ForEach(SubscriptionPlan.allCases.filter { p in p == plan || history.contains { $0.plan == p } }, id: \.self) {
-                        Text($0.windowTitle).tag(Optional($0))
-                    }
-                }.fixedSize()
-                Picker("周期", selection: $cycle) {
-                    Text("全部周期").tag(Optional<SubscriptionCycle>.none)
-                    ForEach(SubscriptionCycle.allCases, id: \.self) { Text($0.windowTitle).tag(Optional($0)) }
-                }.fixedSize()
-                Spacer()
-                SegmentStrip(options: WindowTimeFilter.allCases, value: $time) { $0.rawValue }
-            }.padding(.horizontal, 20).padding(.vertical, 10)
-            Divider()
-            if let historyError {
-                Label(historyError, systemImage: "exclamationmark.triangle")
-                    .font(Theme.small).foregroundStyle(Theme.warning).padding(.horizontal)
-            }
-            if loading {
-                ProgressView("正在读取窗口…").frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                TimelineView(.periodic(from: .now, by: 60)) { clock in
-                    report(at: max(clock.date, .now))
-                }
-            }
-        }.background(Theme.background).foregroundStyle(Theme.ink).tint(Theme.accent)
-            .frame(minWidth: close == nil ? 800 : nil, minHeight: 470)
-            .onAppear { plan = initialPlan }
-            .onChange(of: plan) { historyLimit = 8 }
-            .onChange(of: cycle) { historyLimit = 8 }
-            .onChange(of: time) { historyLimit = 8 }
-    }
-
-    @ViewBuilder private func report(at now: Date) -> some View {
-        let windows = Self.presentationRows(history).filter {
-            (plan == nil || $0.plan == plan) && (cycle == nil || $0.displayCycle == cycle)
-        }
-        let groups = Dictionary(grouping: windows) { timeFilter($0, at: now) }
-        let sections = [WindowTimeFilter.current, .history, .undated].filter {
-            (time == .all || $0 == time) && groups[$0]?.isEmpty == false
-        }
-        if sections.isEmpty {
-            ContentUnavailableView {
-                Label(history.isEmpty ? "尚无订阅窗口" : "没有符合条件的窗口", systemImage: "calendar")
-            } description: {
-                Text(history.isEmpty ? "读取服务额度或录入官网显示的窗口后即可查看。" : "可以切换订阅、周期或时间范围。")
-            } actions: {
-                if !history.isEmpty { Button("清除筛选") { plan = nil; cycle = nil; time = .all } }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            let scopes = accountLabels()
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
-                    ForEach(sections, id: \.self) { section in
-                        let rows = groups[section] ?? []
-                        let limit = section == .history ? historyLimit : rows.count
-                        Section {
-                            let byPlan = Dictionary(grouping: rows.prefix(limit), by: \.plan)
-                            ForEach(SubscriptionPlan.allCases.filter { byPlan[$0] != nil }, id: \.self) { plan in
-                                Section {
-                                    ForEach(byPlan[plan] ?? []) { row in
-                                        WindowSummaryRow(row: row, account: scopes[row.plan]?[row.scope],
-                                                         service: service, revision: revision)
-                                    }
-                                } header: {
-                                    HStack(spacing: 6) {
-                                        ProviderTile(key: plan.tileKey)
-                                        Text(plan.windowTitle).font(Theme.heading)
-                                    }.padding(.top, 3)
-                                }
-                                .id(section.rawValue + "-" + plan.rawValue)
-                            }
-                            if rows.count > limit {
-                                Button("更多过去窗口（还有 \(rows.count - limit) 个）") { historyLimit += 8 }
-                            }
-                        } header: {
-                            Text(section == .current ? "当前窗口" : section == .history ? "过去窗口" : "周期待确认")
-                                .font(Theme.heading).padding(.top, 8)
-                        }
-                    }
-                }.padding(.horizontal, 20).padding(.bottom, 16)
-            }
-        }
-    }
-
-    /// Each unidentified Codex RPC reading is archived separately. Present the last reading for
-    /// a period, without merging balances or borrowing account data from another reading.
-    static func presentationRows(_ records: [SubscriptionWindowRecord]) -> [SubscriptionWindowRecord] {
-        struct Period: Hashable {
-            let scope: String, key: String
-            let plan: SubscriptionPlan, pool: SubscriptionPool, cycle: SubscriptionCycle
-            let end: Date?
-        }
-        var seen = Set<Period>()
-        let latest = records.sorted { ($0.latest.observedAt, $0.id) > ($1.latest.observedAt, $1.id) }
-        return latest.filter { row in
-            guard !row.isOutsideWindow, !row.isSupersededForecast else { return false }
-            return seen.insert(Period(scope: row.scope, key: row.windowKey, plan: row.plan, pool: row.pool,
-                                      cycle: row.displayCycle, end: row.end)).inserted
-        }.sorted { ($0.end ?? $0.latest.observedAt, $0.id) > ($1.end ?? $1.latest.observedAt, $1.id) }
-    }
-
-    func timeFilter(_ row: SubscriptionWindowRecord, at now: Date) -> WindowTimeFilter {
-        let category = WindowTimeFilter.classify(row, now: now)
-        if row.isSupersededForecast || row.isOutsideWindow { return category }
-        guard isLatest(row), category != .history else { return .history }
-        if confirmsCurrent(row), (row.start ?? .distantPast) <= now { return .current }
-        return category
-    }
-
-    private func accountLabels() -> [SubscriptionPlan: [String: String]] {
-        Dictionary(grouping: history, by: \.plan).mapValues { rows in
-            let scopes = Set(rows.map(\.scope)).sorted()
-            guard scopes.count > 1 else { return [:] }
-            return Dictionary(uniqueKeysWithValues: scopes.enumerated().map { index, scope in
-                if scope.hasPrefix("local-unverified:") { return (scope, "本地来源") }
-                if scope.hasPrefix("rpc-unverified:") { return (scope, "账户接口") }
-                return (scope, "连接 \(index + 1)")
-            })
-        }
-    }
-
 }
 
 extension SubscriptionPlan {
@@ -259,5 +62,136 @@ extension SubscriptionCycle {
         case .reported: "其他已报告周期"
         case .unknown: "未知周期"
         }
+    }
+}
+
+private extension SubscriptionWindowSample {
+    var pickerID: String { pool.rawValue + "/" + windowKey }
+}
+
+struct ScopedWindowUsage: View {
+    @ObservedObject private var moneyDisplay = MoneyDisplay.shared
+    let plan: SubscriptionPlan
+    let scope: String
+    let samples: [SubscriptionWindowSample]
+    let history: [SubscriptionWindowRecord]
+    let service: TokenDogService?
+    let cache: WindowUsageCache
+    let revision: Int
+    let reload: Int
+    let detail: Bool
+    let open: () -> Void
+    @AppStorage private var saved: String
+    @State private var limit = 12
+    @State private var amounts: [DateInterval: SubscriptionWindowUsage] = [:]
+    @State private var error = false
+
+    init(plan: SubscriptionPlan, scope: String, samples: [SubscriptionWindowSample], history: [SubscriptionWindowRecord],
+         service: TokenDogService?, cache: WindowUsageCache, revision: Int, reload: Int, detail: Bool, open: @escaping () -> Void) {
+        self.plan = plan
+        self.scope = scope
+        self.samples = samples
+        self.history = history
+        self.service = service
+        self.cache = cache
+        self.revision = revision
+        self.reload = reload
+        self.detail = detail
+        self.open = open
+        _saved = AppStorage(wrappedValue: "", "quota.window." + plan.rawValue + "." + scope, store: DemoMode.defaults)
+    }
+
+    private struct Request: Equatable {
+        let keys: [WindowUsageCache.Key]
+        let revision: Int
+        let reload: Int
+        let service: ObjectIdentifier?
+    }
+    var body: some View {
+        let options = samples.filter { $0.cycle != .unknown && $0.pool != .prepaid }
+        if let option = options.first(where: { $0.pickerID == saved }) ?? options.first(where: { $0.cycle == .weekly }) ?? options.first {
+            let rows = history.filter { $0.plan == plan && $0.pool == option.pool && $0.scope == scope && $0.windowKey == option.windowKey && ($0.cycle == option.cycle || $0.latest.durationMinutes == option.durationMinutes && option.durationMinutes != nil) && !$0.isSupersededForecast && !$0.isOutsideWindow }
+                .sorted { $0.latest.observedAt > $1.latest.observedAt }
+            let now = Date.now
+            let current = rows.first { WindowTimeFilter.classify($0, now: now) == .current || ($0.end == nil && $0.latest.observedAt == option.observedAt) }
+            let past = rows.filter { WindowTimeFilter.classify($0, now: now) == .history }
+            let visible = (current.map { [$0] } ?? []) + past.prefix(detail ? max(0,limit - (current == nil ? 0 : 1)) : 1)
+            let keys = visible.compactMap { row in row.interval.map { WindowUsageCache.Key(plan: plan, pool: option.pool, interval: $0) } }
+            VStack(alignment: .leading, spacing: 6) {
+                if options.count > 1 {
+                    let picker = Picker("窗口类型", selection: Binding(get: { option.pickerID }, set: { saved = $0; limit = 12 })) {
+                        ForEach(options, id: \.pickerID) { item in Text(item.label).tag(item.pickerID) }
+                    }.labelsHidden().pickerStyle(.segmented)
+                    ViewThatFits(in: .horizontal) {
+                        picker.fixedSize()
+                        ScrollView(.horizontal) { picker.fixedSize() }.scrollIndicators(.automatic)
+                    }
+                }
+                if detail {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            ForEach(visible) { row in
+                                WindowSummaryRow(row: row, account: current?.id == row.id ? "本窗口" : "历史窗口",
+                                                 usage: row.interval.flatMap { amounts[$0] }, failed: error)
+                            }
+                            if rows.count > visible.count && past.count > visible.filter({ $0.end ?? .distantFuture <= now }).count {
+                                Button("更多") { limit += 12 }
+                            }
+                        }
+                    }
+                } else {
+                    if [.chatGPT,.devin,.cursorLegacy,.xSubscription,.factory].contains(plan) {
+                        Text("同期本地用量").font(Theme.small).foregroundStyle(Theme.muted).help("本地记录尚未确认实际扣款去向。")
+                    }
+                    compact(current, label: "本窗口")
+                    compact(past.first, label: "上一窗口")
+                    Button("详情", action: open).buttonStyle(.link)
+                }
+                if error { Text("同期用量读取失败").foregroundStyle(Theme.warning) }
+            }
+            .task(id: Request(keys: keys, revision: revision, reload: reload, service: service.map(ObjectIdentifier.init))) {
+                amounts = [:]
+                error = false
+                guard let service else { return }
+                do { amounts = try await cache.load(keys, service: service, revision: revision, reload: reload) }
+                catch { if !Task.isCancelled { self.error = true } }
+            }
+        } else if detail {
+            ContentUnavailableView("尚无可见的周期窗口", systemImage: "calendar")
+        }
+    }
+
+    @ViewBuilder private func compact(_ row: SubscriptionWindowRecord?, label: String) -> some View {
+        if let row {
+            let usage = row.interval.flatMap { amounts[$0] }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label + " · " + windowDate(row.start) + " — " + (label == "本窗口" ? "至今" : windowDate(row.end)))
+                    .font(Theme.small).foregroundStyle(Theme.muted)
+                if let usage {
+                    let value = usage.primary
+                    if value.records == 0 { Text("本地无记录").font(Theme.label) }
+                    else {
+                        let partial = usage.incompleteHistory || row.boundarySource == .firstObservation || value.knownTokenRecords < value.records
+                        let tokenText = value.tokens.map { (partial ? "≥ " : "") + ShortFormat.tokens($0) } ?? "—"
+                        let priceFloor = (partial || usage.crossingRecords > 0) && value.pricedRecords == value.records && value.pricedRecords > 0 ? "≥ " : ""
+                        Text(tokenText + " token · " + priceFloor + value.amountLabel + (value.pricedRecords > 0 && value.pricedRecords < value.records ? " · 部分定价" : ""))
+                            .font(Theme.label).help(([value.tokens?.formatted() ?? "总量未知"] + MoneyDisplay.shared.value(value.money).notes).joined(separator: "\n"))
+                    }
+                    if row.endedEarly || row.boundarySource == .firstObservation {
+                        Text(row.endedEarly ? "提前结束" : "部分周期").font(Theme.small)
+                    }
+                } else { Text(row.interval == nil ? "窗口边界待确认" : "—").font(Theme.label) }
+            }
+        } else {
+            Text("未读到" + label).font(Theme.small).foregroundStyle(Theme.muted)
+        }
+    }
+}
+
+extension SubscriptionAmounts {
+    var amountLabel: String {
+        if !money.isEmpty { return (pricedRecords < records ? "≥ " : "") + MoneyDisplay.shared.value(money).marked }
+        let parts = [usd.map { ShortFormat.money($0) }, cny.map { ShortFormat.money($0, currency: "CNY") }].compactMap { $0 }
+        return parts.isEmpty ? "—" : (pricedRecords < records ? "≥ " : "") + parts.joined(separator: " / ")
     }
 }

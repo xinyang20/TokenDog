@@ -149,6 +149,14 @@ public struct UsageEvent: Identifiable, Codable, Equatable, Sendable {
         return Double(output) * 1000 / (durationMS - firstTokenMS)
     }
 
+    public var displayCurrency: String? { Self.displayCurrency(source: source, channel: billingChannelLabel) }
+
+    public static func displayCurrency(source: SourceKind, channel: String) -> String? {
+        if source == .zcode || channel == "DeepSeek API" { return "CNY" }
+        if channel == "OpenCode Go" || [.codex,.cursor,.devinCLI,.devinDesktop,.droid,.openCode].contains(source) { return "USD" }
+        return nil
+    }
+
     /// Billing attribution uses the recorded route, never the served model's name.
     public var billingChannelLabel: String {
         switch (source, provider?.lowercased()) {

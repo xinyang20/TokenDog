@@ -26,7 +26,9 @@ public struct SubscriptionAmounts: Equatable, Sendable {
   }
   public var usd: Double?
   public var cny: Double?
+  public var money: [MoneyBucket] = []
   public var factoryCredits: Double?
+  public var input: Int?, output: Int?, cacheRead: Int?, cacheWrite: Int?, reasoning: Int?
   public var pricedTokens = 0
   public var pricedRecords = 0
   public var priceCoverage: Double? {
@@ -35,16 +37,42 @@ public struct SubscriptionAmounts: Equatable, Sendable {
   }
 
   public init() {}
+
+  mutating func add(_ other: Self) {
+    func add<T: AdditiveArithmetic>(_ lhs: T?, _ rhs: T?) -> T? {
+      lhs == nil && rhs == nil ? nil : (lhs ?? .zero) + (rhs ?? .zero)
+    }
+    money += other.money
+    records += other.records
+    knownTokenRecords += other.knownTokenRecords
+    tokens = add(tokens, other.tokens)
+    knownRequests += other.knownRequests
+    unknownRequestRecords += other.unknownRequestRecords
+    pricedRecords += other.pricedRecords
+    pricedTokens += other.pricedTokens
+    usd = add(usd, other.usd)
+    cny = add(cny, other.cny)
+    factoryCredits = add(factoryCredits, other.factoryCredits)
+    input = add(input, other.input)
+    output = add(output, other.output)
+    cacheRead = add(cacheRead, other.cacheRead)
+    cacheWrite = add(cacheWrite, other.cacheWrite)
+    reasoning = add(reasoning, other.reasoning)
+  }
 }
 
 public struct SubscriptionWindowUsage: Sendable {
   public let plan: SubscriptionPlan
   public let pool: SubscriptionPool
   public let interval: DateInterval
-  public let confirmed: SubscriptionAmounts
-  public let unattributed: SubscriptionAmounts
+  public internal(set) var confirmed: SubscriptionAmounts
+  public internal(set) var unattributed: SubscriptionAmounts
   /// Relevant local observations without a timestamp, excluded from both amounts.
   public let untimedRecords: Int
+  public var crossingRecords = 0
+  public var incompleteHistory = false
+  public var models: [String: SubscriptionAmounts] = [:]
+  public var tools: [String: SubscriptionAmounts] = [:]
   public let note: String
 
   public init(
@@ -61,6 +89,10 @@ public struct SubscriptionWindowUsage: Sendable {
     self.note = note
   }
 
+  public var primary: SubscriptionAmounts {
+    [.chatGPT, .devin, .cursorLegacy, .xSubscription, .factory].contains(plan) ? unattributed : confirmed
+  }
+
   public var status: SubscriptionUsageStatus {
     guard confirmed.records > 0 else {
       return unattributed.records > 0 ? .unattributable : .noObservations
@@ -75,9 +107,13 @@ extension TokenDogService {
   public nonisolated func subscriptionUsage(
     plan: SubscriptionPlan, pool: SubscriptionPool = .plan, interval: DateInterval
   ) async throws -> SubscriptionWindowUsage {
-    try await queryWorker.perform {
-      try $0.subscriptionUsage(plan: plan, pool: pool, interval: interval)
-    }
+    try await queryWorker.perform { try $0.subscriptionUsage(plan: plan, pool: pool, interval: interval) }
+  }
+
+  public nonisolated func subscriptionUsage(
+    plan: SubscriptionPlan, pool: SubscriptionPool, intervals: [DateInterval]
+  ) async throws -> [SubscriptionWindowUsage] {
+    try await queryWorker.perform { try $0.subscriptionUsage(plan: plan, pool: pool, intervals: intervals) }
   }
 }
 
@@ -85,65 +121,101 @@ extension UsageLedger {
   public func subscriptionUsage(
     plan: SubscriptionPlan, pool: SubscriptionPool = .plan, interval: DateInterval
   ) throws -> SubscriptionWindowUsage {
+    try subscriptionUsage(plan: plan, pool: pool, intervals: [interval])[0]
+  }
+
+  public func subscriptionUsage(plan: SubscriptionPlan, pool: SubscriptionPool,
+                                intervals: [DateInterval]) throws -> [SubscriptionWindowUsage] {
+    guard !intervals.isEmpty else { return [] }
     let rule = try SubscriptionAttribution(plan: plan, pool: pool)
-    let start = interval.start.timeIntervalSince1970
-    let end = interval.end.timeIntervalSince1970
-    guard let lo = Int(exactly: floor(start / 3600) * 3600),
-      let hi = Int(exactly: floor(end / 3600) * 3600)
-    else { throw ImportError.incompatibleFormat }
-
+    let payload = try JSONEncoder().encode(intervals.map { interval in
+      let lo = interval.start.timeIntervalSince1970
+      let hi = interval.end.timeIntervalSince1970
+      return [lo, hi, floor(lo / 3600) * 3600, floor(hi / 3600) * 3600]
+    })
+    let bounds = "WITH bounds AS (SELECT key AS idx,value->>0 AS lo,value->>1 AS hi,value->>2 AS first_hour,value->>3 AS last_hour FROM json_each(?)) "
     return try read {
-      let rows = try readDB.statement(
-        """
-        SELECT (\(rule.confirmed)) AS attributed,count(*),count(total),sum(total),
-               sum(\(SubscriptionAttribution.requestMeter)),
-               sum(CASE WHEN currency='USD' THEN amount END),
-               sum(CASE WHEN currency='CNY' THEN amount END),
-               sum(CASE WHEN amount IS NOT NULL THEN total END),count(amount),sum(factory_credits)
-        FROM event_facts INDEXED BY facts_by_hour
-        WHERE hour BETWEEN ? AND ? AND event_time>=? AND event_time<? AND (source<>\'droid\' OR observation_start>=?3) AND (\(rule.eligible))
-        GROUP BY attributed
-        """, [.integer(lo), .integer(hi), .real(start), .real(end)])
-      var confirmed = SubscriptionAmounts()
-      var unattributed = SubscriptionAmounts()
-      while try rows.next() {
-        var amounts = SubscriptionAmounts()
-        amounts.records = rows.integer(1) ?? 0
-        amounts.knownTokenRecords = rows.integer(2) ?? 0
-        amounts.tokens = rows.integer(3)
-        amounts.knownRequests = rows.integer(4) ?? 0
-        amounts.unknownRequestRecords = amounts.records - amounts.knownRequests
-        amounts.usd = rows.real(5)
-        amounts.cny = rows.real(6)
-        amounts.pricedTokens = rows.integer(7) ?? 0
-        amounts.pricedRecords = rows.integer(8) ?? 0
-        amounts.factoryCredits = rows.real(9)
-        if rows.integer(0) == 1 { confirmed = amounts } else { unattributed = amounts }
-      }
-
-      let undated = try readDB.statement(
-        "SELECT count(*) FROM event_facts INDEXED BY facts_by_hour WHERE hour=? AND (\(rule.eligible))",
-        [.integer(LedgerProjection.unknownHour)])
+      let bindings: [SQLiteValue] = [.text(String(decoding: payload, as: UTF8.self))]
+      let first = try readDB.statement("SELECT min(first_at) FROM hourly WHERE (\(rule.eligible))")
+      _ = try first.next()
+      let firstTime = first.real(0)
+      let undated = try readDB.statement("SELECT count(*) FROM event_facts INDEXED BY facts_by_hour WHERE hour=? AND (\(rule.eligible))",
+                                        [.integer(LedgerProjection.unknownHour)])
       _ = try undated.next()
-      var omitted = undated.integer(0) ?? 0
-      if plan == .factory {
-        let crossing = try readDB.statement("""
-          SELECT count(*) FROM event_facts WHERE (\(rule.eligible)) AND event_time>=?1 AND observation_start<?2
-            AND (observation_start<?1 OR event_time>=?2)
-          """, [.real(start), .real(end)])
-        if try crossing.next() { omitted += crossing.integer(0) ?? 0 }
+      let omitted = undated.integer(0) ?? 0
+      var results = intervals.map { interval in
+        var usage = SubscriptionWindowUsage(plan: plan, pool: pool, interval: interval, confirmed: .init(),
+                                            unattributed: .init(), untimedRecords: omitted, note: rule.note)
+        usage.incompleteHistory = firstTime.map { interval.start.timeIntervalSince1970 < $0 } ?? true
+        return usage
       }
-      return SubscriptionWindowUsage(
-        plan: plan, pool: pool, interval: interval,
-        confirmed: confirmed, unattributed: unattributed, untimedRecords: omitted,
-        note: rule.note)
+      // Whole UTC hours are materialized in the ledger. The two partial edges and
+      // Factory's bounded observations must still be tested against exact dates.
+      let metrics = LedgerProjection.metrics
+      let dimensions = "idx,(\(rule.confirmed)) AS attributed,source,model_key,channel,price_tier,"
+      var inputs = [String]()
+      if plan != .factory {
+        inputs.append("SELECT " + dimensions + metrics.map(\.0).joined(separator: ",") +
+            ",first_at FROM bounds CROSS JOIN hourly INDEXED BY hourly_time WHERE hour>=lo AND hour+3600<=hi AND hour<hi AND (\(rule.eligible))")
+      }
+      let factValues = metrics.map { "coalesce(" + $0.1 + ",0) AS " + $0.0 }.joined(separator: ",")
+      let exact = plan == .factory ? "observation_start>=lo" : "(hour<lo OR hour+3600>hi)"
+      if plan == .factory {
+        inputs.append("SELECT " + dimensions + factValues + ",event_time AS first_at FROM bounds CROSS JOIN event_facts INDEXED BY droid_facts_time WHERE source='droid' AND event_time>=lo AND event_time<hi AND " + exact + " AND (\(rule.eligible))")
+      } else {
+        inputs.append("SELECT " + dimensions + factValues + ",event_time AS first_at FROM bounds CROSS JOIN event_facts INDEXED BY facts_by_hour WHERE hour IN (first_hour,last_hour) AND event_time>=lo AND event_time<hi AND " + exact + " AND (\(rule.eligible))")
+      }
+      let rows = try readDB.statement(bounds + """
+        SELECT idx,attributed,source,model_key,sum(events),sum(known),CASE WHEN sum(known)>0 THEN sum(tokens) END,
+          sum(requests),CASE WHEN sum(usd_events)>0 THEN sum(usd) END,CASE WHEN sum(cny_events)>0 THEN sum(cny) END,
+          sum(priced_tokens),sum(priced_events),CASE WHEN sum(fsc_count)>0 THEN sum(fsc_sum) END,
+          CASE WHEN sum(input_known)>0 THEN sum(input_tokens) END,CASE WHEN sum(output_known)>0 THEN sum(output_tokens) END,
+          CASE WHEN sum(reads_known)>0 THEN sum(reads) END,CASE WHEN sum(writes_known)>0 THEN sum(writes) END,
+          CASE WHEN sum(reasoning_known)>0 THEN sum(reasoning_tokens) END,
+          monthly_amounts(strftime('%Y-%m',first_at,'unixepoch','localtime'),source,channel,price_tier,usd,cny,usd_events,cny_events,priced_tokens)
+        FROM (\(inputs.joined(separator: " UNION ALL "))) GROUP BY idx,attributed,source,model_key
+        """, bindings)
+      while try rows.next() {
+        guard let i = rows.integer(0), let tool = rows.text(2), let model = rows.text(3) else { continue }
+        var amounts = SubscriptionAmounts()
+        amounts.records = rows.integer(4) ?? 0
+        amounts.knownTokenRecords = rows.integer(5) ?? 0
+        amounts.tokens = rows.integer(6)
+        amounts.knownRequests = rows.integer(7) ?? 0
+        amounts.unknownRequestRecords = amounts.records - amounts.knownRequests
+        amounts.usd = rows.real(8)
+        amounts.cny = rows.real(9)
+        amounts.pricedTokens = rows.integer(10) ?? 0
+        amounts.pricedRecords = rows.integer(11) ?? 0
+        amounts.factoryCredits = rows.real(12)
+        amounts.input = rows.integer(13)
+        amounts.output = rows.integer(14)
+        amounts.cacheRead = rows.integer(15)
+        amounts.cacheWrite = rows.integer(16)
+        amounts.reasoning = rows.integer(17)
+        if let json = rows.text(18) { amounts.money = try JSONDecoder().decode([MoneyBucket].self, from: Data(json.utf8)) }
+        if rows.integer(1) == 1 { results[i].confirmed.add(amounts) } else { results[i].unattributed.add(amounts) }
+        results[i].models[model, default: .init()].add(amounts)
+        results[i].tools[tool, default: .init()].add(amounts)
+      }
+      if plan == .factory {
+        let crossing = try readDB.statement(bounds + """
+          SELECT idx,count(*) FROM bounds CROSS JOIN event_facts
+          WHERE (\(rule.eligible)) AND event_time>=lo AND observation_start<hi AND (observation_start<lo OR event_time>=hi)
+          GROUP BY idx
+          """, bindings)
+        while try crossing.next() {
+          if let i = crossing.integer(0) { results[i].crossingRecords = crossing.integer(1) ?? 0 }
+        }
+      }
+      return results
     }
   }
 }
 
 /// Query fragments are closed over enums and static literals. Missing evidence stays in a separate group.
 /// Candidates for different pools may overlap and must never be added together.
-private struct SubscriptionAttribution {
+struct SubscriptionAttribution {
   let confirmed: String
   let eligible: String
   let note: String
@@ -231,10 +303,10 @@ private struct SubscriptionAttribution {
   static let requestMeter = """
     CASE
     WHEN source='zcode' THEN 1
-    WHEN source='dsh' AND instr(id,session_id || '|step|')=1 THEN 1
-    WHEN source='codex' AND instr(id,session_id || '|response|')=1 THEN 1
-    WHEN source='devinCLI' AND instr(id,printf('%d:%s:request:',length(CAST(session_id AS BLOB)),session_id))=1 THEN 1
-    WHEN source='cursor' AND (id GLOB 'cache:*:cmVxdWVzdD*:*' OR id GLOB 'csv:*:cmVxdWVzdD*:*') THEN 1
+    WHEN source='dsh' AND instr(event_facts.id,session_id || '|step|')=1 THEN 1
+    WHEN source='codex' AND instr(event_facts.id,session_id || '|response|')=1 THEN 1
+    WHEN source='devinCLI' AND instr(event_facts.id,printf('%d:%s:request:',length(CAST(session_id AS BLOB)),session_id))=1 THEN 1
+    WHEN source='cursor' AND (event_facts.id GLOB 'cache:*:cmVxdWVzdD*:*' OR event_facts.id GLOB 'csv:*:cmVxdWVzdD*:*') THEN 1
     ELSE 0 END
     """
 }

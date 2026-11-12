@@ -34,7 +34,7 @@ struct SessionLine: View {
             Text(session.totals.tokenText).font(Theme.label.monospacedDigit()).frame(
                 minWidth: 50, alignment: .trailing
             ).help(session.totals.tokens.formatted())
-            Text(session.totals.costText).font(Theme.small.monospacedDigit()).foregroundStyle(Theme.muted)
+            Text(session.totals.costText + " · " + session.totals.priceComposition).font(Theme.small.monospacedDigit()).foregroundStyle(Theme.muted)
                 .frame(minWidth: 55, alignment: .trailing)
         }.padding(.vertical, 7).contentShape(Rectangle())
     }
@@ -43,13 +43,13 @@ struct SessionLine: View {
 private enum SessionOrdering: String, CaseIterable {
     case recent = "最近活动"
     case tokens = "Token"
-    case cost = "美元"
+    case cost = "估值"
     case title = "标题"
     var sql: LedgerSessionSort {
         switch self {
         case .recent: .recent
         case .tokens: .tokens
-        case .cost: .cost
+        case .cost: MoneyDisplay.shared.usesYuan ? .costCNY : .cost
         case .title: .title
         }
     }
@@ -72,6 +72,7 @@ struct SessionsView: View {
     private struct Key: Equatable {
         let filter: UsageFilter
         let search: String
+        let currency: MoneyMode
         let sort: SessionOrdering
         let offset: Int
         let revision: Int
@@ -134,7 +135,7 @@ struct SessionsView: View {
             .onChange(of: search) { _, _ in page = 0 }
             .onChange(of: store.filter) { _, _ in page = 0 }
             .onChange(of: sort) { _, _ in page = 0 }
-            .task(id: Key(filter: store.filter, search: search, sort: sort, offset: page, revision: store.revision)) {
+            .task(id: Key(filter: store.filter, search: search, currency: store.moneyMode, sort: sort, offset: page, revision: store.revision)) {
                 await load()
             }
     }
@@ -194,8 +195,7 @@ private struct RequestRow: Identifiable {
     var speed: Double? { detail.event.outputRate }
     var cost: String {
         guard let cost = detail.estimate else { return "—" }
-        return ShortFormat.money(
-            NSDecimalNumber(decimal: cost.amount).doubleValue, currency: cost.currency)
+        return detail.money.marked + " · " + cost.tier
     }
 }
 
@@ -243,6 +243,12 @@ private struct SessionDetail: View {
                                 $0
                             }.joined(separator: " — ")
                         ).font(Theme.small).foregroundStyle(Theme.muted)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("API 等价值 " + s.totals.costText).font(Theme.label.monospacedDigit())
+                            if !s.totals.priceComposition.isEmpty {
+                                Text(s.totals.priceComposition).font(Theme.small).foregroundStyle(Theme.muted)
+                            }
+                        }.help(s.totals.displayMoney.notes.joined(separator: "\n"))
                         TokenComposition(totals: s.totals, showLegend: false)
                         if selected.source == .droid {
                             HStack {
@@ -319,7 +325,9 @@ private struct SessionDetail: View {
                         TableColumn("输出") { r in number(r.detail.event.output) }.width(min: 43, ideal: 72)
                         TableColumn("缓存读") { r in number(r.detail.event.cacheRead) }.width(min: 43, ideal: 72)
                         TableColumn("缓存写") { r in number(r.detail.event.cacheWrite) }.width(min: 43, ideal: 72)
-                        TableColumn("估值") { r in Text(r.cost) }.width(min: 50, ideal: 78)
+                        TableColumn("估值") { r in
+                            Text(r.cost).lineLimit(1).help(([r.detail.estimate.map { $0.sourceURL.absoluteString + " · " + windowDate($0.effectiveFrom) }].compactMap { $0 } + r.detail.money.notes).joined(separator: "\n"))
+                        }.width(min: 92, ideal: 160)
                         TableColumn("tok/s") { r in
                             Text(r.speed.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—")
                         }.width(min: 43, ideal: 60)
@@ -399,7 +407,8 @@ struct RequestInspector: View {
                 RequestMeasurementDetails(event: detail.event)
                 if let c = detail.estimate {
                     Divider()
-                    SectionHeading(title: "API 等价值", detail: ShortFormat.money(NSDecimalNumber(decimal: c.amount).doubleValue, currency: c.currency))
+                    SectionHeading(title: "API 等价值", detail: detail.money.marked + " · " + c.tier)
+                    Text(detail.money.notes.joined(separator: " · ")).font(Theme.small)
                     Text("每百万 token · " + c.currency).font(Theme.small).foregroundStyle(Theme.muted)
                     field("输入", c.inputPerMillion.formatted())
                     field("输出", c.outputPerMillion.formatted())

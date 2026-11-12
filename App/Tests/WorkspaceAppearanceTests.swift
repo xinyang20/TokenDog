@@ -109,6 +109,43 @@ extension XCTestCase {
         }
     }
 
+    func testR4CurrencyWindowsModelsAndWallAppearances() async throws {
+        let store = try await workspaceFixture()
+        let service = try XCTUnwrap(store.queryService)
+        let quotas = QuotaCenter(demoState: .ready)
+        let samples = quotas.currentWindowSamples(for: "go", scope: "demo")
+        let history = quotas.windowHistory
+        let oldMode = store.moneyMode
+        let oldWall = DemoMode.defaults.object(forKey: "wall.threeD")
+        defer { store.moneyMode = oldMode; DemoMode.defaults.set(oldWall,forKey:"wall.threeD") }
+        XCTAssertFalse(store.automaticPrices)
+        XCTAssertTrue(store.readsRates)
+        XCTAssertFalse(store.monthlyRates.isEmpty)
+        let size = CGSize(width: 1120, height: 800)
+        let session = try XCTUnwrap(store.query.dashboard?.recentSessions.first)
+        store.selectedSession = .init(source:session.metadata.source,id:session.metadata.id)
+        for mode in MoneyMode.allCases {
+            store.moneyMode = mode
+            try await capture(DashboardView(store:store),name:"r4-overview-" + mode.rawValue,size:size,dark:false)
+            try await capture(SessionsView(store:store),name:"r4-session-" + mode.rawValue,size:size,dark:false)
+        }
+        store.moneyMode = .automatic
+        for dark in [false,true] {
+            let tone = dark ? "-dark" : "-light"
+            try await capture(ModelsView(store:store),name:"r4-models" + tone,size:size,dark:dark)
+            try await capture(QuotaView(center:quotas,service:service),name:"r4-cards" + tone,size:size,dark:dark)
+            let detail = ScopedWindowUsage(plan:.openCodeGo,scope:"demo",samples:samples,history:history,
+                                           service:service,cache:.init(),revision:0,reload:0,detail:true,open:{})
+            try await capture(detail.padding(),name:"r4-windows" + tone,size:size,dark:dark)
+            try await capture(SessionsView(store:store),name:"r4-session" + tone,size:size,dark:dark)
+            for threeD in [false,true] {
+                DemoMode.defaults.set(threeD,forKey:"wall.threeD")
+                try await capture(DashboardView(store:store),name:"r4-wall-" + (threeD ? "3D" : "2D") + tone,size:size,dark:dark)
+            }
+        }
+        try await capture(PreferencesWindow(store:store,section:.prices),name:"r4-rates",size:CGSize(width:980,height:820),dark:false)
+    }
+
     private func capture<V: View>(_ view: V, name: String, size: CGSize?, dark: Bool) async throws {
         let host = NSHostingView(rootView: view.environment(\.colorScheme, dark ? .dark : .light))
         let frame = CGRect(origin: .zero, size: size ?? host.fittingSize)

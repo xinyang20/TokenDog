@@ -107,13 +107,11 @@ import XCTest
         let snap = QuotaSnapshot(observedAt: now, metrics: [QuotaMetric("本月", 42, "%", now.addingTimeInterval(86400))])
         try center.keep(snap, key: "go")
         let record = try XCTUnwrap(center.windowHistory.first)
-        let view = SubscriptionWindowLedgerView(history: [record], historyError: nil, loading: false, service: nil,
-            isLatest: center.isCurrentObservation, confirmsCurrent: center.confirmsCurrentWindow)
-        XCTAssertNil(record.interval)
-        XCTAssertEqual(view.timeFilter(record, at: now), .current)
-        XCTAssertEqual(view.timeFilter(record, at: now.addingTimeInterval(86400)), .history)
+        XCTAssertEqual(record.start, now)
+        XCTAssertTrue(center.isCurrentObservation(record))
+        XCTAssertEqual(WindowTimeFilter.classify(record, now: now.addingTimeInterval(86400)), .history)
         try center.keep(.init(observedAt: now.addingTimeInterval(10), metrics: []), key: "go")
-        XCTAssertEqual(view.timeFilter(record, at: now.addingTimeInterval(11)), .history)
+        XCTAssertFalse(center.isCurrentObservation(record))
     }
 
     func testIdenticallyNamedPoolsPreserveEachAbsoluteCap() throws {
@@ -143,6 +141,6 @@ import XCTest
         let previous = try XCTUnwrap(center.windowHistory.first { $0.plan == .chatGPT })
         center.rejectDesktop("codex", error: CodexRPCFailure.notLoggedIn)
         center.acceptCodex(codex("quarter", percent: 20, at: now.addingTimeInterval(20)))
-        XCTAssertFalse(center.windowHistory.contains { $0.scope == previous.scope })
+        XCTAssertTrue(center.windowHistory.contains { $0.scope == previous.scope && $0.observationCount == 2 })
     }
 }

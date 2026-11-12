@@ -18,6 +18,17 @@ enum DemoMode {
     static func populate(at url: URL, now: Date = .now) throws {
         let ledger = try UsageLedger(url: url)
         guard state == .ready else { return }
+        let calendar = Calendar.current
+        let demoRates = (0..<13).compactMap { index -> MonthlyRate? in
+            guard let first = calendar.dateInterval(of: .month, for: now)?.start,
+                  let date = calendar.date(byAdding: .month, value: -index, to: first),
+                  let previous = calendar.date(byAdding: .day, value: -1, to: date) else { return nil }
+            let month = ExchangeRates.month(previous)
+            return MonthlyRate(month: ExchangeRates.month(date), rate: 6.8 + Double(index % 4) / 20, days: 21,
+                               first: month + "-02", last: month + "-28", source: URL(string: "tokendog://demo/rates")!,
+                               fetched: now, backfilled: index > 0)
+        }
+        try ledger.saveRates(demoRates)
         let projects = ["TokenDog", "Atlas", "星图实验室", "设计系统", "Northwind"]
         let topics = [
             ["复核新增会话的计数", "查看本周模型费用", "给价目更新添加历史记录"],

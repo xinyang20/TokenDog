@@ -115,6 +115,15 @@ extension QuotaCenter {
         guard isVisible(key) else { return [] }
         return lines(for: key, now: now).filter { isVisible(key, line: $0.id) }
     }
+    func visibleWindowSamples(for key: String, scope: String) -> [SubscriptionWindowSample] {
+        let visible = visibleLines(for: key)
+        return currentWindowSamples(for: key, scope: scope).filter { sample in
+            sample.cycle != .unknown && sample.pool != .prepaid && visible.contains { line in
+                line.id == sample.windowKey || line.id == [sample.plan.rawValue, sample.pool.rawValue, sample.windowKey].joined(separator: "/")
+                    || (line.id.contains("/metric/") && line.label == sample.label)
+            }
+        }
+    }
     func menuVisibleLines(for key: String, now: Date) -> [QuotaDisplayLine] {
         guard isVisible(key) else { return [] }
         return displayLines(for: key, now: now, forMenu: true).filter { isVisible(key, line: $0.id) }
@@ -242,15 +251,64 @@ struct QuotaView: View {
     @State private var factoryEntry = false
     @State private var calculator: String?
     @State private var showsWindows = false
-    @State private var windowPlan: SubscriptionPlan?
+    @State private var windowKey = ""
+    @StateObject private var usageCache = WindowUsageCache()
+    @State private var reload = 0
+    @State private var historyReadError: String?
     @State private var showsVisibility = false
     @State private var showsDisconnected = false
     var body: some View {
-        if showsWindows {
-            SubscriptionWindowsView(center: center, service: service, codexRoot: codexRoot,
-                                    ledgerRevision: ledgerRevision, initialPlan: windowPlan, close: { showsWindows = false })
-        } else {
-            overview
+        Group {
+            if showsWindows {
+                VStack(alignment: .leading) {
+                    HStack {
+                        Button("返回额度") { showsWindows = false }.buttonStyle(DashboardButton())
+                        Text((planForWindow(windowKey)?.windowTitle ?? "") + " · 订阅窗口").font(Theme.title)
+                        Spacer()
+                        if ["cursor", "factory"].contains(windowKey) {
+                            Button("录入窗口") { if windowKey == "factory" { factoryEntry = true } else { cursor = true } }
+                        }
+                        Button("重新读取账本") { reload += 1 }
+                    }
+                    if let error = center.historyError ?? historyReadError { Text(error).foregroundStyle(Theme.warning) }
+                    windows(windowKey, detail: true)
+                }.padding(Theme.pagePadding).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                 .background(Theme.background).foregroundStyle(Theme.ink)
+                 .sheet(isPresented: $factoryEntry) { OfficialWindowEntry(center: center, plan: .factory) }
+                 .sheet(isPresented: $cursor) { CursorQuotaForm(center: center) }
+            } else {
+                overview
+            }
+        }
+        .task(id: HistoryRequest(root: codexRoot, revision: ledgerRevision, reload: reload)) {
+            center.activateCodexRoot(codexRoot)
+            if let codexRoot, let service {
+                do {
+                    let rows = try await service.codexQuotaHistory(sourceRoot: codexRoot)
+                    try Task.checkCancellation()
+                    center.includeCodexHistory(rows, sourceRoot: codexRoot)
+                    historyReadError = nil
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    historyReadError = "Codex 本地窗口历史读取失败"
+                }
+            }
+            center.loadWindowHistory()
+        }
+    }
+
+    private struct HistoryRequest: Equatable {
+        let root: URL?
+        let revision: Int
+        let reload: Int
+    }
+
+    @ViewBuilder private func windows(_ key: String, detail: Bool) -> some View {
+        if let plan = planForWindow(key), let scope = center.menuQuotaScope(for: key) {
+            let options = center.visibleWindowSamples(for: key, scope: scope)
+            ScopedWindowUsage(plan: plan, scope: scope, samples: options, history: center.windowHistory,
+                              service: service, cache: usageCache, revision: ledgerRevision, reload: reload,
+                              detail: detail, open: { windowKey = key; showsWindows = true })
         }
     }
 
@@ -259,7 +317,6 @@ struct QuotaView: View {
             VStack(alignment: .leading, spacing: Theme.spacing) {
                 HStack { PageHeading(title: "额度", subtitle: "按账户的服务窗口查看\(NumberDisplay.shared.quotaLabel)、余额和下次重置时间。"); Spacer()
                     Button { showsVisibility = true } label: { Label("管理显示", systemImage: "slider.horizontal.3") }
-                    Button { windowPlan = nil; showsWindows = true } label: { Label("窗口用量", systemImage: "calendar") }.buttonStyle(DashboardButton(prominent: true))
                     Button { center.refreshAll() } label: { Label("立即刷新", systemImage: "arrow.clockwise") }.disabled(center.enabled.isEmpty && center.desktopEnabled.isEmpty)
                 }
                 if let next = center.nextRefreshAt, !center.enabled.isEmpty || !center.desktopEnabled.isEmpty {
@@ -354,26 +411,24 @@ struct QuotaView: View {
                 }
                 if let partial = presentation.partial { Text(partial).font(Theme.small).foregroundStyle(Theme.warning) }
                 Spacer(minLength: 0)
-                if key != "deepSeek", !lines.isEmpty {
-                    Button("查看窗口用量") {
-                        windowPlan = planForWindow(key)
-                        showsWindows = true
-                    }.buttonStyle(.link)
-                }
+                if key != "deepSeek" { windows(key, detail: false) }
                 if let observed {
                     let source = center.currentSource(key) ?? provider?.label
                     Text([source, "最近读取 " + QuotaClock.time(observed)].compactMap { $0 }.joined(separator: " · "))
                         .font(Theme.small).foregroundStyle(Theme.muted).help(observed.formatted())
                 }
                 HStack {
-                    Button(key == "cursor" ? "录入快照" : key == "codex" ? "数据来源" : provider.map(center.hasStoredConfiguration) == true ? "管理连接" : "连接") {
-                        if key == "cursor" { cursor = true }
-                        else if let provider { connect = provider }
-                        else { openSettings() }
-                    }.buttonStyle(DashboardButton())
+                    let hasWindows = center.menuQuotaScope(for: key).map { !center.visibleWindowSamples(for: key, scope: $0).isEmpty } ?? false
+                    if key != "cursor" || !hasWindows {
+                        Button(key == "cursor" ? "录入快照" : key == "codex" ? "数据来源" : provider.map(center.hasStoredConfiguration) == true ? "管理连接" : "连接") {
+                            if key == "cursor" { cursor = true }
+                            else if let provider { connect = provider }
+                            else { openSettings() }
+                        }.buttonStyle(DashboardButton())
+                    }
                     Spacer()
                     if key == "factory" {
-                        Button("手动记录") { factoryEntry = true }.buttonStyle(DashboardButton())
+                        if !hasWindows { Button("手动记录") { factoryEntry = true }.buttonStyle(DashboardButton()) }
                         if center.snapshots["factory.manual"] != nil && center.snapshots["factory"] != nil {
                             Button(center.displaysManualFactory ? "查看 API" : "查看手动") { center.selectManualFactory(!center.displaysManualFactory) }
                         }

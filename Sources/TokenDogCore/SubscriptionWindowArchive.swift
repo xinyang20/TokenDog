@@ -116,46 +116,26 @@ public actor SubscriptionWindowArchive {
         return skipped
     }
 
-    /// Fetch compact representatives rather than all samples. Conflict/rollover
-    /// checks and capture counts still see all rows in the selected scopes.
-    public func records(scopes:Set<String>) throws -> [SubscriptionWindowRecord] {
-        guard !scopes.isEmpty, let db = try db(create:false) else { return [] }
-        var points = [SubscriptionWindowSample](), counts = [String:Int]()
-        var superseded = Set<String>(), conflicts = Set<String>()
-        let decoder = JSONDecoder()
-        let groups = try db.prepare("""
-            SELECT bucket, series, count(*), min(at), max(at), max(CASE WHEN has_cap=1 THEN at END),
-                   max(CASE WHEN has_bound=1 THEN at END), max(CASE WHEN start IS NOT NULL THEN at END),
-                   min(start),max(start),max(reset),max(valid_forecast)
-            FROM points WHERE scope=? GROUP BY bucket
-            """)
-        let payload = try db.prepare("SELECT payload FROM points WHERE bucket=? AND at=?")
-        let corrections = try db.prepare("""
-            SELECT 1 FROM points WHERE series=? AND valid_forecast=1 AND at>=? AND at<? AND bucket!=? LIMIT 1
-            """)
-        for scope in scopes {
-            try groups.bind(.text(scope),at:1)
-            while try groups.next() {
-                try Task.checkCancellation()
-                guard let key = groups.text(0), let series = groups.text(1), let latest = groups.real(4) else { continue }
-                counts[key] = groups.integer(2) ?? 0
-                if groups.real(8) != groups.real(9) { conflicts.insert(key) }
-                if let end = groups.real(10), groups.integer(11) == 1 {
-                    try corrections.bind(.text(series),at:1); try corrections.bind(.real(latest),at:2)
-                    try corrections.bind(.real(end),at:3); try corrections.bind(.text(key),at:4)
-                    if try corrections.next() { superseded.insert(key) }
-                    try corrections.reset()
+    public func records(scopes: Set<String>, codexLocal: [CodexQuotaWindow] = [],
+                        codexScope: String? = nil, legacyRPCScope: String? = nil) throws -> [SubscriptionWindowRecord] {
+        var samples = codexScope.map { scope in codexLocal.compactMap { SubscriptionWindowSample.codex($0, scope: scope) } } ?? []
+        if let db = try db(create: false) {
+            let query = try db.prepare("SELECT payload FROM points WHERE scope=?")
+            let decoder = JSONDecoder()
+            for scope in scopes.union([legacyRPCScope].compactMap { $0 }) {
+                try query.bind(.text(scope), at: 1)
+                while try query.next() {
+                    try Task.checkCancellation()
+                    guard let payload = query.text(0) else { continue }
+                    let sample = try decoder.decode(SubscriptionWindowSample.self, from: Data(payload.utf8))
+                    if scope == codexScope && sample.origin == .localLog { continue }
+                    if scope == legacyRPCScope, let codexScope {
+                        if sample.origin == .codexRPC { samples.append(sample.scopedForHistory(codexScope, origin: .codexRPC)) }
+                    } else { samples.append(sample) }
                 }
-                for stamp in Set((3...7).compactMap { groups.real(Int32($0)) }) {
-                    try payload.bind(.text(key),at:1); try payload.bind(.real(stamp),at:2)
-                    while try payload.next() {
-                        if let json = payload.text(0) { points.append(try decoder.decode(SubscriptionWindowSample.self,from:Data(json.utf8))) }
-                    }
-                    try payload.reset()
-                }
+                try query.reset()
             }
-            try groups.reset()
         }
-        return SubscriptionWindowRecord.group(points,counts:counts,supersededIDs:superseded,conflictingStarts:conflicts)
+        return SubscriptionWindowRecord.group(samples)
     }
 }

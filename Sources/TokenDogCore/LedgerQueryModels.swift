@@ -52,6 +52,7 @@ public struct LedgerTotals: Equatable, Sendable {
   public var outputTimed: Double = 0, outputMS: Double = 0, totalTimed: Double = 0,
     totalMS: Double = 0
   public var speedSamples = 0
+  public var money: [MoneyBucket] = []
   public var factoryCredits: Double?
   public var speed: Double? { outputMS > 0 ? outputTimed * 1_000 / outputMS : nil }
   public var tpm: Double? { totalMS > 0 ? totalTimed * 60_000 / totalMS : nil }
@@ -123,4 +124,4 @@ public struct LedgerSourceStat: Sendable {
   public let last: Date?
 }
 
-public enum LedgerSessionSort: Sendable { case recent, tokens, cost, title }
+public enum LedgerSessionSort: Sendable { case recent, tokens, cost, costCNY, title }

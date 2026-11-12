@@ -1,6 +1,11 @@
 import Foundation
 
 public struct MoneyEstimate: Equatable, Sendable {
+    public var tier: String {
+        if sourceURL.scheme == "tokendog" { return "自定义" }
+        if let feed = PriceFeed.allCases.first(where: { $0.url == sourceURL }) { return "公开价目 · " + feed.rawValue }
+        return "官方价目"
+    }
     public let amount: Decimal
     public let currency: String
     public let sourceURL: URL
@@ -48,7 +53,7 @@ public enum PriceBook {
         return URL.applicationSupportDirectory.appending(path: "TokenDog/price-updates.json")
     }()
     static let updates = PriceUpdates(official: prices, url: historyURL)
-    public static var catalogVersion: String { "2026.11.r3.1/" + updates.version }
+    public static var catalogVersion: String { "2026.11.r4.1/" + updates.version }
     public static var catalogModels: [String] { updates.models }
     public static func rates(model: String, asOf time: Date = .now, provider: String? = nil, source recordedSource: SourceKind? = nil) -> MoneyEstimate? {
         let name = canonicalModel(model)
@@ -80,26 +85,50 @@ public enum PriceBook {
         valuation(event).estimate
     }
 
-    static func valuation(_ event: UsageEvent) -> (estimate: MoneyEstimate?, reason: String) {
+    static func valuation(_ event: UsageEvent, catalog: PriceUpdates = updates) -> (estimate: MoneyEstimate?, reason: String) {
         guard let raw = event.model, !raw.isEmpty else { return (nil, "缺模型") }
         let model = canonicalModel(raw)
         guard model != "codex-auto-review" else { return (nil, "自动审查未报告实际模型") }
-        // Qualify a harness's rate card by the recorded route. Cursor's published
-        // cache-write tariff applies only to its own usage observations.
-        if let provider = event.provider?.lowercased() {
-            switch (event.source, provider) {
-            case (.cursor, "cursor"), (.devinCLI, "devin"), (.openCode, "opencode-go"), (.dsh, "opencode-go"):
-                let key = model.hasPrefix(provider + "/") ? model : provider + "/" + model
-                if let routed = updates.official[key] { return valuation(event, model: model, using: routed) }
-            default: break
+        let route = event.provider?.lowercased()
+        let allowed: String?
+        switch (event.source, route) {
+        case (.cursor,"cursor"), (.devinCLI,"devin"), (.openCode,"opencode-go"), (.dsh,"opencode-go"):
+            allowed = route
+        default: allowed = nil
+        }
+        let pieces = model.split(separator: "/", maxSplits: 1)
+        if pieces.count == 2, ["cursor","devin","opencode-go"].contains(String(pieces[0])), String(pieces[0]) != allowed {
+            return (nil, "价目与计费渠道不符")
+        }
+        let base = (pieces.count == 2 && String(pieces[0]) == allowed) ? String(pieces[1]) : model
+        if ["cursor auto","auto","adaptive","summarizer","compactor","grok-bot-default","grok-bot-automation","grok-bot-cua"].contains(base) {
+            return (nil, "路由记录缺少实际模型或适用单价")
+        }
+        let preferred = event.displayCurrency ?? "USD"
+        var firstReason: String?
+        func tryRows(_ rows: [PriceRow]) -> (estimate: MoneyEstimate?, reason: String)? {
+            guard !rows.isEmpty else { return nil }
+            let result = valuation(event, model: base, using: rows)
+            if result.estimate != nil { return result }
+            if firstReason == nil { firstReason = result.reason }
+            switch result.reason {
+            case "缺适用的缓存写入单价或时长", "缺缓存读取单价", "缺该模型与渠道的适用价目": return nil
+            default: return result
             }
         }
-        if let official = updates.official[model] {
-            // A qualified key in raw usage data must not opt a different tool into that tariff.
-            guard !model.contains("/") else { return (nil, "价目与计费渠道不符") }
-            return valuation(event, model: model, using: official)
+        for key in [allowed.map { $0 + "/" + base }, base].compactMap({ $0 }) {
+            guard let official = catalog.official[key] else { continue }
+            for currency in [preferred, preferred == "USD" ? "CNY" : "USD"] {
+                if let result = tryRows(official.filter { $0.currency == currency }) { return result }
+            }
         }
-        return valuation(event, model: model, using: updates.candidates(model: model, provider: event.provider))
+        let provider = ["cursor","devin","opencode-go"].contains(route ?? "") ? allowed : route
+        let extra = catalog.candidates(model: base, provider: provider)
+        if let result = tryRows(extra.filter(\.isManual)) { return result }
+        for feed in PriceFeed.allCases {
+            if let result = tryRows(extra.filter { $0.source == feed.url }) { return result }
+        }
+        return (nil, firstReason ?? valuation(event, model: base, using: []).reason)
     }
 
     /// A provider-scoped feed may have a different rate from an unscoped feed.
@@ -162,16 +191,24 @@ public enum PriceBook {
         let meteredWrites = row.rule == "claude-cache" || (event.source == .devinCLI && model.hasPrefix("gpt-6"))
         if meteredWrites, event.cacheWrite == nil, event.reportedTotal == nil { return (nil, "缺缓存写入计数") }
         guard write >= 0, read >= 0 else { return (nil, "缓存计数无效") }
-        guard write == 0 || row.write != nil else { return (nil, "缺适用的缓存写入单价或时长") }
-        guard read == 0 || row.read != nil else { return (nil, "缺缓存读取单价") }
         let prompt = Decimal(input) + Decimal(read) + Decimal(write)
         if let total = event.reportedTotal, prompt + Decimal(output) != Decimal(total) { return (nil, "分项之和与来源总数不符") }
+        var inputRate = row.input, outputRate = row.output, readRate = row.read
         var inputFactor = Decimal(1)
         var outputFactor = Decimal(1)
         switch row.rule {
         // A Cursor usage record can sum several inference calls. When their *total*
         // prompt is below the threshold, each call used the base tariff. Above it
         // we cannot recover which calls paid the long-context rate.
+        case "glm51-context", "glm5-context", "glm47-context":
+            if event.isDroidAggregate || event.source == .cursor { return (nil, "汇总记录缺少单次上下文档位") }
+            if prompt >= 32_768 {
+                if row.rule == "glm51-context" { (inputRate, readRate, outputRate) = (8, 2, 28) }
+                else if row.rule == "glm5-context" { (inputRate, readRate, outputRate) = (6, 1.5, 22) }
+                else { (inputRate, readRate, outputRate) = (4, 0.8, 16) }
+            } else if row.rule == "glm47-context", output >= 205 {
+                (inputRate, readRate, outputRate) = (3, 0.6, 14)
+            }
         case "grok47-aggregate" where prompt > 256_000:
             return (nil, "汇总记录缺少单次上下文档位")
         case "long272k" where prompt > 272_000:
@@ -189,11 +226,13 @@ public enum PriceBook {
             }
         default: break
         }
-        let promptCost = Decimal(input) * row.input + Decimal(read) * (row.read ?? 0) + Decimal(write) * (row.write ?? 0)
-        let amount = (promptCost * inputFactor + Decimal(output) * row.output * outputFactor) / 1_000_000
+        guard write == 0 || row.write != nil else { return (nil, "缺适用的缓存写入单价或时长") }
+        guard read == 0 || row.read != nil else { return (nil, "缺缓存读取单价") }
+        let promptCost = Decimal(input) * inputRate + Decimal(read) * (readRate ?? 0) + Decimal(write) * (row.write ?? 0)
+        let amount = (promptCost * inputFactor + Decimal(output) * outputRate * outputFactor) / 1_000_000
         return (MoneyEstimate(amount: amount, currency: row.currency, sourceURL: row.source, effectiveFrom: row.since,
-                             inputPerMillion: row.input * inputFactor, outputPerMillion: row.output * outputFactor,
-                             cacheReadPerMillion: row.read.map { $0 * inputFactor }, cacheWritePerMillion: row.write.map { $0 * inputFactor },
+                             inputPerMillion: inputRate * inputFactor, outputPerMillion: outputRate * outputFactor,
+                             cacheReadPerMillion: readRate.map { $0 * inputFactor }, cacheWritePerMillion: row.write.map { $0 * inputFactor },
                              isCarriedForward: row.since > time), "")
     }
 }

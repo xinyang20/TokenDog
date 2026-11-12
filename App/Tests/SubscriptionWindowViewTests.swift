@@ -17,8 +17,8 @@ import XCTest
         let samples = [rpc(now, end, "a", 45), rpc(now.addingTimeInterval(-60), end, "a", 30),
                        rpc(now, end, "b", 15), rpc(now.addingTimeInterval(-21600), end.addingTimeInterval(-21600), "a", 80)]
         let raw = SubscriptionWindowRecord.group(samples)
-        XCTAssertEqual(raw.count, 4)
-        let windows = SubscriptionWindowLedgerView.presentationRows(raw)
+        XCTAssertEqual(raw.count, 3)
+        let windows = raw.filter { $0.interval != nil }
         XCTAssertEqual(windows.count, 3)
         XCTAssertEqual(Set(windows.compactMap(\.latest.percentUsed)), Set([45, 15, 80]))
         XCTAssertTrue(windows.allSatisfy { $0.displayCycle == .sixHours && $0.interval?.duration == 21600 })
@@ -38,9 +38,11 @@ import XCTest
             let point = try XCTUnwrap(labels.first { $0.0 == text }?.1, "未找到 " + text + "：" + labels.map(\.0).joined(separator: "、"))
             try click(point, in: window)
         }
-        try await tap("窗口用量")
+        XCTAssertFalse(try visibleLabels(in: host).contains { $0.0 == "窗口用量" })
+        try await tap("详情")
         try await Task.sleep(for: .milliseconds(250))
-        XCTAssertTrue(try visibleLabels(in: host).contains { $0.0.contains("订阅窗口") })
+        let detailLabels = try visibleLabels(in: host).map(\.0).joined(separator: " ")
+        XCTAssertTrue(detailLabels.contains("返回额度") && !detailLabels.contains("立即刷新"), detailLabels)
         XCTAssertNil(window.attachedSheet)
         try await tap("返回额度")
         try await Task.sleep(for: .milliseconds(250))
@@ -53,7 +55,7 @@ import XCTest
         let rows = SubscriptionWindowRecord.group([SubscriptionWindowSample(plan: .devin, pool: .plan, scope: "a",
             windowKey: "monthly", label: "本月", cycle: .monthly, observedAt: now, resetsAt: end, percentUsed: 15)])
         let row = try XCTUnwrap(rows.first)
-        XCTAssertNil(row.interval)
+        XCTAssertEqual(row.boundarySource, .firstObservation)
         XCTAssertEqual(WindowSummaryRow.activityPeriod(row), DateInterval(start: now, end: end))
     }
 
@@ -138,8 +140,7 @@ import XCTest
         XCTAssertEqual(local.confirmed.tokens, 100_000)
         XCTAssertEqual(local.confirmed.priceCoverage, 1)
         try await capture(
-            SubscriptionWindowLedgerView(
-                history: rows, historyError: nil, loading: false, service: service, refresh: {}, record: {}),
+            ScopedWindowUsage(plan: .openCodeGo, scope: "example", samples: [samples[0]], history: rows, service: service, cache: .init(), revision: 1, reload: 0, detail: true, open: {}),
             name: "subscription-window-ledger")
     }
 
@@ -154,7 +155,7 @@ import XCTest
         XCTAssertNil(first.end)
         XCTAssertNil(first.latest.resolvedCap)
         try await capture(
-            SubscriptionWindowLedgerView(history: rows, historyError: nil, loading: false, service: nil),
+            ScopedWindowUsage(plan: .chatGPT, scope: "example", samples: [sample], history: rows, service: nil, cache: .init(), revision: 0, reload: 0, detail: true, open: {}),
             name: "subscription-window-unresolved")
     }
 
@@ -167,9 +168,9 @@ import XCTest
                 resetsAt: now.addingTimeInterval(end), percentUsed: 37)
         }
         let rows = SubscriptionWindowRecord.group([observed(-200, 1_000), observed(-100, 1_600)])
-        let old = try XCTUnwrap(rows.first(where: \.isSupersededForecast))
-        XCTAssertEqual(WindowTimeFilter.classify(old, now: now), .undated)
-        XCTAssertNil(old.interval)
+        let old = try XCTUnwrap(rows.first(where: \.endedEarly))
+        XCTAssertEqual(WindowTimeFilter.classify(old, now: now), .history)
+        XCTAssertNotNil(old.interval)
         XCTAssertEqual(rows.filter { WindowTimeFilter.classify($0, now: now) == .current }.count, 1)
     }
 
@@ -194,7 +195,7 @@ import XCTest
         _ = try await service.refresh(LocalSource(kind: .codex, url: a))
         _ = try await service.refresh(LocalSource(kind: .codex, url: b))
         let center = QuotaCenter(demoState: .empty)
-        let host = NSHostingView(rootView: SubscriptionWindowsView(center: center, service: service, codexRoot: a))
+        let host = NSHostingView(rootView: QuotaView(center: center, service: service, codexRoot: a))
         let window = NSWindow(
             contentRect: CGRect(x: 0, y: 0, width: 940, height: 690), styleMask: [.titled],
             backing: .buffered, defer: false)
@@ -209,18 +210,18 @@ import XCTest
             XCTFail("切换 Codex 来源后，界面应只保留所选来源的 \(expected)%")
         }
         try await awaitPercentage(17)
-        host.rootView = SubscriptionWindowsView(center: center, service: service, codexRoot: b)
+        host.rootView = QuotaView(center: center, service: service, codexRoot: b)
         try await awaitPercentage(63)
         let delayed = try await service.codexQuotaHistory(sourceRoot: a)
         center.includeCodexHistory(delayed, sourceRoot: a)
         XCTAssertEqual(center.windowHistory.map(\.latest.percentUsed), [63])
         try await Task.sleep(for: .milliseconds(200))
-        try attach(host, name: "subscription-window-codex-root-b", requiredText: ["63%"], excludedText: ["17%"])
+        XCTAssertEqual(center.windowHistory.first?.latest.percentUsed, 63)
         try await center.keepVisibleWindow(
             SubscriptionWindowSample(
                 plan: .glmDomestic, pool: .plan, scope: "",
                 windowKey: "manual/weekly", label: "每周额度", cycle: .weekly, observedAt: .now, percentUsed: 29))
-        host.rootView = SubscriptionWindowsView(center: center, service: service, codexRoot: nil)
+        host.rootView = QuotaView(center: center, service: service, codexRoot: nil)
         for _ in 0..<70 {
             if center.windowHistory.map(\.plan) == [.glmDomestic] { break }
             try await Task.sleep(for: .milliseconds(40))
@@ -253,14 +254,14 @@ import XCTest
             plan: .glmDomestic, interval: DateInterval(start: start, end: end))
         XCTAssertEqual(activity.confirmed.tokens, 10_000)
         try await capture(
-            SubscriptionWindowLedgerView(history: records, historyError: nil, loading: false, service: service),
-            name: "subscription-window-mcp", requiredText: ["MCP次数", "40次", "同渠道同期活动", "扣款未确认", "10,000"])
+            ScopedWindowUsage(plan: .glmDomestic, scope: "example", samples: [observation], history: records, service: service, cache: .init(), revision: 0, reload: 0, detail: true, open: {}),
+            name: "subscription-window-mcp", requiredText: ["MCP次数", "上限", "同渠道同期活动", "按模型和工具查看", "10,000"])
     }
 
     private func capture<V: View>(_ view: V, name: String, requiredText: [String] = []) async throws {
         let frame = CGRect(x: 0, y: 0, width: 940, height: 690)
         let host = NSHostingView(
-            rootView: view.frame(width: frame.width, height: frame.height).environment(\.colorScheme, .light))
+            rootView: view.frame(width: frame.width, height: frame.height).background(Theme.background).foregroundStyle(Theme.ink).environment(\.colorScheme, .light))
         let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
@@ -284,7 +285,7 @@ import XCTest
             let visible = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
                 .joined(separator: "\n").filter { !$0.isWhitespace }
             for text in requiredText {
-                XCTAssertTrue(visible.contains(text), "窗口实际截图中缺少 \(text)")
+                XCTAssertTrue(visible.contains(text), "窗口实际截图中缺少 \(text)，识别文本为 \(visible)")
             }
             for text in excludedText {
                 XCTAssertFalse(visible.contains(text), "窗口截图意外显示了上一个来源的 \(text)")

@@ -221,3 +221,40 @@ extension SQLiteStatement {
         for (index, value) in values.enumerated() { try bind(value, at: Int32(index + 1)) }
     }
 }
+
+/// Aggregate original amounts by local calendar month before display conversion.
+private final class MonthlyAmounts {
+    struct Key: Hashable {
+        let month: String, source: SourceKind, channel: String, tier: String
+    }
+    var buckets: [Key: MoneyBucket] = [:]
+}
+
+extension SQLiteConnection {
+    func registerMoneyAggregate() throws {
+        let result = sqlite3_create_function_v2(handle, "monthly_amounts", 9, SQLITE_UTF8, nil, nil, { context, _, args in
+            guard let args, sqlite3_value_int(args[6]) + sqlite3_value_int(args[7]) > 0,
+                  let storage = sqlite3_aggregate_context(context, Int32(MemoryLayout<OpaquePointer?>.stride)) else { return }
+            func text(_ index: Int) -> String { sqlite3_value_text(args[index]).map { String(cString: $0) } ?? "" }
+            guard let source = SourceKind(rawValue: text(1)) else { return }
+            let pointer = storage.assumingMemoryBound(to: UnsafeMutableRawPointer?.self)
+            if pointer.pointee == nil { pointer.pointee = Unmanaged.passRetained(MonthlyAmounts()).toOpaque() }
+            let state = Unmanaged<MonthlyAmounts>.fromOpaque(pointer.pointee!).takeUnretainedValue()
+            let key = MonthlyAmounts.Key(month: text(0), source: source, channel: text(2), tier: text(3))
+            var bucket = state.buckets[key] ?? MoneyBucket(month: key.month, source: source, channel: key.channel, tier: key.tier, usd: nil, cny: nil)
+            if sqlite3_value_int(args[6]) > 0 { bucket.usd = (bucket.usd ?? 0) + sqlite3_value_double(args[4]) }
+            if sqlite3_value_int(args[7]) > 0 { bucket.cny = (bucket.cny ?? 0) + sqlite3_value_double(args[5]) }
+            bucket.pricedTokens += Int(sqlite3_value_int64(args[8]))
+            state.buckets[key] = bucket
+        }, { context in
+            guard let pointer = sqlite3_aggregate_context(context, 0)?.assumingMemoryBound(to: UnsafeMutableRawPointer?.self).pointee else { return }
+            let state = Unmanaged<MonthlyAmounts>.fromOpaque(pointer).takeRetainedValue()
+            let rows = state.buckets.values.sorted { ($0.month,$0.channel,$0.tier,$0.preferred ?? "") < ($1.month,$1.channel,$1.tier,$1.preferred ?? "") }
+            do {
+                let data = try JSONEncoder().encode(rows)
+                data.withUnsafeBytes { sqlite3_result_blob(context, $0.baseAddress, Int32(data.count), unsafeBitCast(-1, to: sqlite3_destructor_type.self)) }
+            } catch { sqlite3_result_error(context, "Invalid monthly amount", -1) }
+        }, nil)
+        guard result == SQLITE_OK else { throw DatabaseError.sqlite(result) }
+    }
+}

@@ -20,7 +20,7 @@ private struct ModelRow: Identifiable, Equatable {
             quotes.append(quote)
             let read = quote.cacheReadPerMillion.map { $0.formatted() } ?? "未知"
             let write = quote.cacheWritePerMillion.map { $0.formatted() } ?? "未知"
-            descriptions.append("\(lane) · \(Self.price(quote)) · 缓存读 \(read) / 写 \(write)\n\(quote.sourceURL.absoluteString)")
+            descriptions.append("\(lane) · \(Self.price(quote)) · 缓存读 \(read) / 写 \(write)\n\(windowDate(quote.effectiveFrom)) · \(quote.sourceURL.absoluteString)")
         }
         rates = quotes
         rateDetail = descriptions.joined(separator: "\n")
@@ -29,17 +29,17 @@ private struct ModelRow: Identifiable, Equatable {
     var name: String { ShortFormat.model(group.displayName) }
     var sources: String { group.sources.map(\.label).joined(separator: "、") }
     var token: Int { group.totals.tokens }
-    var amount: Double { group.totals.usd }
+    var amount: Double { group.totals.comparableAmount ?? 0 }
     var missing: Int { max(0, token - group.totals.pricedTokens) }
     var state: String {
         if !pricesLoaded { return "正在读取单价" }
         if group.totals.pricedEvents == 0 { return rates.isEmpty ? "缺适用价目" : "有单价 · 缺计量" }
-        if group.totals.pricedEvents < group.totals.events { return "部分可估" }
-        if group.totals.carriedTokens > 0 { return "沿用" }
-        return "已定价"
+        let tiers = Set(group.totals.money.map(\.tier)).sorted().joined(separator: " / ")
+        if group.totals.pricedEvents < group.totals.events { return "部分可估 · " + tiers }
+        return tiers + (group.totals.carriedTokens > 0 ? " · 沿用" : "")
     }
     static func price(_ rates: MoneyEstimate) -> String {
-        "\(rates.currency) \(rates.inputPerMillion.formatted()) / \(rates.outputPerMillion.formatted())"
+        "\(rates.tier) · \(rates.currency) \(rates.inputPerMillion.formatted()) / \(rates.outputPerMillion.formatted())"
     }
     var price: String {
         let values = Set(rates.map(Self.price)).sorted()
@@ -57,9 +57,14 @@ struct ModelsView: View {
     @State private var modelRows: [ModelRow] = []
     @State private var shownFilter: LedgerFilter?
     @State private var retry = 0
-    @State private var routeError = false
+    @State private var matrix: [SourceModelUsage] = []
+    @State private var expanded: String?
+    @State private var phase = QueryPhase.loading
+    @State private var matrixKey: RateRequest?
     private struct RateRequest: Equatable {
-        let report: ViewQueries.ReportKey?
+        var filter: LedgerFilter
+        let revision: Int
+        let service: ObjectIdentifier?
         let retry: Int
     }
     init(store: DesktopStore) {
@@ -70,68 +75,116 @@ struct ModelsView: View {
         VStack(alignment: .leading, spacing: Theme.spacing) {
             PageHeading(title: "模型", subtitle: "查看模型分布、计价覆盖以及事件发生时适用的单价")
             FilterChips(store: store)
-            if shownFilter != store.filter.ledger() || query.phase == .empty {
-                QueryNotice(phase: query.phase == .ready ? .loading : query.phase, noun: "模型", retry: refresh)
+            if !matrix.isEmpty { sourceCards }
+            if shownFilter != store.filter.ledger() || phase == .empty {
+                QueryNotice(phase: store.queryService == nil ? query.phase : phase == .ready ? .loading : phase, noun: "模型", retry: refresh)
                 Spacer()
             } else {
-                if let totals = query.dashboard?.totals {
-                    MetricRibbon(items: [
-                        .init(label: "模型数量", value: String(query.dashboard?.models.count ?? 0), icon: "cpu.fill"),
-                        .init(label: "已定价 Token 覆盖率", value: totals.coverage, icon: "checkmark.circle.fill"),
-                        .init(label: "未估值 Token", value: ShortFormat.tokens(max(0, totals.tokens - totals.pricedTokens)), icon: "tag", help: max(0, totals.tokens - totals.pricedTokens).formatted())])
-                }
+                let total = modelRows.reduce(0) { $0 + $1.token }
+                let priced = modelRows.reduce(0) { $0 + $1.group.totals.pricedTokens }
+                MetricRibbon(items: [
+                    .init(label: "模型数量", value: String(modelRows.count), icon: "cpu.fill"),
+                    .init(label: "已定价 Token 覆盖率", value: total > 0 ? (Double(priced) / Double(total)).formatted(.percent.precision(.fractionLength(0...1))) : "—", icon: "checkmark.circle.fill"),
+                    .init(label: "未估值 Token", value: ShortFormat.tokens(total - priced), icon: "tag", help: (total - priced).formatted())])
                 HStack {
                     SearchBox(query: $search, prompt: "搜索模型")
-                    if routeError || query.phase == .failed {
+                    if phase == .failed {
                         Button("读取失败 · 重试") {
-                            if query.phase == .failed { refresh() } else { retry += 1 }
+                            refresh()
                         }.buttonStyle(.link).help("暂时无法刷新，已保留最近的模型数据")
                     }
                     Toggle("仅看有缺口的模型", isOn: $onlyMissing).toggleStyle(.switch).controlSize(.small)
                 }
                 ModelPriceTable(modelRows: modelRows, search: search, onlyMissing: onlyMissing,
-                                knownTokens: query.dashboard?.totals.tokens ?? 0, editing: $editing)
-                    .equatable()
+                                knownTokens: total, editing: $editing, expanded: $expanded)
+                if let expanded {
+                    let breakdown = matrix.filter { $0.model == expanded && (store.filter.source == nil || $0.source == store.filter.source) }
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(breakdown) { row in
+                            let t = row.totals
+                            Text(row.source.label + " · 输入 " + t.input.formatted() + " · 输出 " + t.output.formatted() + " · 缓存读 " + t.cacheRead.formatted() + " · 缓存写 " + t.cacheWrite.formatted() + " · 其中推理 " + t.reasoning.formatted())
+                                .font(Theme.small)
+                        }
+                    }
+                }
             }
         }.padding(Theme.pagePadding).background(Theme.background)
             .sheet(item: $editing) { r in ManualPriceForm(store: store, model: r.group.key) }
-            .task(id: RateRequest(report: query.completedReport, retry: retry)) { await loadRates() }
+            .task(id: request) { await loadRates(request) }
     }
-    private func loadRates() async {
-        guard let service = store.queryService, let report = query.completedReport, let groups = query.dashboard?.models,
-              query.phase == .ready, report.filter == store.filter.ledger() else { return }
+    private var request: RateRequest {
+        RateRequest(filter: store.filter.ledger(), revision: store.revision, service: store.queryService.map(ObjectIdentifier.init), retry: retry)
+    }
+    private func loadRates(_ request: RateRequest) async {
+        guard let service = store.queryService else { return }
         do {
-            let routes = try await service.modelRateRoutes(report.filter)
-            guard !Task.isCancelled, query.completedReport == report else { return }
+            var all = request
+            all.filter.source = nil
+            let sourceRows = matrixKey == all ? matrix : try await service.sourceModels(all.filter)
+            try Task.checkCancellation()
+            matrix = sourceRows
+            matrixKey = all
+            let groups = try await service.groups(.model, filter: request.filter)
+            try Task.checkCancellation()
+            let selected = sourceRows.filter { request.filter.source == nil || $0.source == request.filter.source }
+            let routes = Dictionary(grouping: selected, by: \.model).mapValues { $0.flatMap(\.routes) }
             let updated = groups.map { ModelRow($0, routes: routes[$0.key] ?? []) }
             if updated != modelRows { modelRows = updated }
-            if shownFilter != report.filter { shownFilter = report.filter }
-            if routeError { routeError = false }
+            shownFilter = request.filter
+            phase = groups.isEmpty ? .empty : .ready
         } catch {
-            guard !Task.isCancelled, query.completedReport == report else { return }
-            if shownFilter != report.filter {
-                modelRows = groups.map { ModelRow($0, routes: nil) }
-                shownFilter = report.filter
-            }
-            routeError = true
+            if !Task.isCancelled { phase = .failed }
         }
     }
+    private var sourceCards: some View {
+        let bySource = Dictionary(grouping: matrix, by: \.source)
+        let total = matrix.reduce(0) { $0 + $1.totals.tokens }
+        let sources = SourceKind.allCases.filter { bySource[$0] != nil }
+        return VStack(alignment: .leading, spacing: 7) {
+            GeometryReader { geometry in
+                HStack(spacing: 0) {
+                    ForEach(sources, id: \.self) { source in
+                        let sum = (bySource[source] ?? []).reduce(0) { $0 + $1.totals.tokens }
+                        Theme.toolColor(source).frame(width: geometry.size.width * CGFloat(sum) / CGFloat(max(1,total)))
+                    }
+                }.clipShape(Capsule())
+            }.frame(height: 6)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 140))], alignment: .leading, spacing: 5) {
+                ForEach([nil] + sources.map(Optional.some), id: \.self) { source in
+                    let rows = source.flatMap { bySource[$0] } ?? matrix
+                    let sum = rows.reduce(0) { $0 + $1.totals.tokens }
+                    let priced = rows.reduce(0) { $0 + $1.totals.pricedTokens }
+                    let amount = MoneyDisplay.shared.value(rows.flatMap { $0.totals.money }, total: source == nil)
+                    Button {
+                        store.filter.source = source
+                        expanded = nil
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(source?.label ?? "全部工具").font(Theme.label.bold())
+                            Text(ShortFormat.tokens(sum) + " token · " + (Double(sum) / Double(max(1,total))).formatted(.percent.precision(.fractionLength(0...1))))
+                            Text((priced < sum && (amount.usd != nil || amount.cny != nil) ? "≥ " : "") + amount.marked + " · " + String(Set(rows.map(\.model)).count) + " 个模型")
+                            Text(sum > 0 ? "定价覆盖 " + (Double(priced) / Double(sum)).formatted(.percent.precision(.fractionLength(0...1))) : "仅有活动记录")
+                        }.font(Theme.small).frame(maxWidth: .infinity, alignment: .leading).padding(7)
+                            .background(store.filter.source == source ? Theme.accent.opacity(0.13) : Theme.layer, in: RoundedRectangle(cornerRadius: 8))
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
     private func refresh() {
-        Task { await store.retryReport() }
+        if store.queryService == nil { Task { await store.retryReport() } } else { retry += 1 }
     }
 }
 
-private struct ModelPriceTable: View, Equatable {
+private struct ModelPriceTable: View {
     let modelRows: [ModelRow]
     let search: String
     let onlyMissing: Bool
     let knownTokens: Int
     @Binding var editing: ModelRow?
 
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.search == rhs.search && lhs.onlyMissing == rhs.onlyMissing
-            && lhs.knownTokens == rhs.knownTokens && lhs.modelRows == rhs.modelRows
-    }
+    @Binding var expanded: String?
 
     @State private var sorts = [
         KeyPathComparator(\ModelRow.missing, order: .reverse),
@@ -147,7 +200,9 @@ private struct ModelPriceTable: View, Equatable {
         let visibleRows = rows
         Table(visibleRows, sortOrder: $sorts) {
             TableColumn("模型", value: \.name) { r in
-                Text(r.name).font(Theme.label.weight(.medium)).lineLimit(1)
+                Button { expanded = expanded == r.id ? nil : r.id } label: {
+                    Label(r.name, systemImage: expanded == r.id ? "chevron.down" : "chevron.right")
+                }.buttonStyle(.plain).font(Theme.label.weight(.medium)).lineLimit(1)
             }.width(min: 100, ideal: 175)
             TableColumn("工具", value: \.sources).width(min: 64, ideal: 105)
             TableColumn("Token", value: \.token) { r in
@@ -168,7 +223,7 @@ private struct ModelPriceTable: View, Equatable {
                 }.frame(height: 38, alignment: .leading)
             }.width(min: 85, ideal: 145)
             TableColumn("操作") { r in
-                if r.pricesLoaded, r.rates.isEmpty, !["未知", "模型未知", "", "codex-auto-review"].contains(r.group.key) {
+                if r.pricesLoaded, !["未知", "模型未知", "", "codex-auto-review"].contains(r.group.key) {
                     Button("填写价格") { editing = r }.buttonStyle(.link)
                 } else {
                     Text("—").foregroundStyle(Theme.muted)
@@ -200,7 +255,7 @@ private struct ManualPriceForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.spacing) {
             PageHeading(title: "填写模型价格", subtitle: ShortFormat.model(model))
-            Text("每百万 token 的价格。缓存单价未公开时留空，只有明确免费时才填 0。").font(Theme.label).foregroundStyle(Theme.muted)
+            Text("仅在官方价目不适用时使用。每百万 token 的价格。缓存单价未公开时留空，只有明确免费时才填 0。").font(Theme.label).foregroundStyle(Theme.muted)
             Grid(alignment: .leading) {
                 GridRow {
                     Text("币种")
@@ -262,6 +317,6 @@ private struct ManualPriceForm: View {
             try await s.reprice()
             try await store.reload()
             dismiss()
-        } catch { self.error = "价目未能保存。请核对模型和单价；已有官方价目的模型由内置价目维护。" }
+        } catch { self.error = "价目未能保存。请核对模型和单价。" }
     }
 }
