@@ -60,6 +60,37 @@ import XCTest
         XCTAssertEqual(center.visibleWindowSamples(for: "go", scope: scope).map(\.windowKey), [weekly.windowKey])
     }
 
+    func testFactoryCardAtNarrowWidthSwitchesPoolAndKeepsPeriod() async throws {
+        let scope = "synthetic-picker"
+        let key = "quota.window." + SubscriptionPlan.factory.rawValue + "." + scope
+        let previous = DemoMode.defaults.object(forKey: key)
+        defer { DemoMode.defaults.set(previous, forKey: key) }
+        DemoMode.defaults.removeObject(forKey: key)
+        let periods: [(String, SubscriptionCycle, Int)] = [("fiveHour", .fiveHours, 300), ("weekly", .weekly, 10080), ("monthly", .monthly, 43200)]
+        let samples = [SubscriptionPool.factoryStandard, .factoryCore].flatMap { pool in
+            periods.map { name, cycle, duration in
+                SubscriptionWindowSample(plan: .factory, pool: pool, scope: scope, windowKey: name, label: name,
+                    cycle: cycle, observedAt: .now, durationMinutes: duration, percentUsed: 10)
+            }
+        }
+        let (panel, host) = window(ScopedWindowUsage(plan: .factory, scope: scope, samples: samples, history: [],
+            service: nil, cache: .init(), revision: 1, reload: 0, detail: false, open: {}), size: CGSize(width: 250, height: 240))
+        defer { panel.orderOut(nil); panel.contentView = nil }
+        func tap(_ name: String) async throws {
+            try await Task.sleep(for: .milliseconds(160))
+            let labels = try visibleLabels(in: host)
+            let label = try XCTUnwrap(labels.first { $0.0 == name }, String(describing: labels))
+            try click(label.1, in: panel)
+            try await Task.sleep(for: .milliseconds(60))
+        }
+        try await tap("30d")
+        XCTAssertEqual(DemoMode.defaults.string(forKey: key), "factoryStandard/monthly")
+        try await tap("Core")
+        XCTAssertEqual(DemoMode.defaults.string(forKey: key), "factoryCore/monthly")
+        try await tap("5h")
+        XCTAssertEqual(DemoMode.defaults.string(forKey: key), "factoryCore/fiveHour")
+    }
+
     func testMoreLoadsRemainingHistoryOnTheSamePage() async throws {
         let center = QuotaCenter(demoState: .ready)
         let scope = "demo"

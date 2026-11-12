@@ -25,7 +25,7 @@ open build/Xcode/Build/Products/Release/TokenDog.app
 
 ## Factory Droid
 
-在「设置 → 数据来源」启用 Factory Droid，默认读取 `~/.factory/sessions`，也可以选择迁移后的目录。CLI 和桌面端共用会话 ID。会话详情可查看原始累计分项、Factory 点数（FSC）、已观察到的模型及可用消息。首次发现的跨日累计保留在全部用量中，日期图只纳入能归到该日的观测。缺少独立总数且缓存或推理的包含关系不明确时，可以查看各分项。
+在「设置 → 数据来源」启用 Factory Droid，默认读取 `~/.factory/sessions`，也可以选择迁移后的目录。CLI 和桌面端共用会话 ID。同一会话的累计快照只记增量；优先使用来源总数，否则按 tokscale 的 Droid 口径合计输入、输出、缓存读、缓存写和推理五项。分项不全时保留未知。会话详情展示原始计数，统一账本的输出包含推理。Factory 点数（FSC）独立记录。首次发现的跨日累计保留在全部用量中，日期图只纳入能归到该日的观测。
 
 「设置 → 联网额度 → Factory Droid」支持填写个人 Factory API Key 或手动记录官方页面的读数。新制账户按服务返回的 Standard、Droid Core 池查看 5 小时、7 天和 30 天窗口；旧制账户按账期查看 Standard、Premium。Extra Usage 余额单独显示美元。窗口内可核对服务商读数和同期本地活动，只有来源明确的金额才显示。以 `custom:` 开头的模型通过自接 API 使用，其本地用量保留在账本中，并从 Factory 订阅窗口统计中排除。API 权限取决于实际账户。
 

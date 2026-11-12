@@ -13,6 +13,9 @@ private struct Selection {
     if let session { predicate("source=? AND session_id=?", .text(session.0.rawValue), .text(session.1)) }
     if let project = filter.project { predicate("project_key=?", .text(project)) }
     if let model = filter.model { predicate("model_key=?", .text(model)) }
+    if let family = filter.modelFamily {
+      predicate("model_key IN (SELECT key FROM (SELECT DISTINCT model_key AS key FROM hourly) WHERE filter_model_family(key)=?)", .text(family))
+    }
     if let channel = filter.provider { predicate("channel=?", .text(channel)) }
     if filter.grokBotOnly { predicate("bot=1") }
     if let timeColumn, let interval = filter.interval {
@@ -112,6 +115,27 @@ private func dim(_ d: LedgerDimension) -> String {
 }
 
 extension UsageLedger {
+  public func filterChoices(in interval: DateInterval?) throws -> [LedgerDimension: [LedgerChoice]] {
+    try read {
+      var result: [LedgerDimension: [LedgerChoice]] = [:]
+      for dimension in LedgerDimension.allCases {
+        let slices = Slices(.init(interval: dimension == .provider ? nil : interval))
+        let field = dim(dimension)
+        let label = dimension == .project ? "min(display_name)" : field
+        let query = try readDB.statement("SELECT \(field),\(label),max(last_at) FROM (\(slices.sql)) GROUP BY \(field)", slices.parameters)
+        var choices: [String: LedgerChoice] = [:]
+        while try query.next() {
+          let raw = query.text(0) ?? ""
+          let key = dimension == .model ? FilterModel.family(raw) : raw
+          let last = query.real(2).map(Date.init(timeIntervalSince1970:))
+          if let old = choices[key], (old.lastActive ?? .distantPast) >= (last ?? .distantPast) { continue }
+          choices[key] = LedgerChoice(key: key, displayName: dimension == .model ? key : query.text(1) ?? raw, lastActive: last)
+        }
+        result[dimension] = Array(choices.values)
+      }
+      return result
+    }
+  }
   public func totals(_ filter: LedgerFilter = .init()) throws -> LedgerTotals {
     try read { try readTotals(filter) }
   }
@@ -430,7 +454,7 @@ extension UsageLedger {
             amount: s.amount, currency: currency, sourceURL: s.url, effectiveFrom: s.from,
             inputPerMillion: s.input, outputPerMillion: s.output, cacheReadPerMillion: s.read,
             cacheWritePerMillion: s.write,
-            isCarriedForward: status == .carried)
+            isCarriedForward: status == .carried, cacheWriteDefault: s.cacheWriteDefault)
         }
         result.append(
           LedgerDetail(
@@ -599,6 +623,9 @@ extension UsageLedger {
 }
 
 extension TokenDogService {
+    public nonisolated func filterChoices(in interval: DateInterval?) async throws -> [LedgerDimension: [LedgerChoice]] {
+        try await queryWorker.perform { try $0.filterChoices(in: interval) }
+    }
     public nonisolated func sourceModels(_ filter: LedgerFilter) async throws -> [SourceModelUsage] {
         try await queryWorker.perform { try $0.sourceModels(filter) }
     }

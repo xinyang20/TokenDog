@@ -15,6 +15,29 @@ struct LedgerQueryTests {
     try work(UsageLedger(url: url), url)
   }
 
+  @Test func menuChoicesRespectThePeriodAndFamilySelectionIncludesAllEfforts() throws {
+    try fixture { ledger, _ in
+      let t = Date(timeIntervalSince1970: 1_793_836_800)
+      let period = DateInterval(start: t, duration: 3600)
+      func event(_ id: String, _ model: String, _ seconds: Double, _ project: String) -> UsageEvent {
+        UsageEvent(id: id, source: .openCode, sessionID: id, project: project, model: model,
+                   timestamp: t.addingTimeInterval(seconds), input: 10, output: 5)
+      }
+      try ledger.upsert([event("a","claude-opus-5-5-medium",0,"/new"), event("b","claude-opus-5-5-thinking-high",10,"/new"),
+                         event("c","gpt-6-astra",3600,"/old"), event("d","claude-opus-5-5",-1,"/old")])
+      let menu = try ledger.filterChoices(in: period)
+      #expect(menu[.model]?.map(\.key) == ["claude-opus-5-5"])
+      #expect(menu[.model]?.first?.lastActive == t.addingTimeInterval(10))
+      #expect(menu[.project]?.count == 1)
+      #expect(try ledger.filterChoices(in: nil)[.project]?.count == 2)
+      #expect(try ledger.totals(.init(interval: period, modelFamily: "claude-opus-5-5")).tokens == 30)
+      #expect(try ledger.totals(.init(modelFamily: "claude-opus-5-5")).events == 3)
+      #expect(try ledger.totals(.init(model: "claude-opus-5-5-medium")).events == 1)
+      #expect(FilterModel.family("grok-4.7-high-fast") == "grok-4.7-fast")
+      #expect(FilterModel.vendor("custom:gpt-6-astra-0") == "OpenAI")
+    }
+  }
+
   @Test func correctionMovesHourAndUnknownDoesNotBecomeZero() throws {
     try fixture { ledger, _ in
       let at = Date(timeIntervalSince1970: 1_793_836_800)

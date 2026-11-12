@@ -141,26 +141,30 @@ extension QuotaCenter {
             return lines.compactMap { line in
                 if forMenu, case .window(let window) = line.reading,
                    !window.scope.isEmpty, window.scope != scope { return nil }
-                let name = (QuotaProvider(rawValue: key)?.label ?? key.capitalized) + " · " + line.label
-                var favorite = line
-                if forMenu {
-                    favorite.menuReadingSource = menuReadingSource(for: line, provider: key)
-                    favorite.menuRowKey = [key, scope ?? "", line.id]
-                    if case .window(let window) = line.reading {
-                        favorite.menuRowKey.append(window.cycle.rawValue)
-                        if window.cycle == .reported, let minutes = window.durationMinutes {
-                            favorite.menuRowKey.append(String(minutes))
-                        }
-                    }
-                }
-                favorite.label = retained ? name + " · 保留旧值" : name
-                favorite.retained = retained
-                return favorite
+                return favoriteLine(line, key: key, scope: scope, retained: retained)
             }
         }
         // With automatic selection, give each visible subscription a place before its second meter.
         let first = groups.compactMap(\.first)
         return first + groups.flatMap { $0.dropFirst() }
+    }
+
+    func favoriteLine(_ line: QuotaDisplayLine, key: String, scope: String?, retained: Bool) -> QuotaDisplayLine {
+        let name = (QuotaProvider(rawValue: key)?.label ?? key.capitalized) + " · " + line.label
+        var favorite = line
+        if let scope {
+            favorite.menuReadingSource = menuReadingSource(for: line, provider: key)
+            favorite.menuRowKey = [key, scope, line.id]
+            if case .window(let window) = line.reading {
+                favorite.menuRowKey.append(window.cycle.rawValue)
+                if window.cycle == .reported, let minutes = window.durationMinutes {
+                    favorite.menuRowKey.append(String(minutes))
+                }
+            }
+        }
+        favorite.label = retained ? name + " · 保留旧值" : name
+        favorite.retained = retained
+        return favorite
     }
 
     private func menuReadingSource(for line: QuotaDisplayLine, provider key: String) -> String? {
@@ -246,6 +250,8 @@ struct QuotaView: View {
         self.ledgerRevision = ledgerRevision
     }
     @Environment(\.openSettings) private var openSettings
+    @State private var cardFrames: [String: CGRect] = [:]
+    @GestureState private var dropTarget: String?
     @State private var connect: QuotaProvider?
     @State private var cursor = false
     @State private var factoryEntry = false
@@ -333,16 +339,30 @@ struct QuotaView: View {
                         SectionHeading(title: "还没有额度快照", detail: "可立即读取已登录的 Codex 和 Cursor，或连接下方的服务。")
                     }
                     TimelineView(.periodic(from: .now, by: 60)) { timeline in
-                        let providers = QuotaCenter.providerKeys.filter { center.isVisible($0) }
+                        let providers = center.cardOrder.filter { center.isVisible($0) }
                         let disconnected = providers.filter(center.isUnconfiguredProvider).compactMap(QuotaProvider.init(rawValue:))
                         if providers.isEmpty {
                             ContentUnavailableView("已隐藏所有方案", systemImage: "eye.slash", description: Text("在「管理显示」中可重新显示。"))
                         }
-                        QuotaCardGrid {
+                        AdaptiveCardGrid {
                             ForEach(providers.filter { !center.isUnconfiguredProvider($0) }, id: \.self) { key in
                                 quotaCard(key, now: max(timeline.date, .now))
+                                    .overlay {
+                                        if dropTarget == key {
+                                            RoundedRectangle(cornerRadius: Theme.radius)
+                                                .strokeBorder(Theme.accent, lineWidth: 2).allowsHitTesting(false)
+                                        }
+                                    }
+                                    .background {
+                                        GeometryReader { card in
+                                            Color.clear.preference(key: QuotaCardFrames.self,
+                                                value: [key: card.frame(in: .named("quotaCards"))])
+                                        }
+                                    }
                             }
                         }
+                        .coordinateSpace(name: "quotaCards")
+                        .onPreferenceChange(QuotaCardFrames.self) { cardFrames = $0 }
                         if !disconnected.isEmpty {
                             DisclosureGroup(isExpanded: $showsDisconnected) {
                                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), alignment: .leading)], alignment: .leading) {
@@ -380,6 +400,17 @@ struct QuotaView: View {
         }
     }
 
+    private func reorderCard(_ source: String) -> some Gesture {
+        DragGesture(minimumDistance: 5, coordinateSpace: .named("quotaCards"))
+            .updating($dropTarget) { drag, target, _ in
+                target = cardFrames.first { $0.key != source && $0.value.contains(drag.location) }?.key
+            }
+            .onEnded { drag in
+                guard let target = cardFrames.first(where: { $0.value.contains(drag.location) })?.key else { return }
+                withAnimation { _ = center.moveCard(source, onto: target) }
+            }
+    }
+
     private func quotaCard(_ key: String, now: Date) -> some View {
         let lines = center.lines(for: key, now: now), provider = QuotaProvider(rawValue: key)
         let observed = center.displayedSnapshot(key)?.observedAt ?? lines.map(\.observedAt).max() ?? (key == "codex" ? center.localCodex?.observedAt : nil)
@@ -398,6 +429,9 @@ struct QuotaView: View {
                         .foregroundStyle(issue != nil ? Theme.danger : presentation.label == "正常" ? Theme.good : Theme.muted)
                         .padding(.horizontal, 7).padding(.vertical, 3).background(Theme.layer, in: Capsule())
                 }
+                .contentShape(Rectangle())
+                .gesture(reorderCard(key))
+                .help("拖动标题可调整额度卡片顺序")
                 if let help = presentation.guidance { Text(help).font(Theme.small).foregroundStyle(Theme.muted) }
                 if let plan = center.displayedSnapshot(key)?.plan { Text(plan).font(Theme.label).foregroundStyle(Theme.muted) }
                 if key == "cursor", center.snapshots[key] != nil, center.desktopEnabled.contains(key), center.demoState == nil {

@@ -57,8 +57,10 @@ struct StatusPanel: View {
                          retry: retry, phase: store.query.phase)
           .id(window)
       }
-      Divider()
-      MenuFavoriteQuotas(center: quotas)
+      if quotas.trackedMenuQuotas?.isEmpty != true {
+        Divider()
+        MenuFavoriteQuotas(center: quotas)
+      }
       Divider()
 
       HStack(spacing: 8) {

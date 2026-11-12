@@ -52,8 +52,9 @@ enum WallProjection {
 
     static func hit(_ location: CGPoint, columns: [WallColumn]) -> Date? {
         for column in columns.reversed() {
-            if column.top.contains(location) { return column.id }
-            if column.sides.contains(where: { $0.contains(location) }) { return nil }
+            if column.top.contains(location) || column.sides.contains(where: { $0.contains(location) }) {
+                return column.id
+            }
         }
         return nil
     }

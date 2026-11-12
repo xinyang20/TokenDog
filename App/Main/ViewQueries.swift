@@ -16,9 +16,10 @@ extension LedgerTotals {
     @MainActor var tokenText: String { ShortFormat.tokens(known == 0 ? nil : tokens) }
     var displayMoney: DisplayMoney { MoneyDisplay.shared.value(money) }
     var totalMoney: DisplayMoney { MoneyDisplay.shared.value(money, total: true) }
-    var totalCostText: String {
+    var totalCostText: String { totalCostText(compact: false) }
+    func totalCostText(compact: Bool) -> String {
         guard !money.isEmpty else { return costText }
-        return (pricedEvents > 0 && pricedEvents < events ? "≥ " : "") + totalMoney.marked
+        return (pricedEvents > 0 && pricedEvents < events ? "≥ " : "") + totalMoney.marked(compact: compact)
     }
     var costText: String {
         let parts = [usdEvents > 0 ? ShortFormat.money(usd) : nil, cnyEvents > 0 ? ShortFormat.money(cny, currency: "CNY") : nil].compactMap { $0 }
@@ -63,7 +64,8 @@ extension UsageFilter {
     func ledger(interval: DateInterval?) -> LedgerFilter {
         LedgerFilter(
             interval: interval, source: source, project: project,
-            model: model, provider: billingChannel, grokBotOnly: grokBotOnly)
+            model: includesModelVariants ? nil : model, modelFamily: includesModelVariants ? model : nil,
+            provider: billingChannel, grokBotOnly: grokBotOnly)
     }
 }
 extension Bucket {
@@ -88,7 +90,8 @@ extension Bucket {
     private(set) var completedReport: ReportKey?
     @Published private(set) var daily: [Date: LedgerTotals] = [:]
     @Published private(set) var compact = CompactSnapshot()
-    @Published private(set) var choices: [LedgerDimension: [LedgerGroup]] = [:]
+    @Published private(set) var choices: [LedgerDimension: [LedgerChoice]] = [:]
+    private(set) var choicesInterval: DateInterval?
     private var generation = 0
     private var compactGeneration = 0
 
@@ -126,14 +129,15 @@ extension Bucket {
         }
     }
 
-    func loadChoices(service: TokenDogService) async {
+    func loadChoices(service: TokenDogService, interval: DateInterval?) async {
         do {
-            var result: [LedgerDimension: [LedgerGroup]] = [:]
-            for dimension in LedgerDimension.allCases {
-                result[dimension] = try await service.groups(dimension)
-            }
-            choices = result
-        } catch { choices = [:] }
+            let values = try await service.filterChoices(in: interval)
+            try Task.checkCancellation()
+            choicesInterval = interval
+            choices = values
+        } catch {
+            if !Task.isCancelled { choices = [:] }
+        }
     }
 
     func reloadCompact(service: TokenDogService) async {

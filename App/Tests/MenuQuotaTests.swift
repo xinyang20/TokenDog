@@ -21,6 +21,32 @@ import XCTest
         }, windowSamples: samples)
     }
 
+    func testCustomPanelSelectionCanBeEmptyAndStaysBoundToTheSelectedAccount() throws {
+        let suite = "TokenDog-menu-tracking-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let center = QuotaCenter(demoState: .empty, visibilityDefaults: defaults)
+        center.applyReadingEnabled(true, for: .go)
+        let reading = snapshot(["A", "B", "C", "D"].map { sample($0, label: $0) })
+        try center.keep(reading, key: "go", scopeOverride: "first")
+        let ids = center.menuQuotaOptions(at: observed).map(\.id)
+        XCTAssertEqual(ids.count, 4)
+        let subset = Array(ids.reversed().prefix(2))
+        center.setTrackedMenuQuotas(subset + subset + ids)
+        XCTAssertEqual(center.menuPanelLines(at: observed).count, 3)
+        center.setTrackedMenuQuotas(subset)
+        XCTAssertEqual(center.menuPanelLines(at: observed).map(\.label), ["OpenCode Go · D", "OpenCode Go · C"])
+        XCTAssertEqual(QuotaCenter(demoState: .empty, visibilityDefaults: defaults).trackedMenuQuotas, subset)
+        try center.keep(reading, key: "go", scopeOverride: "second")
+        XCTAssertTrue(center.menuPanelLines(at: observed).isEmpty)
+        center.setTrackedMenuQuotas([])
+        XCTAssertEqual(QuotaCenter(demoState: .empty, visibilityDefaults: defaults).trackedMenuQuotas, [])
+        XCTAssertTrue(center.menuPanelLines(at: observed).isEmpty)
+        center.setTrackedMenuQuotas(nil)
+        XCTAssertNil(QuotaCenter(demoState: .empty, visibilityDefaults: defaults).trackedMenuQuotas)
+        XCTAssertEqual(center.menuPanelLines(at: observed).count, 3)
+    }
+
     func testPairingWindowSummariesKeepsUniqueResetAndPreservesConflictingBoundaries() throws {
         let center = QuotaCenter(demoState: .empty)
         center.applyReadingEnabled(true, for: .go)

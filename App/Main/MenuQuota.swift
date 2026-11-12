@@ -35,6 +35,7 @@ struct MenuQuotaOption: Identifiable {
     let countdownText: String?
     let balanceText: String?
     var resetsAt: Date? = nil
+    var detailLine: QuotaDisplayLine?
 }
 
 extension QuotaCenter {
@@ -51,8 +52,9 @@ extension QuotaCenter {
             } ?? []
             let retained = menuRetainsFailedReading(for: provider)
             for line in menuVisibleLines(for: provider, now: now) {
-                if let option = menuOption(for: line, provider: provider, scope: scope,
+                if var option = menuOption(for: line, provider: provider, scope: scope,
                                            legacy: legacy, retained: retained, now: now) {
+                    option.detailLine = favoriteLine(line, key: provider, scope: scope, retained: retained)
                     options.append(option)
                 }
             }

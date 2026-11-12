@@ -91,7 +91,8 @@ struct FactoryDroidTests {
         #expect(try await service.totals(.init(interval: recent)).tokens == 26)
         #expect(try await service.series(bucket: .day).reduce(0) { $0 + $1.totals.tokens } == 26)
         let period = try await service.subscriptionUsage(plan: .factory, pool: .factoryCore, interval: recent)
-        #expect(period.unattributed.tokens == 26 && period.confirmed.records == 0 && period.unattributed.knownRequests == 0)
+        // This session mixes hosted and custom models; its delta stays local.
+        #expect(period.unattributed.records == 0 && period.confirmed.records == 0)
         let all = try await service.totals()
         #expect(all.tokens == 126 && all.pricedEvents == 0)
         let details = try await service.details(source: .droid)
@@ -233,8 +234,99 @@ struct FactoryDroidTests {
         let all = try await service.totals()
         #expect(all.tokens == 106 && all.reasoning == 4)
         let details = try await service.details(source: .droid)
-        #expect(details.filter { $0.event.total == nil }.count == 1)
-        #expect(details.first { $0.event.total == 6 }?.event.observationStart == nil)
+        #expect(details.compactMap(\.event.total).sorted() == [1, 5, 100])
+        #expect(details.first { $0.event.total == 1 }?.event.observationStart == epoch.addingTimeInterval(1))
+        #expect(all.output == 4)
+    }
+
+    @Test func v10DeltasAreRepairedInPlaceAndTheNextScanOnlyAddsGrowth() async throws {
+        let root = try directory()
+        defer { try? fm.removeItem(at: root) }
+        let db = root.appending(path: "index.sqlite")
+        let src = LocalSource(kind: .droid, url: root)
+        let file = root.appending(path: "sessions/a/s.settings.json")
+        func reading(_ input: Int) -> [String: Any] {
+            sample(input, extra: ["outputTokens": 7, "cacheReadTokens": 400, "thinkingTokens": 3])
+        }
+        do {
+            let service = try TokenDogService(databaseURL: db)
+            try write(reading(10), to: file, at: epoch)
+            let transcript = file.deletingLastPathComponent().appending(path: "s.jsonl")
+            try Data(#"{"type":"session_start","id":"s","timestamp":"2026-11-13T00:00:00Z"}\#n{"type":"message","message":{"role":"assistant","modelId":"claude-opus-5-5"}}"#.utf8).write(to: transcript)
+            _ = try await service.refresh(src)
+            try write(reading(15), to: file, at: epoch.addingTimeInterval(5))
+            _ = try await service.refresh(src)
+            let legacy = try UsageLedger(url: db)
+            try legacy.db.execute("""
+                UPDATE events SET reported_total=NULL WHERE source='droid';
+                UPDATE droid_baselines SET payload=json_remove(payload,'$.accountedTotal');
+                PRAGMA user_version=10;
+                """)
+            try legacy.rebuildAllFacts()
+            #expect(try await service.totals().tokens == 0)
+        }
+        let migrated = try TokenDogService(databaseURL: db)
+        let retained = try await migrated.details(source: .droid)
+        #expect(retained.compactMap(\.event.total).sorted() == [5, 420])
+        let snapshot = try #require(retained.first { $0.event.total == 420 })
+        #expect(snapshot.event.output == 10 && snapshot.event.reasoning == 3 && snapshot.event.promptTokens == 410)
+        #expect(snapshot.estimate?.amount == Decimal(320) / 1_000_000)
+        #expect(try await migrated.refresh(src).imported == 0)
+        try write(reading(21), to: file, at: epoch.addingTimeInterval(10))
+        #expect(try await migrated.refresh(src).imported == 1)
+        let reopened = try TokenDogService(databaseURL: db)
+        #expect(try await reopened.totals().tokens == 431)
+        let recent = DateInterval(start: epoch, end: epoch.addingTimeInterval(11))
+        let window = try await reopened.subscriptionUsage(plan: .factory, pool: .factoryStandard, interval: recent)
+        #expect(window.unattributed.tokens == 11 && window.crossingRecords == 1)
+    }
+
+    @Test func customSlotKeepsTokensAndAPIValueOutsideTheFactoryWindow() async throws {
+        let root = try directory()
+        defer { try? fm.removeItem(at: root) }
+        let service = try TokenDogService(databaseURL: root.appending(path: "index.sqlite"))
+        let file = root.appending(path: "sessions/a/s.settings.json")
+        var settings = sample(100, extra: ["outputTokens": 20, "thinkingTokens": 5, "cacheReadTokens": 50])
+        settings["model"] = "custom:gpt-6-astra-0"
+        try write(settings, to: file, at: epoch)
+        let log = file.deletingLastPathComponent().appending(path: "s.jsonl")
+        let start = epoch.addingTimeInterval(-10)
+        let header = #"{"type":"session_start","id":"s","timestamp":"\#(start.ISO8601Format())"}"#
+        try Data([header, #"{"type":"message","message":{"role":"assistant","modelId":"gpt-6-astra"}}"#].joined(separator: "\n").utf8).write(to: log)
+        _ = try await service.refresh(.init(kind: .droid, url: root))
+        let row = try #require(try await service.details(source: .droid).first)
+        #expect(row.event.model == "custom:gpt-6-astra-0" && row.event.total == 175)
+        #expect(row.estimate?.amount == Decimal(2300) / 1_000_000)
+        let window = try await service.subscriptionUsage(plan: .factory, pool: .factoryStandard, interval: DateInterval(start: start, end: epoch.addingTimeInterval(1)))
+        #expect(window.unattributed.records == 0 && window.confirmed.records == 0)
+    }
+
+    @Test func defaultCacheWriteRatesSurviveReopenAndCustomValueStaysOutsideSubscription() throws {
+        let root = try directory()
+        defer { try? fm.removeItem(at: root) }
+        let path = root.appending(path: "ledger.sqlite")
+        let claude = "claude-opus-5-5", custom = "custom:gpt-6-astra-0"
+        func reading(_ id: String, model: String, writes: Int) -> UsageEvent {
+            UsageEvent(id: id, source: .droid, sessionID: "s", model: model, timestamp: epoch, input: 100,
+                output: 10, cacheRead: 10, cacheWrite: writes, reportedTotal: 120 + writes,
+                observationStart: epoch.addingTimeInterval(-10), observationEnd: epoch)
+        }
+        try UsageLedger(url: path).upsert([reading("hosted", model: claude, writes: 20),
+                                          reading("byok", model: custom, writes: 20),
+                                          reading("no-write", model: claude, writes: 0)])
+        let reopened = try UsageLedger(url: path)
+        let rows = try reopened.details(source: .droid)
+        let hosted = try #require(rows.first { $0.event.id == "hosted" }?.estimate)
+        let byok = try #require(rows.first { $0.event.id == "byok" }?.estimate)
+        #expect(hosted.cacheWriteDefault == .fiveMinutes && hosted.cacheWritePerMillion == 5)
+        #expect(hosted.amount == Decimal(702) / 1_000_000)
+        #expect(byok.cacheWriteDefault == .thirtyMinutes && byok.cacheWritePerMillion == 12.5)
+        #expect(byok.amount == Decimal(1760) / 1_000_000)
+        #expect(rows.first { $0.event.id == "no-write" }?.estimate?.tier == "官方价目")
+        let window = try reopened.subscriptionUsage(plan: .factory, pool: .factoryStandard,
+            interval: DateInterval(start: epoch.addingTimeInterval(-15), end: epoch.addingTimeInterval(1)))
+        #expect(Set(window.models.keys) == [claude] && window.primary.pricedRecords == 2)
+        #expect(CacheWriteDefault.notes(in: window.primary.money) == [CacheWriteDefault.fiveMinutes.label])
     }
 
     @Test func factoryRatesPreserveZeroMissingAndIndependentPools() throws {

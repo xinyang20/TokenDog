@@ -134,6 +134,33 @@ struct QuotaProblem: Equatable {
 final class QuotaCenter: ObservableObject {
     static let providerKeys = ["codex", "cursor"] + QuotaProvider.allCases.map(\.rawValue)
     private let visibilityDefaults: UserDefaults?
+    @Published private(set) var cardOrder: [String] {
+        didSet { visibilityDefaults?.set(cardOrder, forKey: "quota.cardOrder") }
+    }
+    @Published private(set) var trackedMenuQuotas: [MenuQuotaID]? {
+        didSet {
+            if let trackedMenuQuotas {
+                visibilityDefaults?.set(try? JSONEncoder().encode(trackedMenuQuotas), forKey: "quota.menuTracked")
+            } else { visibilityDefaults?.removeObject(forKey: "quota.menuTracked") }
+        }
+    }
+
+    func moveCard(_ source: String, onto target: String) -> Bool {
+        guard source != target, let from = cardOrder.firstIndex(of: source),
+              let to = cardOrder.firstIndex(of: target) else { return false }
+        var result = cardOrder
+        result.insert(result.remove(at: from), at: to)
+        cardOrder = result
+        return true
+    }
+
+    func setTrackedMenuQuotas(_ ids: [MenuQuotaID]?) {
+        trackedMenuQuotas = ids.map { ids in
+            var seen = Set<MenuQuotaID>()
+            return Array(ids.filter { seen.insert($0).inserted }.prefix(3))
+        }
+    }
+
     @Published private(set) var hiddenQuotaItems: Set<String> {
         didSet { visibilityDefaults?.set(hiddenQuotaItems.sorted(), forKey: "quota.hiddenItems") }
     }
@@ -216,6 +243,12 @@ final class QuotaCenter: ObservableObject {
         self.demoState = demoState
         let displayStore = visibilityDefaults ?? (demoState == nil ? .standard : nil)
         self.visibilityDefaults = displayStore
+        var seen = Set<String>()
+        let savedOrder = displayStore?.stringArray(forKey: "quota.cardOrder") ?? []
+        cardOrder = (savedOrder + Self.providerKeys).filter { Self.providerKeys.contains($0) && seen.insert($0).inserted }
+        trackedMenuQuotas = displayStore?.data(forKey: "quota.menuTracked").flatMap {
+            try? JSONDecoder().decode([MenuQuotaID].self, from: $0)
+        }
         hiddenQuotaItems = Set(displayStore?.stringArray(forKey: "quota.hiddenItems") ?? [])
         self.folder = historyDirectory ?? URL.applicationSupportDirectory.appending(path: "TokenDog/quotas")
         self.usesDiskHistory = demoState == nil || historyDirectory != nil

@@ -57,14 +57,28 @@ extension QuotaDisplayLine {
     }
 }
 
+extension QuotaCenter {
+    func menuPanelLines(at now: Date) -> [QuotaDisplayLine] {
+        guard let trackedMenuQuotas else { return Array(favoriteLines(at: now, forMenu: true).prefix(3)) }
+        guard !trackedMenuQuotas.isEmpty else { return [] }
+        let options = menuQuotaOptions(at: now)
+        return trackedMenuQuotas.compactMap { id in
+            guard let option = options.first(where: { $0.id == id }), var line = option.detailLine else { return nil }
+            line.label = option.title + (line.retained ? " · 保留旧值" : "")
+            line.menuRowKey = [id.provider, id.scope, id.kind.rawValue] + id.key
+            return line
+        }
+    }
+}
+
 struct MenuFavoriteQuotas: View {
     @ObservedObject var center: QuotaCenter
 
     var body: some View {
-        let resets = center.favoriteLines(at: .now, forMenu: true).prefix(3).compactMap(\.reset)
+        let resets = center.menuPanelLines(at: .now).compactMap(\.reset)
         TimelineView(MenuQuotaTimeline(countdownDates: resets)) { clock in
             let now = max(clock.date, .now)
-            let rows = center.favoriteLines(at: now, forMenu: true).prefix(3)
+            let rows = center.menuPanelLines(at: now)
             VStack(alignment: .leading, spacing: 7) {
                 Text("关注的额度").font(Theme.label.weight(.semibold)).foregroundStyle(Theme.ink)
                 if rows.isEmpty {

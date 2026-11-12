@@ -120,7 +120,7 @@ struct PreferencesWindow: View {
                     @Bindable var display = NumberDisplay.shared
                     VStack(alignment: .leading) {
                         Picker("额度显示", selection: $display.showsRemaining) { Text("已使用").tag(false); Text("剩余").tag(true) }.pickerStyle(.segmented)
-                        Picker("关注的额度", selection: $quotas.pinned) {
+                        Picker("自动关注的服务", selection: $quotas.pinned) {
                             Text("自动选择").tag("")
                             ForEach(QuotaProvider.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
                             Text("Codex").tag("codex"); Text("Cursor").tag("cursor")

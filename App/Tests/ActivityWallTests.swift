@@ -5,6 +5,23 @@ import XCTest
 @testable import TokenDog
 
 @MainActor final class ActivityWallTests: XCTestCase {
+    func testVisibleSidesWinOverFacesBehindThemAtDifferentAngles() throws {
+        let dates = (0..<7).map { Date(timeIntervalSince1970: Double($0) * 86400) }
+        let levels = Dictionary(uniqueKeysWithValues: dates.map { ($0, 5) })
+        for angle in [-0.25, 1.9] {
+            let columns = WallProjection.columns(dates: dates, leading: 0, levels: levels, observed: Set(dates),
+                size: CGSize(width: 440, height: 175), angle: angle, pitch: 0.55, zoom: 1)
+            let front = try XCTUnwrap(columns.last)
+            XCTAssertEqual(front.sides.count, 2)
+            for side in front.sides {
+                let p = CGPoint(x: side.boundingRect.midX, y: side.boundingRect.midY)
+                XCTAssertFalse(front.top.contains(p))
+                XCTAssertEqual(WallProjection.hit(p, columns: columns), front.id)
+            }
+            XCTAssertNil(WallProjection.hit(.zero, columns: columns))
+        }
+    }
+
     func testTopFaceHitAndRotationFrameTime() throws {
         let dates = (0..<365).map { Date(timeIntervalSince1970: Double($0) * 86400) }
         let observed = Set(dates)

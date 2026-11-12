@@ -5,16 +5,18 @@ public struct LedgerFilter: Equatable, Sendable {
   public var source: SourceKind?
   public var project: String?
   public var model: String?
+  public var modelFamily: String?
   public var provider: String?
   public var grokBotOnly: Bool
   public init(
     interval: DateInterval? = nil, source: SourceKind? = nil, project: String? = nil,
-    model: String? = nil, provider: String? = nil, grokBotOnly: Bool = false
+    model: String? = nil, modelFamily: String? = nil, provider: String? = nil, grokBotOnly: Bool = false
   ) {
     self.interval = interval
     self.source = source
     self.project = project
     self.model = model
+    self.modelFamily = modelFamily
     self.provider = provider
     self.grokBotOnly = grokBotOnly
   }

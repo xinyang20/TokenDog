@@ -105,13 +105,52 @@ import XCTest
         XCTAssertEqual(center.visibleLines(for: "go").count, 2)
     }
 
+    func testCardOrderSurvivesRestartAndRestoringHiddenProviders() throws {
+        let suite = "TokenDog-card-order-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(["cursor", "cursor", "removed"], forKey: "quota.cardOrder")
+        let center = QuotaCenter(demoState: .empty, visibilityDefaults: defaults)
+        XCTAssertEqual(center.cardOrder, ["cursor"] + QuotaCenter.providerKeys.filter { $0 != "cursor" })
+        center.setVisible(false, provider: "codex")
+        XCTAssertTrue(center.moveCard("factory", onto: "cursor"))
+        XCTAssertEqual(center.cardOrder.prefix(3), ["factory", "cursor", "codex"])
+        XCTAssertFalse(center.moveCard("factory", onto: "factory"))
+        let reopened = QuotaCenter(demoState: .empty, visibilityDefaults: defaults)
+        reopened.setVisible(true, provider: "codex")
+        XCTAssertEqual(reopened.cardOrder, center.cardOrder)
+        XCTAssertTrue(reopened.moveCard("factory", onto: "codex"))
+        XCTAssertEqual(reopened.cardOrder.prefix(3), ["cursor", "codex", "factory"])
+    }
+
     func testGridMatchesCardHeightsWithinEachRow() async throws {
+        let sizes = try await measureCards(uniformHeight: false)
+        let first = try XCTUnwrap(sizes[0])
+        XCTAssertEqual(first.height, 67, accuracy: 0.5)
+        XCTAssertEqual(sizes[1], first)
+        XCTAssertEqual(sizes[2], first)
+        let second = try XCTUnwrap(sizes[3])
+        XCTAssertEqual(second.height, 154, accuracy: 0.5)
+        XCTAssertEqual(sizes[4], second)
+        XCTAssertEqual(first.width, second.width)
+    }
+
+    func testUniformCardButtonsFillEveryCellIncludingTheLastRow() async throws {
+        let sizes = try await measureCards(uniformHeight: true)
+        let first = try XCTUnwrap(sizes[0])
+        XCTAssertEqual(first.height, 154, accuracy: 0.5)
+        XCTAssertTrue(sizes.values.allSatisfy { $0 == first })
+    }
+
+    private func measureCards(uniformHeight: Bool) async throws -> [Int: CGSize] {
         var sizes: [Int: CGSize] = [:]
         let heights: [CGFloat] = [26, 45, 67, 154, 99]
-        let layout = QuotaCardGrid {
+        let layout = AdaptiveCardGrid(uniformHeight: uniformHeight) {
             ForEach(heights.indices, id: \.self) { i in
-                Text("方案 \(i)").frame(height: heights[i]).frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .onGeometryChange(for: CGSize.self) { $0.size } action: { sizes[i] = $0 }
+                Button {} label: {
+                    Text("方案 \(i)").frame(height: heights[i]).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .onGeometryChange(for: CGSize.self) { $0.size } action: { sizes[i] = $0 }
+                }.buttonStyle(.plain)
             }
         }
         let host = NSHostingView(rootView: layout.frame(width: 850))
@@ -122,13 +161,6 @@ import XCTest
         defer { window.orderOut(nil); window.contentView = nil }
         try await Task.sleep(for: .milliseconds(150))
         XCTAssertEqual(sizes.count, 5)
-        let first = try XCTUnwrap(sizes[0])
-        XCTAssertEqual(first.height, 67, accuracy: 0.5)
-        XCTAssertEqual(sizes[1], first)
-        XCTAssertEqual(sizes[2], first)
-        let second = try XCTUnwrap(sizes[3])
-        XCTAssertEqual(second.height, 154, accuracy: 0.5)
-        XCTAssertEqual(sizes[4], second)
-        XCTAssertEqual(first.width, second.width)
+        return sizes
     }
 }

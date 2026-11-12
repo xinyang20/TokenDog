@@ -120,9 +120,9 @@ struct TokenComposition: View {
         ]
     }
     var body: some View {
+        let sum = parts.reduce(0.0) { $0 + Double($1.1) }
         VStack(alignment: .leading, spacing: 8) {
             GeometryReader { geo in
-                let sum = parts.reduce(0.0) { $0 + Double($1.1) }
                 HStack(spacing: 0) {
                     ForEach(parts.indices, id: \.self) { i in
                         parts[i].2.frame(width: sum > 0 ? geo.size.width * Double(parts[i].1) / sum : 0)
@@ -137,6 +137,9 @@ struct TokenComposition: View {
                         Text(parts[i].0)
                         Spacer()
                         Text(ShortFormat.tokens(parts[i].1)).help(parts[i].1.formatted())
+                        Text(sum > 0 ? (Double(parts[i].1) / sum).formatted(.percent.precision(.fractionLength(0...1))) : "—")
+                            .monospacedDigit().frame(minWidth: 48, alignment: .trailing)
+                            .help("占四个已知分项合计的比例")
                     }
                 }.font(Theme.small).foregroundStyle(Theme.muted)
             }
@@ -224,7 +227,7 @@ struct UsageSummaryBanner: View {
             }
             Rectangle().fill(Theme.onHero.opacity(0.17)).frame(height: 1)
             HStack(spacing: 14) {
-                fact("API 等价值", data.totals.totalCostText, detail: "已定价覆盖 " + data.totals.coverage,
+                fact("API 等价值", data.totals.totalCostText(compact: true), detail: "已定价覆盖 " + data.totals.coverage,
                      help: data.totals.totalMoney.notes.joined(separator: " · "))
                 fact("会话", ShortFormat.tokens(data.sessionCount), detail: "\(data.projectCount.formatted()) 个活跃项目", help: data.sessionCount.formatted())
                 Button { showsSpeed.toggle() } label: {

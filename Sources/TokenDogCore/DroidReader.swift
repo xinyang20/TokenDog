@@ -45,13 +45,20 @@ struct DroidMeter: Codable, Equatable {
     let counters: [String: Int]
     let credits: Double?
 
-    // Without an independent total, overlapping cache/thinking categories cannot be summed safely.
-    var total: Int? {
-        if let reported = counters["totalTokens"] { return reported }
-        guard counters["thinkingTokens"] == 0, counters["cacheReadTokens"] == 0, counters["cacheCreationTokens"] == 0,
-              let input = counters["inputTokens"], let output = counters["outputTokens"] else { return nil }
-        let sum = input.addingReportingOverflow(output)
-        return sum.overflow ? nil : sum.partialValue
+    static let lanes = ["inputTokens", "outputTokens", "cacheReadTokens", "cacheCreationTokens", "thinkingTokens"]
+    // Droid's cumulative format has five separate lanes (the same convention as
+    // tokscale's Droid parser). Never infer a missing lane or add Factory credits.
+    var componentTotal: Int? { Self.sum(Self.lanes.map { counters[$0] }) }
+    var total: Int? { counters["totalTokens"] ?? componentTotal }
+    static func sum(_ counts: [Int?]) -> Int? {
+        var total = 0
+        for count in counts {
+            guard let count, count >= 0 else { return nil }
+            let (sum, overflow) = total.addingReportingOverflow(count)
+            guard !overflow else { return nil }
+            total = sum
+        }
+        return total
     }
 
     func includes(_ previous: DroidMeter) -> Bool {
@@ -144,7 +151,16 @@ struct DroidObservation {
         routed = settings.field("effectiveFactoryRouterModel")?.string("modelId")
         route = settings.string("providerLock")
         effort = settings.string("reasoningEffort")
-        model = models.count == 1 && !unnamed ? models.first : nil
+        if models.count == 1, !unnamed, let observed = models.first {
+            if let configured, configured.lowercased().hasPrefix("custom:"), !observed.lowercased().hasPrefix("custom:") {
+                // Some replies identify the API model rather than the Factory slot.
+                // Keep the custom identity only when the identifiers agree.
+                let slot = String(configured.dropFirst(7)).lowercased()
+                let underlying = slot.replacingOccurrences(of: #"-[0-9]+$"#, with: "", options: .regularExpression)
+                let name = PriceBook.canonicalModel(observed)
+                model = name == slot || name == underlying ? configured : nil
+            } else { model = observed }
+        } else { model = nil }
         hasToolEchoes = sawToolEcho
         let directory = cwd ?? entry?.string("cwd")
         var resolver = ProjectResolver()
@@ -200,6 +216,55 @@ extension TokenDogService {
 }
 
 extension UsageLedger {
+    // Rebook pre-v11 deltas, not the last session snapshot. Where the source
+    // supplied its own total the old ledger already reconciled it; do not add
+    // the historical components a second time. Runs inside the schema transaction.
+    func repairDroidComponentTotals() throws -> Set<String> {
+        let q = try db.prepare("SELECT session_id,payload FROM droid_baselines")
+        var baselines = [(String, DroidBaseline)]()
+        var changed = Set<String>()
+        while try q.next() {
+            guard let id = q.text(0), let json = q.text(1) else { throw DatabaseError.invalidLedger }
+            let b = try JSONDecoder().decode(DroidBaseline.self, from: Data(json.utf8))
+            if b.meter.counters["totalTokens"] != nil {
+                // Preserve the original reconciliation, but refresh normalized output/price.
+                changed.insert(id)
+            } else if b.meter.componentTotal != nil { baselines.append((id, b)) }
+        }
+        for (id, baseline) in baselines {
+            let prefix = id + "/snapshot/"
+            let rows = try db.statement("""
+                SELECT id,input,output,cache_read,cache_write,reasoning,reported_total FROM events
+                WHERE source='droid' AND session_id=? ORDER BY cast(substr(id,?) AS INTEGER)
+                """, [.text(id), .integer(prefix.count + 1)])
+            var cumulative = [String: Int](), booked = 0
+            var updates = [(String, Int)]()
+            while try rows.next() {
+                guard let eventID = rows.text(0), eventID.hasPrefix(prefix) else { continue }
+                for (i, lane) in DroidMeter.lanes.enumerated() {
+                    if let delta = rows.integer(Int32(i + 1)) {
+                        guard let sum = DroidMeter.sum([cumulative[lane] ?? 0, delta]) else { throw DatabaseError.invalidLedger }
+                        cumulative[lane] = sum
+                    }
+                }
+                guard let total = DroidMeter.sum(DroidMeter.lanes.map { cumulative[$0] }) else { continue }
+                let delta = total - booked
+                if rows.integer(6) != delta { updates.append((eventID, delta)) }
+                booked = total
+            }
+            // Only change sessions whose stored increments reproduce the source baseline.
+            guard DroidMeter.lanes.allSatisfy({ cumulative[$0] == baseline.meter.counters[$0] }) else { continue }
+            for (eventID, total) in updates {
+                try db.run("UPDATE events SET reported_total=? WHERE source='droid' AND id=?", [.integer(total), .text(eventID)])
+            }
+            if !updates.isEmpty { changed.insert(id) }
+            if booked != baseline.accountedTotal {
+                try db.run("UPDATE droid_baselines SET payload=json_set(payload,'$.accountedTotal',?) WHERE session_id=?", [.integer(booked), .text(id)])
+            }
+        }
+        return changed
+    }
+
     func markDroidConflict(_ file: URL, fileKey: String) throws {
         try lock.withLock {
             try db.transaction {
@@ -243,7 +308,11 @@ extension UsageLedger {
                 }
                 var events: [UsageEvent] = []
                 if now != before {
-                    let expanded = before.map { Set($0.counters.keys) != Set(now.counters.keys) || ($0.credits == nil && now.credits != nil) } ?? false
+                    let expanded = before.map { old in
+                        var added = Set(now.counters.keys).subtracting(old.counters.keys)
+                        if old.componentTotal != nil && now.componentTotal == now.total { added.remove("totalTokens") }
+                        return !added.isEmpty || (old.credits == nil && now.credits != nil)
+                    } ?? false
                     let reconciliation = before != nil && before?.total == nil && now.total != nil
                     let start = observation.metadata.startedAt ?? (now.total == 0 ? observation.measuredAt : nil)
                     let lower = expanded || reconciliation ? nil : old?.measuredAt ?? start

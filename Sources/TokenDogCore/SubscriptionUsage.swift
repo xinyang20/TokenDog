@@ -252,8 +252,8 @@ struct SubscriptionAttribution {
     if plan == .factory {
       guard [.factoryStandard, .factoryCore, .factoryPremium, .plan].contains(pool) else { throw ImportError.incompatibleFormat }
       confirmed = "0"
-      eligible = "source='droid' AND model_key NOT GLOB 'custom:*'"
-      note = "custom: 模型使用自接 API。其余本地观测仅在完整落入窗口时列为候选，具体扣款池待确认。"
+      eligible = "source='droid' AND model_key != '' AND model_key NOT GLOB 'custom:*'"
+      note = "仅统计完整落入窗口、模型已知且非 custom: 的本地观测。自接 API 和无法区分模型的记录仅计入本地账本。具体扣款池以 Factory 为准。"
       return
     }
     guard pool == .plan else { throw ImportError.incompatibleFormat }

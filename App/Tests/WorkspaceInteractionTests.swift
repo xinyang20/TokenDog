@@ -187,6 +187,15 @@ import XCTest
             try click(target.1, in: window)
             try await Task.sleep(for: .milliseconds(250))
             XCTAssertEqual(store.page, page)
+            if page == .models {
+                let shown = try visibleLabels(in: host)
+                XCTAssertTrue(shown.contains { $0.1.x < 160 && $0.0.contains("请求分析") })
+                XCTAssertTrue(shown.contains { $0.0.contains("全部工具") })
+                let scroll = try XCTUnwrap(nativeTable(in: host)?.enclosingScrollView)
+                let viewport = scroll.convert(scroll.bounds, to: host)
+                XCTAssertGreaterThan(viewport.height, 100)
+                XCTAssertTrue(host.bounds.insetBy(dx: -1, dy: -1).contains(viewport))
+            }
             if page == .sessions {
                 let list = try visibleLabels(in: host)
                 let open = try XCTUnwrap(list.first { $0.0.contains("会话详情") })

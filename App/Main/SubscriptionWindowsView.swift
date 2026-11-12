@@ -67,6 +67,22 @@ extension SubscriptionCycle {
 
 private extension SubscriptionWindowSample {
     var pickerID: String { pool.rawValue + "/" + windowKey }
+    var pickerLabel: String {
+        switch (plan, pool) {
+        case (.cursorLegacy, .cursorModels): "Cursor"
+        case (.cursorLegacy, .otherModels): "Other"
+        case (.cursorLegacy, .grokBot): "Bot"
+        default: label
+        }
+    }
+    var factoryPeriodLabel: String {
+        switch durationMinutes {
+        case 300: "5h"
+        case 10_080: "7d"
+        case 43_200: "30d"
+        default: windowKey == "billing" ? "账期" : label
+        }
+    }
 }
 
 struct ScopedWindowUsage: View {
@@ -118,9 +134,13 @@ struct ScopedWindowUsage: View {
             let visible = (current.map { [$0] } ?? []) + past.prefix(detail ? max(0,limit - (current == nil ? 0 : 1)) : 1)
             let keys = visible.compactMap { row in row.interval.map { WindowUsageCache.Key(plan: plan, pool: option.pool, interval: $0) } }
             VStack(alignment: .leading, spacing: 6) {
-                if options.count > 1 {
+                if plan == .factory && options.count > 1 {
+                    factoryPickers(options, selected: option)
+                } else if options.count > 1 {
                     let picker = Picker("窗口类型", selection: Binding(get: { option.pickerID }, set: { saved = $0; limit = 12 })) {
-                        ForEach(options, id: \.pickerID) { item in Text(item.label).tag(item.pickerID) }
+                        ForEach(options, id: \.pickerID) { item in
+                            Text(item.pickerLabel).accessibilityLabel(item.label).tag(item.pickerID)
+                        }
                     }.labelsHidden().pickerStyle(.segmented)
                     ViewThatFits(in: .horizontal) {
                         picker.fixedSize()
@@ -161,6 +181,31 @@ struct ScopedWindowUsage: View {
         }
     }
 
+    private func factoryPickers(_ options: [SubscriptionWindowSample], selected: SubscriptionWindowSample) -> some View {
+        let pools: [(SubscriptionPool, String)] = [(.factoryStandard, "Standard"), (.factoryCore, "Core"), (.factoryPremium, "Premium"), (.plan, "套餐")]
+        let visiblePools = pools.filter { pool, _ in options.contains { $0.pool == pool } }
+        let poolPicker = Picker("额度池", selection: Binding(get: { selected.pool }, set: { pool in
+            let periods = options.filter { $0.pool == pool }
+            if let next = periods.first(where: { $0.cycle == selected.cycle && $0.durationMinutes == selected.durationMinutes }) ?? periods.first(where: { $0.cycle == .weekly }) ?? periods.first {
+                saved = next.pickerID
+                limit = 12
+            }
+        })) {
+            ForEach(visiblePools, id: \.0) { pool, name in Text(name).tag(pool) }
+        }
+        let periods = options.filter { $0.pool == selected.pool }
+        let periodPicker = Picker("周期", selection: Binding(get: { selected.pickerID }, set: { saved = $0; limit = 12 })) {
+            ForEach(periods, id: \.pickerID) { item in
+                let namesClash = periods.contains { $0.pickerID != item.pickerID && $0.factoryPeriodLabel == item.factoryPeriodLabel }
+                Text(namesClash ? item.label : item.factoryPeriodLabel).accessibilityLabel(item.label).tag(item.pickerID)
+            }
+        }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { poolPicker; periodPicker }.fixedSize()
+            VStack(alignment: .leading, spacing: 4) { poolPicker; periodPicker }
+        }.labelsHidden().pickerStyle(.segmented)
+    }
+
     @ViewBuilder private func compact(_ row: SubscriptionWindowRecord?, label: String) -> some View {
         if let row {
             let usage = row.interval.flatMap { amounts[$0] }
@@ -190,7 +235,10 @@ struct ScopedWindowUsage: View {
 
 extension SubscriptionAmounts {
     var amountLabel: String {
-        if !money.isEmpty { return (pricedRecords < records ? "≥ " : "") + MoneyDisplay.shared.value(money).marked }
+        if !money.isEmpty {
+            let amount = (pricedRecords < records ? "≥ " : "") + MoneyDisplay.shared.value(money).marked
+            return ([amount] + CacheWriteDefault.notes(in: money)).joined(separator: " · ")
+        }
         let parts = [usd.map { ShortFormat.money($0) }, cny.map { ShortFormat.money($0, currency: "CNY") }].compactMap { $0 }
         return parts.isEmpty ? "—" : (pricedRecords < records ? "≥ " : "") + parts.joined(separator: " / ")
     }

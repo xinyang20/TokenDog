@@ -1,6 +1,13 @@
 import SwiftUI
 import TokenDogCore
 
+struct QuotaCardFrames: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+    }
+}
+
 enum QuotaClock {
     static func shouldRefreshOnOpen(provider: String, lastAttempt: Date?, now: Date = .now) -> Bool {
         guard let lastAttempt else { return true }
@@ -42,19 +49,24 @@ enum QuotaClock {
     }
 }
 
-/// Measure cards at their column width and stretch each row to its own tallest card.
-struct QuotaCardGrid: Layout {
-    let minimumWidth: CGFloat = 255
-    let spacing = Theme.spacing
+struct AdaptiveCardGrid: Layout {
+    var minimumWidth: CGFloat = 255
+    var columnSpacing = Theme.spacing
+    var rowSpacing = Theme.spacing
+    var uniformHeight = false
 
     private func dimensions(_ available: CGFloat, _ subviews: Subviews) -> (columns: Int, width: CGFloat, heights: [CGFloat]) {
-        let columns = max(1, min(subviews.count, Int((available + spacing) / (minimumWidth + spacing))))
-        let width = max(0, (available - CGFloat(columns - 1) * spacing) / CGFloat(columns))
+        let capacity = (available + columnSpacing) / (minimumWidth + columnSpacing)
+        let columns = Int(max(1, min(CGFloat(subviews.count), capacity)))
+        let width = max(0, (available - CGFloat(columns - 1) * columnSpacing) / CGFloat(columns))
         let proposal = ProposedViewSize(width: width, height: nil)
         var heights = Array(repeating: CGFloat.zero, count: (subviews.count + columns - 1) / columns)
         for (index, item) in subviews.enumerated() {
             let row = index / columns
             heights[row] = max(heights[row], item.sizeThatFits(proposal).height)
+        }
+        if uniformHeight, let tallest = heights.max() {
+            heights = Array(repeating: tallest, count: heights.count)
         }
         return (columns, width, heights)
     }
@@ -62,7 +74,7 @@ struct QuotaCardGrid: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? minimumWidth
         let heights = dimensions(width, subviews).heights
-        return CGSize(width: width, height: heights.reduce(0, +) + CGFloat(max(0, heights.count - 1)) * spacing)
+        return CGSize(width: width, height: heights.reduce(0, +) + CGFloat(max(0, heights.count - 1)) * rowSpacing)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -70,8 +82,8 @@ struct QuotaCardGrid: Layout {
         var y = bounds.minY
         for (index, item) in subviews.enumerated() {
             let row = index / columns, column = index % columns
-            if column == 0 && row > 0 { y += heights[row - 1] + spacing }
-            let x = bounds.minX + CGFloat(column) * (width + spacing)
+            if column == 0 && row > 0 { y += heights[row - 1] + rowSpacing }
+            let x = bounds.minX + CGFloat(column) * (width + columnSpacing)
             item.place(at: CGPoint(x: x, y: y), anchor: .topLeading,
                        proposal: ProposedViewSize(width: width, height: heights[row]))
         }
@@ -86,7 +98,7 @@ struct QuotaVisibilitySheet: View {
             PageHeading(title: "显示方案与窗口", subtitle: "选择额度页、菜单栏与灵动岛中可见的项目。历史观测仍可在窗口账本查看。")
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.spacing) {
-                    ForEach(QuotaCenter.providerKeys, id: \.self) { key in
+                    ForEach(center.cardOrder, id: \.self) { key in
                         VStack(alignment: .leading, spacing: 8) {
                             Toggle(QuotaProvider(rawValue: key)?.label ?? key.capitalized, isOn: binding(key))
                                 .font(Theme.heading)

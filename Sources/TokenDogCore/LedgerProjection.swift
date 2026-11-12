@@ -164,10 +164,12 @@ struct CursorQueryConfig: Codable, Equatable {
 /// Derived rows carry the complete unit prices used at ingestion. A detail page
 /// does not reprice old events merely because a preference or catalog changed.
 struct StoredPrice: Codable {
+  let cacheWriteDefault: CacheWriteDefault?
   let url: URL, from: Date, input: Decimal, output: Decimal
   let read: Decimal?, write: Decimal?
   let amount: Decimal
   init(_ price: MoneyEstimate) {
+    cacheWriteDefault = price.cacheWriteDefault
     url = price.sourceURL
     from = price.effectiveFrom
     input = price.inputPerMillion
@@ -243,7 +245,7 @@ final class FactWriter {
     var normalized = UsageEvent(
       id: e.id, source: e.source, sessionID: e.sessionID, project: e.project, model: model,
       provider: e.provider,
-      timestamp: e.timestamp, input: e.input, output: e.output, cacheRead: e.cacheRead,
+      timestamp: e.timestamp, input: e.input, output: e.outputIncludingReasoning, cacheRead: e.cacheRead,
       cacheWrite: e.cacheWrite, reasoning: e.reasoning,
       reportedTotal: e.reportedTotal, durationMS: e.durationMS, firstTokenMS: e.firstTokenMS,
       reportedSpeed: e.reportedSpeed, contextTokens: e.contextTokens, contextWindow: e.contextWindow,
@@ -251,7 +253,7 @@ final class FactWriter {
     normalized.factoryCredits = e.factoryCredits
     normalized.observationStart = e.observationStart
     normalized.observationEnd = e.observationEnd
-    let (price, reason) = e.isDroidAggregate && e.total == nil ? (nil, "来源未确认总 token 口径") : PriceBook.valuation(normalized)
+    let (price, reason) = PriceBook.valuation(normalized)
     let priceStatus: LedgerPriceStatus =
       price.map { $0.isCarriedForward ? .carried : .priced } ?? .unpriced
     let detail = try price.map {

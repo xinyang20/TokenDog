@@ -231,6 +231,13 @@ private final class MonthlyAmounts {
 }
 
 extension SQLiteConnection {
+    func registerModelFamily() throws {
+        let result = sqlite3_create_function_v2(handle, "filter_model_family", 1, SQLITE_UTF8 | SQLITE_DETERMINISTIC, nil, { context, _, args in
+            guard let args, let raw = sqlite3_value_text(args[0]) else { sqlite3_result_null(context); return }
+            sqlite3_result_text(context, FilterModel.family(String(cString: raw)), -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+        }, nil, nil, nil)
+        guard result == SQLITE_OK else { throw DatabaseError.sqlite(result) }
+    }
     func registerMoneyAggregate() throws {
         let result = sqlite3_create_function_v2(handle, "monthly_amounts", 9, SQLITE_UTF8, nil, nil, { context, _, args in
             guard let args, sqlite3_value_int(args[6]) + sqlite3_value_int(args[7]) > 0,

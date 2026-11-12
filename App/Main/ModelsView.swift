@@ -31,10 +31,13 @@ private struct ModelRow: Identifiable, Equatable {
     var token: Int { group.totals.tokens }
     var amount: Double { group.totals.comparableAmount ?? 0 }
     var missing: Int { max(0, token - group.totals.pricedTokens) }
+    var cacheEstimateNotes: String { CacheWriteDefault.notes(in: group.totals.money).joined(separator: " · ") }
     var state: String {
         if !pricesLoaded { return "正在读取单价" }
         if group.totals.pricedEvents == 0 { return rates.isEmpty ? "缺适用价目" : "有单价 · 缺计量" }
-        let tiers = Set(group.totals.money.map(\.tier)).sorted().joined(separator: " / ")
+        let tiers = Set(group.totals.money.map { bucket in
+            CacheWriteDefault.allCases.contains { bucket.tier.hasSuffix($0.label) } ? "官方价目" : bucket.tier
+        }).sorted().joined(separator: " / ")
         if group.totals.pricedEvents < group.totals.events { return "部分可估 · " + tiers }
         return tiers + (group.totals.carriedTokens > 0 ? " · 沿用" : "")
     }
@@ -72,6 +75,15 @@ struct ModelsView: View {
         query = store.query
     }
     var body: some View {
+        // The split view probes its detail's ideal size before it assigns a viewport.
+        // Keep wrapped card heights and the native table inside that viewport.
+        GeometryReader { viewport in
+            content.frame(width: viewport.size.width, height: viewport.size.height, alignment: .topLeading)
+        }
+        .sheet(item: $editing) { r in ManualPriceForm(store: store, model: r.group.key) }
+        .task(id: request) { await loadRates(request) }
+    }
+    private var content: some View {
         VStack(alignment: .leading, spacing: Theme.spacing) {
             PageHeading(title: "模型", subtitle: "查看模型分布、计价覆盖以及事件发生时适用的单价")
             FilterChips(store: store)
@@ -109,8 +121,6 @@ struct ModelsView: View {
                 }
             }
         }.padding(Theme.pagePadding).background(Theme.background)
-            .sheet(item: $editing) { r in ManualPriceForm(store: store, model: r.group.key) }
-            .task(id: request) { await loadRates(request) }
     }
     private var request: RateRequest {
         RateRequest(filter: store.filter.ledger(), revision: store.revision, service: store.queryService.map(ObjectIdentifier.init), retry: retry)
@@ -122,13 +132,15 @@ struct ModelsView: View {
             all.filter.source = nil
             let sourceRows = matrixKey == all ? matrix : try await service.sourceModels(all.filter)
             try Task.checkCancellation()
-            matrix = sourceRows
-            matrixKey = all
             let groups = try await service.groups(.model, filter: request.filter)
             try Task.checkCancellation()
             let selected = sourceRows.filter { request.filter.source == nil || $0.source == request.filter.source }
             let routes = Dictionary(grouping: selected, by: \.model).mapValues { $0.flatMap(\.routes) }
             let updated = groups.map { ModelRow($0, routes: routes[$0.key] ?? []) }
+            if matrixKey != all {
+                matrix = sourceRows
+                matrixKey = all
+            }
             if updated != modelRows { modelRows = updated }
             shownFilter = request.filter
             phase = groups.isEmpty ? .empty : .ready
@@ -149,7 +161,7 @@ struct ModelsView: View {
                     }
                 }.clipShape(Capsule())
             }.frame(height: 6)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 140))], alignment: .leading, spacing: 5) {
+            AdaptiveCardGrid(minimumWidth: 140, columnSpacing: 8, rowSpacing: 5, uniformHeight: true) {
                 ForEach([nil] + sources.map(Optional.some), id: \.self) { source in
                     let rows = source.flatMap { bySource[$0] } ?? matrix
                     let sum = rows.reduce(0) { $0 + $1.totals.tokens }
@@ -164,8 +176,9 @@ struct ModelsView: View {
                             Text(ShortFormat.tokens(sum) + " token · " + (Double(sum) / Double(max(1,total))).formatted(.percent.precision(.fractionLength(0...1))))
                             Text((priced < sum && (amount.usd != nil || amount.cny != nil) ? "≥ " : "") + amount.marked + " · " + String(Set(rows.map(\.model)).count) + " 个模型")
                             Text(sum > 0 ? "定价覆盖 " + (Double(priced) / Double(sum)).formatted(.percent.precision(.fractionLength(0...1))) : "仅有活动记录")
-                        }.font(Theme.small).frame(maxWidth: .infinity, alignment: .leading).padding(7)
+                        }.font(Theme.small).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(7)
                             .background(store.filter.source == source ? Theme.accent.opacity(0.13) : Theme.layer, in: RoundedRectangle(cornerRadius: 8))
+                            .contentShape(Rectangle())
                     }.buttonStyle(.plain)
                 }
             }
@@ -215,7 +228,9 @@ private struct ModelPriceTable: View {
             }.width(min: 105, ideal: 150)
             TableColumn("价格状态", value: \.state) { r in
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(r.state).foregroundStyle(r.missing > 0 ? Theme.warning : Theme.accent)
+                    Text(r.cacheEstimateNotes.isEmpty ? r.state : r.cacheEstimateNotes)
+                        .foregroundStyle(r.missing > 0 ? Theme.warning : Theme.accent)
+                        .help([r.state, r.cacheEstimateNotes].filter { !$0.isEmpty }.joined(separator: " · "))
                     if r.group.totals.pricedEvents < r.group.totals.events {
                         Text(reason(r)).font(Theme.small).foregroundStyle(Theme.muted).lineLimit(1).help(
                             reason(r))

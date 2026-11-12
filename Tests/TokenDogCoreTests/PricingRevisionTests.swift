@@ -118,6 +118,25 @@ struct PricingRevisionTests {
     }
   }
 
+  @Test func factoryQuotesRecognizeKnownCustomSlotsWithoutChangingMeteringOrIdentity() throws {
+    let date = try instant("2026-11-13T00:00:00Z")
+    let custom = "custom:gpt-6-astra-0"
+    for (source, model, input, output) in [(SourceKind.droid, custom, 10, 50), (.droid, "claude-opus-5-5", 4, 20),
+                                          (.cursor, "claude-opus-4-7-max", 5, 25)] {
+      let quote = try #require(PriceBook.rates(model: model, asOf: date, provider: source == .cursor ? "cursor" : nil, source: source))
+      #expect(quote.inputPerMillion == Decimal(input) && quote.outputPerMillion == Decimal(output))
+    }
+    #expect(PriceBook.rates(model: custom, source: .cursor) == nil)
+    #expect(PriceBook.rates(model: "custom:my-chat-0", source: .droid) == nil)
+    #expect(PriceBook.canonicalModel(custom) == custom)
+    func observed(_ total: Int?) -> UsageEvent {
+      UsageEvent(id: "", source: .droid, sessionID: "", model: custom, timestamp: date, input: 100, output: 10,
+                 cacheRead: 0, cacheWrite: 0, reportedTotal: total)
+    }
+    #expect(PriceBook.estimate(observed(nil)) == nil)
+    #expect(PriceBook.estimate(observed(110))?.amount == Decimal(1500) / 1_000_000)
+  }
+
   @Test func packageTestsNeverUseTheUserPriceHistory() {
     let temporary = FileManager.default.temporaryDirectory.standardizedFileURL
       .resolvingSymlinksInPath()

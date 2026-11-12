@@ -34,8 +34,40 @@ struct MenuBarSettings: View {
                     slot("第一项", choice: $store.menuConfiguration.first, options: options)
                     slot("第二项", choice: $store.menuConfiguration.second, options: options)
                 }
+                Divider()
+                HStack {
+                    Text("展开页关注的额度").font(Theme.label.weight(.semibold))
+                    Spacer()
+                    Toggle("自动选择", isOn: Binding(get: { quotas.trackedMenuQuotas == nil }, set: {
+                        quotas.setTrackedMenuQuotas($0 ? nil : [])
+                    }))
+                }
+                if let selected = quotas.trackedMenuQuotas {
+                    Text("已选 \(selected.count) / 3").font(Theme.small).foregroundStyle(Theme.muted)
+                    let available = Set(options.map(\.id))
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 205), alignment: .leading)], alignment: .leading) {
+                        ForEach(options) { option in
+                            trackingToggle(option.title, id: option.id, selected: selected)
+                        }
+                        ForEach(selected.filter { !available.contains($0) }, id: \.self) { id in
+                            trackingToggle(id.unavailableTitle, id: id, selected: selected)
+                        }
+                    }
+                    if options.isEmpty && selected.isEmpty {
+                        Text("读取额度后可选择要关注的窗口。").font(Theme.small).foregroundStyle(Theme.muted)
+                    }
+                }
             }
         }
+    }
+
+    private func trackingToggle(_ title: String, id: MenuQuotaID, selected: [MenuQuotaID]) -> some View {
+        Toggle(title, isOn: Binding(get: { selected.contains(id) }, set: { enabled in
+            let current = quotas.trackedMenuQuotas ?? []
+            quotas.setTrackedMenuQuotas(enabled ? current + [id] : current.filter { $0 != id })
+        }))
+        .toggleStyle(.checkbox).tint(Theme.accent)
+        .disabled(selected.count >= 3 && !selected.contains(id))
     }
 
     private func slot(_ title: String, choice: Binding<MenuMetricChoice?>, options: [MenuQuotaOption]) -> some View {

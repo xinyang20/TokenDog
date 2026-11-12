@@ -1,10 +1,20 @@
 import Foundation
 
+public enum CacheWriteDefault: Int, Codable, CaseIterable, Sendable {
+    case fiveMinutes = 5, thirtyMinutes = 30
+
+    public var label: String { "缓存写入按默认 \(rawValue) 分钟估算" }
+
+    public static func notes(in money: [MoneyBucket]) -> [String] {
+        allCases.filter { ttl in money.contains { $0.tier.hasSuffix(ttl.label) } }.map(\.label)
+    }
+}
+
 public struct MoneyEstimate: Equatable, Sendable {
     public var tier: String {
         if sourceURL.scheme == "tokendog" { return "自定义" }
         if let feed = PriceFeed.allCases.first(where: { $0.url == sourceURL }) { return "公开价目 · " + feed.rawValue }
-        return "官方价目"
+        return cacheWriteDefault.map { "官方价目 · " + $0.label } ?? "官方价目"
     }
     public let amount: Decimal
     public let currency: String
@@ -15,6 +25,7 @@ public struct MoneyEstimate: Equatable, Sendable {
     public let cacheReadPerMillion: Decimal?
     public let cacheWritePerMillion: Decimal?
     public let isCarriedForward: Bool
+    public let cacheWriteDefault: CacheWriteDefault?
 }
 
 struct PriceRow: Codable, Equatable, Sendable {
@@ -27,6 +38,7 @@ struct PriceRow: Codable, Equatable, Sendable {
     let read: Decimal?
     let write: Decimal?
     let rule: String?
+    var droidWriteDefault: CacheWriteDefault?
     var isManual: Bool { source.absoluteString == "tokendog://prices/manual" }
 }
 
@@ -53,7 +65,7 @@ public enum PriceBook {
         return URL.applicationSupportDirectory.appending(path: "TokenDog/price-updates.json")
     }()
     static let updates = PriceUpdates(official: prices, url: historyURL)
-    public static var catalogVersion: String { "2026.11.r4.1/" + updates.version }
+    public static var catalogVersion: String { "2026.11.r4.3/" + updates.version }
     public static var catalogModels: [String] { updates.models }
     public static func rates(model: String, asOf time: Date = .now, provider: String? = nil, source recordedSource: SourceKind? = nil) -> MoneyEstimate? {
         let name = canonicalModel(model)
@@ -66,8 +78,8 @@ public enum PriceBook {
         case "opencode-go": .openCode
         default: .codex
         }
-        return estimate(UsageEvent(id: "", source: recordedSource ?? source, sessionID: "", model: name, provider: route,
-                                   timestamp: time, input: 0, output: 0, cacheRead: 0, cacheWrite: 0))
+        return valuation(UsageEvent(id: "", source: recordedSource ?? source, sessionID: "", model: name, provider: route,
+                                   timestamp: time, input: 0, output: 0, cacheRead: 0, cacheWrite: 0), referenceRate: true).estimate
     }
 
     public static func canonicalModel(_ value: String) -> String {
@@ -85,9 +97,20 @@ public enum PriceBook {
         valuation(event).estimate
     }
 
-    static func valuation(_ event: UsageEvent, catalog: PriceUpdates = updates) -> (estimate: MoneyEstimate?, reason: String) {
+    static func valuation(_ event: UsageEvent, catalog: PriceUpdates = updates, referenceRate: Bool = false) -> (estimate: MoneyEstimate?, reason: String) {
         guard let raw = event.model, !raw.isEmpty else { return (nil, "缺模型") }
-        let model = canonicalModel(raw)
+        var model = canonicalModel(raw)
+        // Keep the custom route as the ledger identity. For price lookup alone,
+        // recognize a catalog model optionally followed by Factory's numeric slot.
+        if event.source == .droid, model.hasPrefix("custom:"),
+           catalog.official[model] == nil, catalog.candidates(model: model, provider: event.provider).isEmpty {
+            let name = String(model.dropFirst("custom:".count))
+            var candidates = [name]
+            if let slot = name.range(of: #"-[0-9]+$"#, options: .regularExpression) {
+                candidates.append(String(name[..<slot.lowerBound]))
+            }
+            if let known = candidates.first(where: { !$0.contains("/") && catalog.official[$0] != nil }) { model = known }
+        }
         guard model != "codex-auto-review" else { return (nil, "自动审查未报告实际模型") }
         let route = event.provider?.lowercased()
         let allowed: String?
@@ -108,7 +131,7 @@ public enum PriceBook {
         var firstReason: String?
         func tryRows(_ rows: [PriceRow]) -> (estimate: MoneyEstimate?, reason: String)? {
             guard !rows.isEmpty else { return nil }
-            let result = valuation(event, model: base, using: rows)
+            let result = valuation(event, model: base, using: rows, referenceRate: referenceRate)
             if result.estimate != nil { return result }
             if firstReason == nil { firstReason = result.reason }
             switch result.reason {
@@ -158,7 +181,7 @@ public enum PriceBook {
         return valuation(event, model: canonicalModel(model), using: rows).estimate
     }
 
-    private static func valuation(_ event: UsageEvent, model: String, using rows: [PriceRow]) -> (estimate: MoneyEstimate?, reason: String) {
+    private static func valuation(_ event: UsageEvent, model: String, using rows: [PriceRow], referenceRate: Bool = false) -> (estimate: MoneyEstimate?, reason: String) {
         guard let time = event.timestamp else { return (nil, "缺请求时间") }
         guard let row = rate(for: model, provider: event.provider, at: time, rows: rows) else {
             switch model {
@@ -169,7 +192,7 @@ public enum PriceBook {
             default: return (nil, "缺该模型与渠道的适用价目")
             }
         }
-        if event.isDroidAggregate && event.total == nil { return (nil, "累计分项是否重叠尚未确认") }
+        if !referenceRate && event.isDroidAggregate && event.total == nil { return (nil, "Factory 累计分项或总数不完整") }
         if event.isDroidAggregate, let start = event.observationStart {
             if rate(for: model, provider: event.provider, at: start, rows: rows)?.since != row.since {
                 return (nil, "观测区间跨越价目生效时间")
@@ -178,7 +201,7 @@ public enum PriceBook {
                 return (nil, "跨小时汇总缺少分时计价明细")
             }
         }
-        guard let input = event.input, let output = event.output, input >= 0, output >= 0 else { return (nil, "缺有效输入或输出计数") }
+        guard let input = event.input, let output = event.outputIncludingReasoning, input >= 0, output >= 0 else { return (nil, "缺有效输入或输出计数") }
         let write = event.cacheWrite ?? 0
         // When the independent total is exhausted by known categories, an omitted
         // cache-read count is provably zero. A missing total cannot establish that.
@@ -201,7 +224,7 @@ public enum PriceBook {
         // prompt is below the threshold, each call used the base tariff. Above it
         // we cannot recover which calls paid the long-context rate.
         case "glm51-context", "glm5-context", "glm47-context":
-            if event.isDroidAggregate || event.source == .cursor { return (nil, "汇总记录缺少单次上下文档位") }
+            if !referenceRate && (event.isDroidAggregate || event.source == .cursor) { return (nil, "汇总记录缺少单次上下文档位") }
             if prompt >= 32_768 {
                 if row.rule == "glm51-context" { (inputRate, readRate, outputRate) = (8, 2, 28) }
                 else if row.rule == "glm5-context" { (inputRate, readRate, outputRate) = (6, 1.5, 22) }
@@ -226,14 +249,18 @@ public enum PriceBook {
             }
         default: break
         }
-        guard write == 0 || row.write != nil else { return (nil, "缺适用的缓存写入单价或时长") }
+        // Droid reports cache creation tokens without their lifetime. Only catalog
+        // entries with a documented short-duration tariff opt into this estimate.
+        let defaultTTL = event.isDroidAggregate && row.write == nil ? row.droidWriteDefault : nil
+        let writeRate = row.write ?? defaultTTL.map { _ in inputRate * 1.25 }
+        guard write == 0 || writeRate != nil else { return (nil, "缺适用的缓存写入单价或时长") }
         guard read == 0 || row.read != nil else { return (nil, "缺缓存读取单价") }
-        let promptCost = Decimal(input) * inputRate + Decimal(read) * (readRate ?? 0) + Decimal(write) * (row.write ?? 0)
+        let promptCost = Decimal(input) * inputRate + Decimal(read) * (readRate ?? 0) + Decimal(write) * (writeRate ?? 0)
         let amount = (promptCost * inputFactor + Decimal(output) * outputRate * outputFactor) / 1_000_000
         return (MoneyEstimate(amount: amount, currency: row.currency, sourceURL: row.source, effectiveFrom: row.since,
                              inputPerMillion: inputRate * inputFactor, outputPerMillion: outputRate * outputFactor,
-                             cacheReadPerMillion: readRate.map { $0 * inputFactor }, cacheWritePerMillion: row.write.map { $0 * inputFactor },
-                             isCarriedForward: row.since > time), "")
+                             cacheReadPerMillion: readRate.map { $0 * inputFactor }, cacheWritePerMillion: writeRate.map { $0 * inputFactor },
+                             isCarriedForward: row.since > time, cacheWriteDefault: write > 0 ? defaultTTL : nil), "")
     }
 }
 

@@ -123,9 +123,9 @@ struct SubscriptionUsageTests {
       }
       for pool: SubscriptionPool in [.plan, .factoryStandard, .factoryCore, .factoryPremium] {
         let usage = try ledger.subscriptionUsage(plan: .factory, pool: pool, interval: window)
-        #expect(usage.confirmed.records == 0 && usage.unattributed.records == 2)
-        #expect(usage.unattributed.tokens == 10 && usage.unattributed.factoryCredits == 10)
-        #expect(usage.untimedRecords == 2 && usage.crossingRecords == 2)
+        #expect(usage.confirmed.records == 0 && usage.unattributed.records == 1)
+        #expect(usage.unattributed.tokens == 7 && usage.unattributed.factoryCredits == 7)
+        #expect(usage.untimedRecords == 1 && usage.crossingRecords == 1)
       }
       #expect(try ledger.totals().tokens == 300)
     }

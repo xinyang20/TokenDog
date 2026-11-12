@@ -67,6 +67,21 @@ struct SubscriptionWindowTests {
         #expect(tie.count == 2 && tie.allSatisfy { $0.isSupersededForecast && $0.interval == nil })
     }
 
+    @Test func codexLogResetJitterNeedsBridgingReadingsAndCannotDriftIndefinitely() {
+        func log(_ at: Double, _ reset: Double) -> SubscriptionWindowSample {
+            .init(plan: .chatGPT, pool: .plan, scope: "one", windowKey: "codex/primary", label: "7 天", cycle: .weekly,
+                  observedAt: epoch.addingTimeInterval(at), resetsAt: epoch.addingTimeInterval(reset),
+                  durationMinutes: 10080, percentUsed: 12, origin: .localLog)
+        }
+        let a = log(0, 600), b = log(1, 699), c = log(2, 763), d = log(3, 617)
+        let same = SubscriptionWindowRecord.group([c, a, d, b])
+        #expect(same.count == 1 && same.first?.observationCount == 4)
+        #expect(SubscriptionWindowRecord.group([a, c]).count == 2)
+        #expect(SubscriptionWindowRecord.group([a, b, c, log(3, 850)]).count == 2)
+        #expect(SubscriptionWindowRecord.group([a, b, c, log(3, 485)]).count == 2)
+        #expect(SubscriptionWindowRecord.group([a, b, c, log(900, 600 + 604800)]).count == 2)
+    }
+
     @Test func adjacentMonthlyResetsNeedExactlyOneObservedPeriod() throws {
         let fmt = ISO8601DateFormatter()
         func month(_ observation: String, _ reset: String) throws -> SubscriptionWindowSample {

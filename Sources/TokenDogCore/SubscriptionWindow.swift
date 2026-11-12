@@ -226,6 +226,9 @@ public struct SubscriptionWindowRecord: Identifiable, Equatable, Sendable {
             ($1.observedAt, $1.origin.rawValue, $1.resetsAt ?? .distantPast)
         }
         var windows: [Self] = [], isolated: [Self] = [], cluster: [SubscriptionWindowSample] = []
+        let tolerance: TimeInterval = 120
+        var earliestPrediction = Date.distantFuture
+        var latestPrediction = Date.distantPast
         func makeRecord(_ samples: [SubscriptionWindowSample], outside: Bool) -> Self {
             let first = samples[0], last = samples[samples.count - 1]
             let explicitStarts = samples.compactMap(\.startsAt)
@@ -280,7 +283,28 @@ public struct SubscriptionWindowRecord: Identifiable, Equatable, Sendable {
                 isolated.append(makeRecord([point], outside: outside))
                 continue
             }
-            if let anchor = cluster.first?.resetsAt, abs(reset.timeIntervalSince(anchor)) > 120 { finishCluster() }
+            if let first = cluster.first, let anchor = first.resetsAt {
+                // Codex logs can approach the same reset from both sides. Require an
+                // intermediate reading within tolerance and a bounded overall spread.
+                let overlapsPredictions = reset >= earliestPrediction.addingTimeInterval(-tolerance)
+                    && reset <= latestPrediction.addingTimeInterval(tolerance)
+                let spread = max(reset, latestPrediction).timeIntervalSince(min(reset, earliestPrediction))
+                let logJitter = point.plan == .chatGPT && point.origin == .localLog
+                    && point.durationMinutes == first.durationMinutes && point.observedAt < earliestPrediction
+                    && overlapsPredictions && spread <= 2 * tolerance
+                let matchesAnchor = abs(reset.timeIntervalSince(anchor)) <= tolerance
+                    && (point.plan != .chatGPT || spread <= 2 * tolerance)
+                if !matchesAnchor && !logJitter {
+                    finishCluster()
+                }
+            }
+            if cluster.isEmpty {
+                earliestPrediction = reset
+                latestPrediction = reset
+            } else {
+                earliestPrediction = min(earliestPrediction, reset)
+                latestPrediction = max(latestPrediction, reset)
+            }
             if cluster.last != point { cluster.append(point) }
         }
         finishCluster()

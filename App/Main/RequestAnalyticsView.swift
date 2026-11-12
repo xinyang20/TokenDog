@@ -40,7 +40,7 @@ struct RequestMeasurementDetails: View {
             field("总 token", count(event.total))
             field("请求结果", RequestFormat.outcome(event.outcome))
             field("输入长度（含缓存）", count(event.promptTokens))
-            field(event.isDroidAggregate ? "来源输出长度" : "输出长度（含推理）", count(event.output))
+            field("输出长度（含推理）", count(event.output))
             field("推理长度", count(event.reasoning))
             field("缓存读取 / 写入", count(event.cacheRead) + " / " + count(event.cacheWrite))
             field("缓存命中率", RequestFormat.ratio(event.cacheHitRatio))

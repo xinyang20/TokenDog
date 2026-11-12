@@ -94,6 +94,14 @@ public struct UsageEvent: Identifiable, Codable, Equatable, Sendable {
     public internal(set) var observationEnd: Date?
     public var isDroidAggregate: Bool { source == .droid }
 
+    // The common ledger includes reasoning in output. Only fold the separate
+    // Droid lane when all five source lanes reconcile to this observation.
+    var outputIncludingReasoning: Int? {
+        guard isDroidAggregate, let reportedTotal, let reasoning, reasoning > 0,
+              DroidMeter.sum([input, output, cacheRead, cacheWrite, reasoning]) == reportedTotal else { return output }
+        return DroidMeter.sum([output, reasoning])
+    }
+
     public var total: Int? {
         if let reportedTotal { return reportedTotal >= 0 ? reportedTotal : nil }
         if isDroidAggregate { return nil }

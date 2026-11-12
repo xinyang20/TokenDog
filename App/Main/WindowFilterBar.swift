@@ -43,16 +43,61 @@ private struct FilterPanel: View {
     @ObservedObject var query: ViewQueries
     private enum Boundary { case start, end }
     @State private var editingDate: Boundary?
+    private enum Order: String, CaseIterable { case recent = "最近使用", name = "拼音 A–Z" }
+    @AppStorage("filter.choiceOrder", store: DemoMode.defaults) private var order = Order.recent
+    private struct Request: Equatable {
+        let interval: DateInterval?
+        let revision: Int
+        let service: ObjectIdentifier?
+    }
+    private var request: Request {
+        Request(interval: store.filter.ledger().interval, revision: store.revision, service: store.queryService.map(ObjectIdentifier.init))
+    }
+    private typealias Option = FilterDropdown.Item
+    private func sorted(_ items: [Option]) -> [Option] {
+        items.sorted { a, b in
+            if order == .recent, a.last != b.last { return (a.last ?? .distantPast) > (b.last ?? .distantPast) }
+            let comparison = a.title.compare(b.title, options: [.caseInsensitive, .numeric], range: nil,
+                                             locale: Locale(identifier: "zh_CN@collation=pinyin"))
+            return comparison == .orderedSame ? a.id < b.id : comparison == .orderedAscending
+        }
+    }
+    private func options(_ dim: LedgerDimension) -> [Option] {
+        let rows = query.choicesInterval == request.interval ? query.choices[dim] ?? [] : []
+        if dim == .source {
+            return sorted(SourceKind.allCases.map { source in
+                Option(id: source.rawValue, title: source.label, last: rows.first { $0.key == source.rawValue }?.lastActive)
+            })
+        }
+        return sorted(rows.map { row in
+            let title: String = switch dim {
+            case .model: ShortFormat.model(row.displayName)
+            case .project: ShortFormat.project(row.displayName)
+            case .provider: channelTitle(row.displayName)
+            case .source: row.displayName
+            }
+            return Option(id: row.key, title: title, last: row.lastActive)
+        })
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("筛选用量").font(Theme.heading)
-            Picker("工具", selection: $store.filter.source) {
-                Text("所有工具").tag(nil as SourceKind?)
-                ForEach(SourceKind.allCases, id: \.self) { Text($0.label).tag(Optional($0)) }
+            HStack {
+                Text("选项排序").font(Theme.label).foregroundStyle(Theme.muted)
+                    .frame(width: 52, alignment: .leading)
+                SegmentStrip(options: Order.allCases, value: $order, name: { $0.rawValue })
+            }.help("工具、项目和模型的排列顺序")
+            dropdown("工具", .source, selected: store.filter.source?.rawValue) {
+                store.filter.source = $0.flatMap(SourceKind.init(rawValue:))
             }
-            groupPicker("项目", .project, $store.filter.project)
-            groupPicker("模型", .model, $store.filter.model)
-            groupPicker("计费渠道", .provider, $store.filter.billingChannel)
+            dropdown("项目", .project, selected: store.filter.project) { store.filter.project = $0 }
+            dropdown("模型", .model, selected: store.filter.model.map(FilterModel.family)) { key in
+                var filter = store.filter
+                filter.model = key
+                filter.includesModelVariants = key != nil
+                store.filter = filter
+            }
+            dropdown("计费渠道", .provider, selected: store.filter.billingChannel) { store.filter.billingChannel = $0 }
             Toggle("只看 Grok Bot 活动", isOn: $store.filter.grokBotOnly)
             if store.filter.preset == .custom {
                 HStack {
@@ -84,8 +129,9 @@ private struct FilterPanel: View {
                 store.filter.focusedDate = nil
                 store.filter.grokBotOnly = false
             }
-        }.padding(Theme.padding).frame(width: 300).background(Theme.background)
-            .task { if let service = store.queryService { await query.loadChoices(service: service) } }
+            .buttonStyle(DashboardButton())
+        }.tint(Theme.accent).padding(Theme.padding).frame(width: 300).background(Theme.background)
+            .task(id: request) { if let service = store.queryService { await query.loadChoices(service: service, interval: request.interval) } }
     }
     private func boundary(_ side: Boundary, title: String, date: Date) -> some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -95,21 +141,26 @@ private struct FilterPanel: View {
             }
         }
     }
-    private func groupPicker(_ label: String, _ dim: LedgerDimension, _ selection: Binding<String?>)
-        -> some View
-    {
-        Picker(label, selection: selection) {
-            Text("全部").tag(nil as String?)
-            ForEach(query.choices[dim] ?? [], id: \.key) { row in
-                Text(
-                    dim == .project
-                        ? ShortFormat.project(row.displayName)
-                        : dim == .model ? ShortFormat.model(row.displayName) : row.displayName
-                )
-                .tag(Optional(row.key))
+    private func dropdown(_ title: String, _ dimension: LedgerDimension, selected: String?, select: @escaping (String?) -> Void) -> some View {
+        let items = options(dimension)
+        let all = dimension == .source ? "所有工具" : "全部"
+        let current = items.first { $0.id == selected }?.title ?? selected.map { value in
+            switch dimension {
+            case .model: ShortFormat.model(value)
+            case .project: ShortFormat.project(value)
+            case .provider: channelTitle(value)
+            case .source: SourceKind(rawValue: value)?.label ?? value
             }
-        }
+        } ?? all
+        let byVendor = dimension == .model ? Dictionary(grouping: items) { FilterModel.vendor($0.id) } : [:]
+        let vendors = byVendor.map { vendor, rows in Option(id: vendor, title: vendor, last: rows.compactMap(\.last).max()) }
+        let groups = sorted(vendors).map { FilterDropdown.Group(id: $0.id, items: byVendor[$0.id] ?? []) }
+        return FilterDropdown(title: title, value: current, all: all, selected: selected, items: items, groups: groups, select: select)
     }
+}
+
+private func channelTitle(_ value: String) -> String {
+    String(value.prefix { $0 != "（" && $0 != "(" }).trimmingCharacters(in: .whitespaces)
 }
 
 struct FilterChips: View {
@@ -130,7 +181,7 @@ struct FilterChips: View {
                 ) { store.filter.project = nil }
             }
             if let m = store.filter.model { chip(ShortFormat.model(m)) { store.filter.model = nil } }
-            if let c = store.filter.billingChannel { chip(c) { store.filter.billingChannel = nil } }
+            if let c = store.filter.billingChannel { chip(channelTitle(c)) { store.filter.billingChannel = nil } }
             if store.filter.grokBotOnly { chip("Grok Bot") { store.filter.grokBotOnly = false } }
             if let time = store.filter.focusedDate {
                 chip(

@@ -26,7 +26,8 @@ enum Bucket: String, CaseIterable {
 struct UsageFilter: Equatable {
     var preset = DatePreset.month
     var source: SourceKind?
-    var model: String?
+    var model: String? { didSet { includesModelVariants = false } }
+    var includesModelVariants = false
     var billingChannel: String?
     var project: String?
     var grokBotOnly = false

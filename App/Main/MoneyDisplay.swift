@@ -30,12 +30,13 @@ extension DisplayMoney {
         let values = [usd.map { ShortFormat.money($0) }, cny.map { ShortFormat.money($0, currency: "CNY") }].compactMap { $0 }
         return values.isEmpty ? "—" : values.joined(separator: " / ")
     }
-    var marked: String {
-        var labels = converted ? ["已换算"] : []
+    var marked: String { marked(compact: false) }
+    func marked(compact: Bool) -> String {
+        var labels = converted && !compact ? ["已换算"] : []
         let fallback = Set(notes.filter { $0.hasPrefix("暂用 ") }.map { String($0.prefix(10)) + " 汇率" })
         labels.append(contentsOf: fallback.sorted())
         if notes.contains("缺少月汇率，请开启汇率读取") { labels.append("缺月汇率") }
-        if notes.contains("渠道未知") { labels.append("渠道未知") }
+        if !compact && notes.contains("渠道未知") { labels.append("渠道未知") }
         return ([formatted] + labels).joined(separator: " · ")
     }
 }

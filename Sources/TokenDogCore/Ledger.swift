@@ -14,10 +14,11 @@ public final class UsageLedger: @unchecked Sendable {
         try db.execute("PRAGMA journal_mode=WAL")
         readDB = try SQLiteConnection(url, flags: SQLITE_OPEN_READONLY)
         try readDB.registerMoneyAggregate()
+        try readDB.registerModelFamily()
         try readDB.execute("PRAGMA query_only=ON")
         try db.transaction {
             let version = try db.prepare("PRAGMA user_version")
-            guard try version.next(), let value = version.integer(0), value <= 10 else { throw DatabaseError.invalidLedger }
+            guard try version.next(), let value = version.integer(0), value <= 11 else { throw DatabaseError.invalidLedger }
             _ = try version.next()
             if value == 0 {
                 try db.execute("""
@@ -94,12 +95,15 @@ public final class UsageLedger: @unchecked Sendable {
                     CREATE TABLE IF NOT EXISTS monthly_fx (month TEXT PRIMARY KEY,payload TEXT NOT NULL) WITHOUT ROWID;
                     """)
             }
+            let repairedDroid = value < 11 ? try repairDroidComponentTotals() : []
             if value < 3 {
 
                 try rebuildAllFacts()
                 try db.execute("PRAGMA user_version=3")
             } else if try value < 10 || LedgerProjection.setting(db, "catalog", String.self) != PriceBook.catalogVersion {
                 try rebuildAllFacts()
+            } else if !repairedDroid.isEmpty {
+                try refreshFacts([], changedMetadata: [.droid: repairedDroid], replaced: nil)
             }
             if value < 4 {
                 let columns = try db.prepare("SELECT 1 FROM pragma_table_info('codex_quota_windows') WHERE name='source_root'")
@@ -125,7 +129,7 @@ public final class UsageLedger: @unchecked Sendable {
                     PRAGMA user_version=5;
                     """)
             }
-            if value < 10 { try db.execute("PRAGMA user_version=10") }
+            if value < 11 { try db.execute("PRAGMA user_version=11") }
         }
     }
 
