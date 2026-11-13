@@ -8,6 +8,7 @@ struct DashboardView: View {
     @AppStorage("wall.threeD", store: DemoMode.defaults) private var threeD = false
     @State private var dollars = false
     @State private var trendRange = TrendRange()
+    @State private var sharing = false
     init(store: DesktopStore) {
         self.store = store
         query = store.query
@@ -21,6 +22,11 @@ struct DashboardView: View {
                     Spacer()
                     Label(store.filter.preset.title, systemImage: "calendar")
                         .font(Theme.label).foregroundStyle(Theme.muted)
+                    Button { sharing = true } label: { Label("分享", systemImage: "square.and.arrow.up") }
+                        .buttonStyle(DashboardButton())
+                        .disabled(query.phase != .ready || query.dashboard == nil)
+                        .help("把当前时段的用量生成分享卡片")
+                        .accessibilityIdentifier("dashboard.share")
                 }
                 FilterChips(store: store)
                 if query.phase != .ready || query.dashboard == nil {
@@ -97,6 +103,7 @@ struct DashboardView: View {
                 }
             }.padding(Theme.pagePadding).frame(maxWidth: .infinity, alignment: .leading)
         }.background(Theme.background)
+            .sheet(isPresented: $sharing) { ShareCardSheet(store: store) }
     }
     private func retry() {
         Task { await store.retryReport() }

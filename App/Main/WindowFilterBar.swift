@@ -181,7 +181,7 @@ struct FilterPanel: View {
     }
 }
 
-private func channelTitle(_ value: String) -> String {
+func channelTitle(_ value: String) -> String {
     CoreLanguage.display(String(value.prefix { $0 != "（" && $0 != "(" }).trimmingCharacters(in: .whitespaces))
 }
 
