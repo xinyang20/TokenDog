@@ -149,7 +149,8 @@ struct PreferencesWindow: View {
                 } else { Text("尚无月汇率，美元和人民币分别显示。").font(Theme.small) }
                 HStack { TextField("搜索模型", text: $priceSearch).textFieldStyle(.roundedBorder)
                     Button("更新公开价目…") { editingPrices = true }.disabled(DemoMode.isEnabled)
-                    Button("重算") { Task { await store.reprice() } }
+                    Button("全部重算") { Task { await store.reprice(all: true) } }.disabled(store.repricing)
+                    if store.repricing { ProgressView(value: store.repricingFraction).accessibilityLabel("正在重算") }
                 }
                 Card {
                     Grid(alignment: .leading, horizontalSpacing: 15, verticalSpacing: 8) {

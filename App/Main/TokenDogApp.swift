@@ -81,7 +81,7 @@ struct MainWindow: View {
             VStack(alignment: .leading, spacing: 5) {
                 BrandLockup().padding(.horizontal, 8).padding(.top, 12).padding(.bottom, 21)
                 ForEach(Page.allCases, id: \.self) { page in
-                    NavigationItem(title: page.rawValue, icon: page.symbol, selected: store.page == page) { store.page = page }
+                    NavigationItem(title: page.rawValue, icon: page.symbol, selected: store.page == page) { store.openSidebar(page) }
                         .accessibilityIdentifier("workspace." + page.symbol)
                 }
                 Spacer()

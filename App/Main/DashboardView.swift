@@ -41,16 +41,13 @@ struct DashboardView: View {
                                 data: query.daily, dollars: dollars, threeD: threeD, service: store.queryService,
                                 filter: store.filter.ledger(interval: nil), revision: store.revision, selected: store.filter.focusedDate?.start
                             ) { day in
-                                store.filter.focusedDate = Calendar.current.dateInterval(of: .day, for: day)
-                                trendRange = TrendRange(bucket: .hour, focus: store.filter.focusedDate)
+                                store.openSessions(from: .dashboard, group: .time, interval: Calendar.current.dateInterval(of: .day, for: day))
                             }
                         }
                     }
                     UsageTrendCard(service: store.queryService, filter: store.filter, revision: store.revision,
                                    dollars: dollars, range: $trendRange) { hour in
-                        store.filter.focusedDate = hour
-                        store.selectedSession = nil
-                        store.librarySection = .sessions; store.page = .sessions
+                        store.openSessions(from: .dashboard, group: .time, interval: hour)
                     }
                 }
                 if query.phase == .ready, let data = query.dashboard {
@@ -60,9 +57,7 @@ struct DashboardView: View {
                         DistributionCard(
                             title: "项目分布", groups: data.projects, dimension: .project, total: data.totals.tokens
                         ) { row in
-                            store.selectedProject = row.key
-                            store.selectedSession = nil
-                            store.librarySection = .projects; store.page = .sessions
+                            store.openSessions(from: .dashboard, group: .project, project: row.key)
                         }
                         DistributionCard(
                             title: "模型分布", groups: data.models, dimension: .model, total: data.totals.tokens
@@ -88,13 +83,11 @@ struct DashboardView: View {
                             HStack {
                                 SectionHeading(title: "最近会话")
                                 Spacer()
-                                Button("查看全部") { store.selectedSession = nil; store.librarySection = .sessions; store.page = .sessions }.buttonStyle(.link)
+                                Button("查看全部") { store.openSessions(from: .dashboard, group: .time) }.buttonStyle(.link)
                             }
                             ForEach(data.recentSessions.prefix(6), id: \.stableID) { session in
                                 Button {
-                                    store.selectedSession = SessionSelection(
-                                        source: session.metadata.source, id: session.metadata.id)
-                                    store.librarySection = .sessions; store.page = .sessions
+                                    store.openSessions(from: .dashboard, session: session.stableID)
                                 } label: {
                                     SessionLine(session: session)
                                 }.buttonStyle(.plain)

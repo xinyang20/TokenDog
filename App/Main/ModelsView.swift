@@ -329,7 +329,7 @@ private struct ManualPriceForm: View {
             try PriceBook.saveManual(
                 model: model, input: i, output: o, read: amount(read), write: amount(write),
                 currency: currency, since: since)
-            try await s.reprice()
+            try await s.repriceChanged()
             try await store.reload()
             dismiss()
         } catch { self.error = "价目未能保存。请核对模型和单价。" }

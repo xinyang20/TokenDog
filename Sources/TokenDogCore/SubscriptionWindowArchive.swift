@@ -3,6 +3,8 @@ import SQLite3
 
 /// SQLite IO and legacy imports run outside the UI actor.
 public actor SubscriptionWindowArchive {
+    private var historyRows: [String: [SubscriptionWindowSample]] = [:]
+    private var dataVersion: Int?
     private let directory: URL
     private var forecastCache: [String: (start: Date, sample: SubscriptionWindowSample, history: ForecastHistory)] = [:]
     private var connection: SQLiteConnection?
@@ -48,6 +50,7 @@ public actor SubscriptionWindowArchive {
             let bounds = item.bounds
             let series = item.archiveSeries
             forecastCache.removeValue(forKey: series)
+            historyRows.removeValue(forKey: item.scope)
             let active = bounds.end.map { item.observedAt < $0 } == true && bounds.start.map { item.observedAt < $0 } != true
             let payload = try encoder.encode(item)
             let values: [SQLiteValue] = [
@@ -120,6 +123,7 @@ public actor SubscriptionWindowArchive {
     public func forecastHistory(for sample: SubscriptionWindowSample, since start: Date) throws -> ForecastHistory {
         guard let reset = sample.resetsAt,
               let db = try db(create: false) else { return .init() }
+        try invalidateExternalChanges(db)
         let key = sample.archiveSeries
         if let hit = forecastCache[key], hit.start == start, hit.sample == sample { return hit.history }
         // Group simultaneous observations before sampling. Keep every point in the last
@@ -162,25 +166,65 @@ public actor SubscriptionWindowArchive {
     public func records(scopes: Set<String>, codexLocal: [CodexQuotaWindow] = [],
                         codexScope: String? = nil, legacyRPCScope: String? = nil) throws -> [SubscriptionWindowRecord] {
         var samples = codexScope.map { scope in codexLocal.compactMap { SubscriptionWindowSample.codex($0, scope: scope) } } ?? []
-        if let db = try db(create: false) {
-            let query = try db.prepare("SELECT payload FROM points WHERE scope=?")
-            let decoder = JSONDecoder()
-            for scope in scopes.union([legacyRPCScope].compactMap { $0 }) {
-                try query.bind(.text(scope), at: 1)
-                while try query.next() {
-                    try Task.checkCancellation()
-                    guard let payload = query.text(0) else { continue }
-                    let sample = try decoder.decode(SubscriptionWindowSample.self, from: Data(payload.utf8))
-                    if scope == codexScope && sample.origin == .localLog { continue }
-                    if scope == legacyRPCScope, let codexScope {
-                        if sample.origin == .codexRPC { samples.append(sample.scopedForHistory(codexScope, origin: .codexRPC)) }
-                    } else { samples.append(sample) }
-                }
-                try query.reset()
-            }
+        try prepareHistory(scopes: scopes.union([legacyRPCScope].compactMap { $0 }))
+        for (scope, rows) in historyRows {
+            if scope == legacyRPCScope, let codexScope {
+                samples += rows.filter { $0.origin == .codexRPC }.map { $0.scopedForHistory(codexScope, origin: .codexRPC) }
+            } else if scope == codexScope {
+                samples += rows.filter { $0.origin != .localLog }
+            } else if scopes.contains(scope) { samples += rows }
         }
         return SubscriptionWindowRecord.group(samples)
     }
+    private func invalidateExternalChanges(_ db: SQLiteConnection) throws {
+        let version = try db.prepare("PRAGMA data_version")
+        if try version.next(), dataVersion != version.integer(0) {
+            historyRows.removeAll()
+            forecastCache.removeAll()
+            dataVersion = version.integer(0)
+        }
+    }
+
+    /// Quota history and the Codex ledger live in separate databases. The owner
+    /// can load them concurrently and reuse unchanged scopes on later refreshes.
+    public func prepareHistory(scopes: Set<String>) throws {
+        guard let db = try db(create: false) else { return }
+        try invalidateExternalChanges(db)
+        historyRows = historyRows.filter { scopes.contains($0.key) }
+        let missing = scopes.subtracting(historyRows.keys)
+        guard !missing.isEmpty else { return }
+        // Read the stored numeric and identity fields directly. A date inside payload
+        // uses Foundation's reference date, unlike the Unix timestamps in the index.
+        let query = try db.prepare("""
+            SELECT payload->>'$.plan',payload->>'$.pool',payload->>'$.windowKey',payload->>'$.label',
+                   payload->>'$.cycle',payload->>'$.observedAt',payload->>'$.startsAt',payload->>'$.resetsAt',
+                   payload->>'$.durationMinutes',payload->>'$.timeZoneID',payload->>'$.percentUsed',payload->>'$.cap',
+                   payload->>'$.used',payload->>'$.remaining',payload->>'$.unit',origin
+            FROM points WHERE scope=?
+            """)
+        for scope in missing {
+            var rows: [SubscriptionWindowSample] = []
+            try query.bind(.text(scope), at: 1)
+            while try query.next() {
+                try Task.checkCancellation()
+                guard let plan = query.text(0).flatMap(SubscriptionPlan.init(rawValue:)),
+                      let pool = query.text(1).flatMap(SubscriptionPool.init(rawValue:)),
+                      let key = query.text(2), let label = query.text(3),
+                      let cycle = query.text(4).flatMap(SubscriptionCycle.init(rawValue:)),
+                      let at = query.real(5), let origin = query.text(15).flatMap(SubscriptionObservationOrigin.init(rawValue:))
+                else { throw DatabaseError.invalidLedger }
+                rows.append(.init(plan: plan, pool: pool, scope: scope, windowKey: key, label: label, cycle: cycle,
+                    observedAt: Date(timeIntervalSinceReferenceDate: at),
+                    startsAt: query.real(6).map(Date.init(timeIntervalSinceReferenceDate:)),
+                    resetsAt: query.real(7).map(Date.init(timeIntervalSinceReferenceDate:)), durationMinutes: query.integer(8),
+                    timeZoneID: query.text(9), percentUsed: query.real(10), cap: query.real(11), used: query.real(12),
+                    remaining: query.real(13), unit: query.text(14), origin: origin))
+            }
+            historyRows[scope] = rows
+            try query.reset()
+        }
+    }
+
 }
 
 private extension SubscriptionWindowSample {

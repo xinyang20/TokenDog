@@ -157,29 +157,31 @@ public struct UsageEvent: Identifiable, Codable, Equatable, Sendable {
         return Double(output) * 1000 / (durationMS - firstTokenMS)
     }
 
-    public var displayCurrency: String? { Self.displayCurrency(source: source, channel: billingChannelLabel) }
+    public var displayCurrency: String? { Self.displayCurrency(source: source, channel: billingChannelCode) }
 
     public static func displayCurrency(source: SourceKind, channel: String) -> String? {
-        if source == .zcode || channel == "DeepSeek API" { return "CNY" }
-        if channel == "OpenCode Go" || [.codex,.cursor,.devinCLI,.devinDesktop,.droid,.openCode].contains(source) { return "USD" }
+        let code = LedgerVocabulary.channelCodes[channel] ?? channel
+        if source == .zcode || code == "deepseek_api" { return "CNY" }
+        if code == "opencode_go" || [.codex,.cursor,.devinCLI,.devinDesktop,.droid,.openCode].contains(source) { return "USD" }
         return nil
     }
 
     /// Billing attribution uses the recorded route, never the served model's name.
-    public var billingChannelLabel: String {
+    public var billingChannelLabel: String { LedgerVocabulary.channelLabel(billingChannelCode) }
+    public var billingChannelCode: String {
         switch (source, provider?.lowercased()) {
-        case (.zcode, "account:bigmodel-individual-coding-plan"): "GLM 国内 Coding Plan"
-        case (.zcode, "account:bigmodel-start-plan"): "GLM 国内 Start Plan"
-        case (.openCode, "opencode-go"), (.dsh, "opencode-go"): "OpenCode Go"
-        case (.openCode, "zai-coding-plan"): "GLM 国际 Coding Plan"
-        case (.openCode, "zhipuai-coding-plan"): "GLM 国内 Coding Plan"
-        case (.openCode, "deepseek"), (.dsh, "deepseek"): "DeepSeek API"
-        case (.cursor, _): "Cursor（套餐代际以额度页为准）"
-        case (.droid, _): "Factory Droid（计费池待确认）"
-        case (.devinCLI, _), (.devinDesktop, _): "Devin"
-        case (.codex, "openai"): "OpenAI（付费渠道待确认）"
-        case (_, nil), (_, ""): "渠道未知"
-        default: "其他渠道"
+        case (.zcode, "account:bigmodel-individual-coding-plan"): "glm_cn_coding"
+        case (.zcode, "account:bigmodel-start-plan"): "glm_cn_start"
+        case (.openCode, "opencode-go"), (.dsh, "opencode-go"): "opencode_go"
+        case (.openCode, "zai-coding-plan"): "glm_global_coding"
+        case (.openCode, "zhipuai-coding-plan"): "glm_cn_coding"
+        case (.openCode, "deepseek"), (.dsh, "deepseek"): "deepseek_api"
+        case (.cursor, _): "cursor"
+        case (.droid, _): "factory_unconfirmed"
+        case (.devinCLI, _), (.devinDesktop, _): "devin"
+        case (.codex, "openai"): "openai_unconfirmed"
+        case (_, nil), (_, ""): "unknown"
+        default: "other"
         }
     }
 }

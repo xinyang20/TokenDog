@@ -80,7 +80,6 @@ extension XCTestCase {
                     try await capture(MainWindow(store: store, quotaCenter: quotas), name: mode + "-" + String(describing: page),
                         size: CGSize(width: 1180,height: 800), dark: dark)
                 }
-                try await capture(ProjectView(store: store), name: mode + "-projects", size: CGSize(width: 1000,height: 700), dark: dark)
                 try await capture(StackedTrend(points: points, periods: days, bucket: .day, by: .source, dollars: false) { _ in }
                     .padding(18).background(Theme.surface), name: mode + "-trend", size: CGSize(width: 900, height: 240), dark: dark)
                 store.menuBarEnabled = !dark
@@ -144,6 +143,25 @@ extension XCTestCase {
             }
         }
         try await capture(PreferencesWindow(store:store,section:.prices),name:"r4-rates",size:CGSize(width:980,height:820),dark:false)
+    }
+
+    func testR5SessionGroupingAndDetailAppearances() async throws {
+        let store = try await workspaceFixture()
+        let oldGrouping = store.sessionGrouping
+        defer { store.sessionGrouping = oldGrouping }
+        let session = try XCTUnwrap(store.query.dashboard?.recentSessions.first)
+        let size = CGSize(width: 1100, height: 780)
+        for dark in [false, true] {
+            let mode = dark ? "-dark" : "-light"
+            for group in SessionGrouping.allCases {
+                store.selectedSession = nil
+                store.sessionGrouping = group
+                store.selectedProject = group == .project ? session.metadata.project : nil
+                try await capture(SessionsView(store: store), name: "r5-sessions-" + group.rawValue + mode, size: size, dark: dark)
+            }
+            store.selectedSession = session.stableID
+            try await capture(SessionsView(store: store), name: "r5-session-detail" + mode, size: size, dark: dark)
+        }
     }
 
     private func capture<V: View>(_ view: V, name: String, size: CGSize?, dark: Bool) async throws {

@@ -6,84 +6,7 @@ struct ProjectRow: Identifiable {
     let group: LedgerGroup
     var id: String { group.key }
     var name: String { ShortFormat.project(group.displayName) }
-    var token: Int { group.totals.tokens }
-    var usd: Double { group.totals.comparableAmount ?? 0 }
     var count: Int { group.sessionCount }
-    var latest: Date { group.lastActive ?? .distantPast }
-    var model: String { ShortFormat.model(group.mainModel) }
-}
-
-struct ProjectView: View {
-    @ObservedObject var store: DesktopStore
-    @ObservedObject private var query: ViewQueries
-    @State private var search = ""
-    @State private var sorts = [KeyPathComparator(\ProjectRow.token, order: .reverse)]
-    @State private var editing: ProjectRow?
-    init(store: DesktopStore) {
-        self.store = store
-        query = store.query
-    }
-    private var rows: [ProjectRow] {
-        (query.dashboard?.projects ?? []).map(ProjectRow.init).filter {
-            search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)
-                || $0.id.localizedCaseInsensitiveContains(search)
-        }.sorted(using: sorts)
-    }
-    var body: some View {
-        VStack(alignment: .leading, spacing: Theme.spacing) {
-            if query.phase != .ready {
-                QueryNotice(phase: query.phase, noun: "项目", retry: refresh)
-                Spacer()
-            } else {
-                if let data = query.dashboard {
-                    MetricRibbon(items: [
-                        .init(label: "活跃项目", value: data.projectCount.formatted(), icon: "folder.fill"),
-                        .init(label: "所选时段 Token", value: data.totals.tokenText, icon: "waveform", help: data.totals.tokens.formatted()),
-                        .init(label: "API 等价值", value: data.totals.totalCostText, icon: "banknote", help: data.totals.totalMoney.notes.joined(separator: "\n"))])
-                }
-                if let row = rows.first(where: { $0.id == store.selectedProject }) {
-                    ProjectDetail(store: store, row: row, edit: { editing = row }, close: { store.selectedProject = nil })
-                } else {
-                    VStack(spacing: 8) {
-                        SearchBox(query: $search, prompt: "搜索项目")
-                        Table(rows, sortOrder: $sorts) {
-                            TableColumn("项目", value: \.name) { r in
-                                Button { store.selectedProject = r.id } label: {
-                                    Label(r.name, systemImage: "folder").lineLimit(1)
-                                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                                }.buttonStyle(.plain).help(r.group.displayName)
-                            }
-                            .width(min: 90, ideal: 190)
-                            TableColumn("Token", value: \.token) { r in
-                                Text(r.group.totals.tokenText).monospacedDigit().help(r.token.formatted())
-                            }.width(min: 52, ideal: 80)
-                            TableColumn("API 等价值", value: \.usd) { r in
-                                Text(r.group.totals.costText).help(r.group.totals.priceComposition)
-                                    .monospacedDigit()
-                            }.width(min: 54, ideal: 84)
-                            TableColumn("会话", value: \.count) { r in Text(r.count.formatted()) }.width(
-                                min: 36, ideal: 56)
-                            TableColumn("最近活动", value: \.latest) { r in
-                                Text(r.group.lastActive?.formatted(date: .abbreviated, time: .omitted) ?? "—")
-                            }.width(min: 66, ideal: 100)
-                            TableColumn("主要模型", value: \.model).width(min: 75, ideal: 135)
-                        }.ledgerTableStyle().contextMenu(forSelectionType: String.self) { ids in
-                            if let row = rows.first(where: { ids.contains($0.id) }), !row.id.isEmpty, row.id != "未归属" {
-                                Button("更改归属…") { editing = row }
-                            }
-                        }
-                        .overlay { if rows.isEmpty { Text("没有匹配的项目").foregroundStyle(Theme.muted) } }
-                    }
-                }
-            }
-        }.background(Theme.background)
-            .sheet(item: $editing) { row in
-                ProjectAssignmentSheet(store: store, row: row)
-            }
-    }
-    private func refresh() {
-        Task { await store.retryReport() }
-    }
 }
 
 struct ProjectAssignmentSheet: View {
@@ -100,7 +23,7 @@ struct ProjectAssignmentSheet: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.spacing) {
-            SectionHeading(title: "更改项目归属", detail: "同一项目在各会话中的记录一起更新。输入已有项目名可合并统计。")
+            SectionHeading(title: String(localized: "更改项目归属"), detail: String(localized: "同一项目在各会话中的记录一起更新。输入已有项目名可合并统计。"))
             TextField("项目名", text: $alias)
             HStack {
                 Button("取消") { dismiss() }.buttonStyle(DashboardButton())
@@ -146,88 +69,37 @@ struct SearchBox: View {
     }
 }
 
-private struct ProjectDetail: View {
-    @ObservedObject var store: DesktopStore
+struct ProjectSummaryPopover: View {
+    let store: DesktopStore
     let row: ProjectRow
-    let edit: () -> Void
-    let close: () -> Void
-    @State private var sessions: [LedgerSession] = []
+    let filter: LedgerFilter
     @State private var trend: [LedgerSeriesPoint] = []
-    @State private var failure = false
-    private struct Key: Equatable {
-        let project: String
-        let filter: UsageFilter
-        let revision: Int
-    }
+    @State private var metadata: SessionMetadata?
+    @State private var failed = false
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    SectionHeading(title: row.name, detail: "项目明细")
-                    Spacer()
-                    if !row.id.isEmpty && row.id != "未归属" { Button("更改归属…", action: edit) }
-                    Button("项目列表", action: close)
-                }
-                Card {
-                    VStack(alignment: .leading, spacing: 7) {
-                        Text(row.group.totals.tokenText).font(Theme.bigNumber).help(row.token.formatted())
-                        Text("\(row.group.totals.costText) · \(row.group.totals.priceComposition)　·　\(row.count) 个会话").font(Theme.label)
-                        Chart(trend, id: \.date) { point in
-                            AreaMark(x: .value("日期", point.date), y: .value("Token", point.totals.tokens))
-                                .foregroundStyle(Theme.accent.opacity(0.2))
-                            LineMark(x: .value("日期", point.date), y: .value("Token", point.totals.tokens))
-                                .foregroundStyle(Theme.accent)
-                        }.chartXAxis(.hidden).chartYAxis(.hidden).frame(height: 48)
-                    }
-                }
-                SectionHeading(title: "最近会话")
-                if failure {
-                    Text("项目明细读取失败").font(Theme.label)
-                    Button("重试") { Task { await load() } }
-                }
-                ForEach(sessions, id: \.stableID) { s in
-                    Button {
-                        store.selectedSession = SessionSelection(source: s.metadata.source, id: s.metadata.id)
-                        store.page = .sessions
-                    } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(s.displayTitle).lineLimit(1).font(Theme.label)
-                            Text("\(s.metadata.source.label) · \(s.totals.tokenText) token").font(Theme.small)
-                                .foregroundStyle(Theme.muted)
-                        }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                    Divider()
-                }
-                if let meta = sessions.first?.metadata {
-                    if let dir = meta.directory {
-                        Text(dir).font(Theme.mono).foregroundStyle(Theme.muted).textSelection(.enabled)
-                    }
-                    if let branch = meta.gitBranch {
-                        Label(branch, systemImage: "arrow.triangle.branch").font(Theme.small)
-                    }
-                }
-                Button("查看项目全部会话") {
-                    store.filter.project = row.id
-                    store.selectedSession = nil
-                    store.page = .sessions
-                    store.librarySection = .sessions
-                }
-            }.padding(.horizontal, 12)
-        }.task(id: Key(project: row.id, filter: store.filter, revision: store.revision)) {
-            await load()
+        VStack(alignment: .leading, spacing: 9) {
+            Text(row.name).font(Theme.heading)
+            Chart(trend, id: \.date) { point in
+                AreaMark(x: .value(String(localized: "日期"), point.date), y: .value("Token", point.totals.tokens))
+                    .foregroundStyle(Theme.accent.opacity(0.2))
+                LineMark(x: .value(String(localized: "日期"), point.date), y: .value("Token", point.totals.tokens))
+                    .foregroundStyle(Theme.accent)
+            }.chartXAxis(.hidden).chartYAxis(.hidden).frame(height: 48)
+            if let directory = metadata?.directory { Text(directory).font(Theme.mono).textSelection(.enabled) }
+            if let branch = metadata?.gitBranch { Label(branch, systemImage: "arrow.triangle.branch") }
+            if failed { Text("项目明细读取失败").foregroundStyle(Theme.warning) }
+        }.padding(14).frame(width: 300)
+        .task(id: filter) {
+            guard let service = store.queryService else { return }
+            do {
+                let session = try await service.sessions(filter, limit: 1).first
+                let bins = try await service.series(filter, bucket: .day)
+                guard !Task.isCancelled else { return }
+                metadata = session?.metadata
+                trend = bins
+                failed = false
+            } catch { if !Task.isCancelled { failed = true } }
         }
-    }
-    private func load() async {
-        guard let service = store.queryService else { return }
-        var filter = store.filter.ledger()
-        filter.project = row.id
-        do {
-            let rows = try await service.sessions(filter, limit: 10)
-            let bins = try await service.series(filter, bucket: .day)
-            guard !Task.isCancelled else { return }
-            sessions = rows
-            trend = bins
-            failure = false
-        } catch { if !Task.isCancelled { failure = true } }
     }
 }

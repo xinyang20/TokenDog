@@ -6,15 +6,20 @@ public enum CacheWriteDefault: Int, Codable, CaseIterable, Sendable {
     public var label: String { "缓存写入按默认 \(rawValue) 分钟估算" }
 
     public static func notes(in money: [MoneyBucket]) -> [String] {
-        allCases.filter { ttl in money.contains { $0.tier.hasSuffix(ttl.label) } }.map(\.label)
+        allCases.filter { ttl in money.contains { $0.tier.hasSuffix(ttl.label) } }.map { String(localized: "缓存写入按默认 \($0.rawValue) 分钟估算", bundle: .module) }
     }
 }
 
 public struct MoneyEstimate: Equatable, Sendable {
-    public var tier: String {
-        if sourceURL.scheme == "tokendog" { return "自定义" }
-        if let feed = PriceFeed.allCases.first(where: { $0.url == sourceURL }) { return "公开价目 · " + feed.rawValue }
-        return cacheWriteDefault.map { "官方价目 · " + $0.label } ?? "官方价目"
+    public var tier: String { LedgerVocabulary.tierLabel(tierCode) }
+    var tierCode: String {
+        if sourceURL.scheme == "tokendog" { return "manual" }
+        switch PriceFeed.allCases.first(where: { $0.url == sourceURL }) {
+        case .liteLLM: return "public_litellm"
+        case .modelsDev: return "public_modelsdev"
+        case .openRouter: return "public_openrouter"
+        case nil: return cacheWriteDefault.map { "official_cache_\($0.rawValue)m" } ?? "official"
+        }
     }
     public let amount: Decimal
     public let currency: String
@@ -65,7 +70,8 @@ public enum PriceBook {
         return URL.applicationSupportDirectory.appending(path: "TokenDog/price-updates.json")
     }()
     static let updates = PriceUpdates(official: prices, url: historyURL)
-    public static var catalogVersion: String { "2026.11.r4.3/" + updates.version }
+    static let rulesVersion = "2026.11.r4.3"
+    public static var catalogVersion: String { rulesVersion + "/" + updates.version }
     public static var catalogModels: [String] { updates.models }
     public static func rates(model: String, asOf time: Date = .now, provider: String? = nil, source recordedSource: SourceKind? = nil) -> MoneyEstimate? {
         let name = canonicalModel(model)
@@ -98,7 +104,12 @@ public enum PriceBook {
     }
 
     static func valuation(_ event: UsageEvent, catalog: PriceUpdates = updates, referenceRate: Bool = false) -> (estimate: MoneyEstimate?, reason: String) {
-        guard let raw = event.model, !raw.isEmpty else { return (nil, "缺模型") }
+        let result = codedValuation(event, catalog: catalog.snapshot(), referenceRate: referenceRate)
+        return (result.estimate, LedgerVocabulary.reasonLabel(result.reason))
+    }
+
+    static func codedValuation(_ event: UsageEvent, catalog: PriceCatalog, referenceRate: Bool = false) -> (estimate: MoneyEstimate?, reason: String) {
+        guard let raw = event.model, !raw.isEmpty else { return (nil, "missing_model") }
         var model = canonicalModel(raw)
         // Keep the custom route as the ledger identity. For price lookup alone,
         // recognize a catalog model optionally followed by Factory's numeric slot.
@@ -111,7 +122,7 @@ public enum PriceBook {
             }
             if let known = candidates.first(where: { !$0.contains("/") && catalog.official[$0] != nil }) { model = known }
         }
-        guard model != "codex-auto-review" else { return (nil, "自动审查未报告实际模型") }
+        guard model != "codex-auto-review" else { return (nil, "unreported_review_model") }
         let route = event.provider?.lowercased()
         let allowed: String?
         switch (event.source, route) {
@@ -121,11 +132,11 @@ public enum PriceBook {
         }
         let pieces = model.split(separator: "/", maxSplits: 1)
         if pieces.count == 2, ["cursor","devin","opencode-go"].contains(String(pieces[0])), String(pieces[0]) != allowed {
-            return (nil, "价目与计费渠道不符")
+            return (nil, "wrong_channel")
         }
         let base = (pieces.count == 2 && String(pieces[0]) == allowed) ? String(pieces[1]) : model
         if ["cursor auto","auto","adaptive","summarizer","compactor","grok-bot-default","grok-bot-automation","grok-bot-cua"].contains(base) {
-            return (nil, "路由记录缺少实际模型或适用单价")
+            return (nil, "unresolved_route")
         }
         let preferred = event.displayCurrency ?? "USD"
         var firstReason: String?
@@ -135,7 +146,7 @@ public enum PriceBook {
             if result.estimate != nil { return result }
             if firstReason == nil { firstReason = result.reason }
             switch result.reason {
-            case "缺适用的缓存写入单价或时长", "缺缓存读取单价", "缺该模型与渠道的适用价目": return nil
+            case "missing_write_rate", "missing_read_rate", "missing_rate": return nil
             default: return result
             }
         }
@@ -182,40 +193,45 @@ public enum PriceBook {
     }
 
     private static func valuation(_ event: UsageEvent, model: String, using rows: [PriceRow], referenceRate: Bool = false) -> (estimate: MoneyEstimate?, reason: String) {
-        guard let time = event.timestamp else { return (nil, "缺请求时间") }
+        guard let time = event.timestamp else { return (nil, "missing_time") }
         guard let row = rate(for: model, provider: event.provider, at: time, rows: rows) else {
             switch model {
             case "cursor auto", "adaptive", "summarizer", "compactor", "grok-bot-default", "grok-bot-automation", "grok-bot-cua":
-                return (nil, "路由记录缺少实际模型或适用单价")
-            case "deepseek-v4.1-flash-expires-on-0910": return (nil, "预览模型当期单价未核实")
-            case "swe-2-max", "swe-2-high", "swe-1-6-slow": return (nil, "未核实该模型的每 token 公开单价")
-            default: return (nil, "缺该模型与渠道的适用价目")
+                return (nil, "unresolved_route")
+            case "deepseek-v4.1-flash-expires-on-0910": return (nil, "unverified_preview_rate")
+            case "swe-2-max", "swe-2-high", "swe-1-6-slow": return (nil, "unverified_public_rate")
+            default: return (nil, "missing_rate")
             }
         }
-        if !referenceRate && event.isDroidAggregate && event.total == nil { return (nil, "Factory 累计分项或总数不完整") }
+        if !referenceRate && event.isDroidAggregate && event.total == nil { return (nil, "incomplete_droid") }
         if event.isDroidAggregate, let start = event.observationStart {
             if rate(for: model, provider: event.provider, at: start, rows: rows)?.since != row.since {
-                return (nil, "观测区间跨越价目生效时间")
+                return (nil, "rate_boundary")
             }
             if ["deepseek", "deepseek-go"].contains(row.rule), floor(start.timeIntervalSince1970 / 3600) != floor(time.timeIntervalSince1970 / 3600) {
-                return (nil, "跨小时汇总缺少分时计价明细")
+                return (nil, "hour_boundary")
             }
         }
-        guard let input = event.input, let output = event.outputIncludingReasoning, input >= 0, output >= 0 else { return (nil, "缺有效输入或输出计数") }
+        guard let input = event.input, let output = event.outputIncludingReasoning, input >= 0, output >= 0 else { return (nil, "invalid_io") }
         let write = event.cacheWrite ?? 0
         // When the independent total is exhausted by known categories, an omitted
         // cache-read count is provably zero. A missing total cannot establish that.
         let read: Int
+        let devinContext = event.source == .devinCLI ? event.contextTokens.map { Decimal($0) } : nil
         if let count = event.cacheRead { read = count }
+        else if let context = devinContext, let writes = event.cacheWrite, context == Decimal(input) + Decimal(writes) { read = 0 }
         else if let total = event.reportedTotal, Decimal(total) == Decimal(input) + Decimal(output) + Decimal(write) { read = 0 }
-        else { return (nil, "缺缓存读取计数") }
+        else { return (nil, "missing_cache_read") }
         // Devin can report metered writes for GPT-6 as well as Claude. Without
         // an independent total, an omitted count is not proof of zero writes.
         let meteredWrites = row.rule == "claude-cache" || (event.source == .devinCLI && model.hasPrefix("gpt-6"))
-        if meteredWrites, event.cacheWrite == nil, event.reportedTotal == nil { return (nil, "缺缓存写入计数") }
-        guard write >= 0, read >= 0 else { return (nil, "缓存计数无效") }
+        let contextProvesZeroWrites = devinContext.map { $0 == Decimal(input) + Decimal(read) } ?? false
+        if meteredWrites, event.cacheWrite == nil, event.reportedTotal == nil, !contextProvesZeroWrites {
+            return (nil, "missing_cache_write")
+        }
+        guard write >= 0, read >= 0 else { return (nil, "invalid_cache") }
         let prompt = Decimal(input) + Decimal(read) + Decimal(write)
-        if let total = event.reportedTotal, prompt + Decimal(output) != Decimal(total) { return (nil, "分项之和与来源总数不符") }
+        if let total = event.reportedTotal, prompt + Decimal(output) != Decimal(total) { return (nil, "inconsistent_total") }
         var inputRate = row.input, outputRate = row.output, readRate = row.read
         var inputFactor = Decimal(1)
         var outputFactor = Decimal(1)
@@ -224,7 +240,7 @@ public enum PriceBook {
         // prompt is below the threshold, each call used the base tariff. Above it
         // we cannot recover which calls paid the long-context rate.
         case "glm51-context", "glm5-context", "glm47-context":
-            if !referenceRate && (event.isDroidAggregate || event.source == .cursor) { return (nil, "汇总记录缺少单次上下文档位") }
+            if !referenceRate && (event.isDroidAggregate || event.source == .cursor) { return (nil, "missing_context_tier") }
             if prompt >= 32_768 {
                 if row.rule == "glm51-context" { (inputRate, readRate, outputRate) = (8, 2, 28) }
                 else if row.rule == "glm5-context" { (inputRate, readRate, outputRate) = (6, 1.5, 22) }
@@ -233,9 +249,9 @@ public enum PriceBook {
                 (inputRate, readRate, outputRate) = (3, 0.6, 14)
             }
         case "grok47-aggregate" where prompt > 256_000:
-            return (nil, "汇总记录缺少单次上下文档位")
+            return (nil, "missing_context_tier")
         case "long272k" where prompt > 272_000:
-            guard event.source != .cursor && !event.isDroidAggregate else { return (nil, "汇总记录缺少单次上下文档位") }
+            guard event.source != .cursor && !event.isDroidAggregate else { return (nil, "missing_context_tier") }
             inputFactor = 2
             outputFactor = 1.5
         case "deepseek", "deepseek-go":
@@ -253,8 +269,8 @@ public enum PriceBook {
         // entries with a documented short-duration tariff opt into this estimate.
         let defaultTTL = event.isDroidAggregate && row.write == nil ? row.droidWriteDefault : nil
         let writeRate = row.write ?? defaultTTL.map { _ in inputRate * 1.25 }
-        guard write == 0 || writeRate != nil else { return (nil, "缺适用的缓存写入单价或时长") }
-        guard read == 0 || row.read != nil else { return (nil, "缺缓存读取单价") }
+        guard write == 0 || writeRate != nil else { return (nil, "missing_write_rate") }
+        guard read == 0 || row.read != nil else { return (nil, "missing_read_rate") }
         let promptCost = Decimal(input) * inputRate + Decimal(read) * (readRate ?? 0) + Decimal(write) * (writeRate ?? 0)
         let amount = (promptCost * inputFactor + Decimal(output) * outputRate * outputFactor) / 1_000_000
         return (MoneyEstimate(amount: amount, currency: row.currency, sourceURL: row.source, effectiveFrom: row.since,

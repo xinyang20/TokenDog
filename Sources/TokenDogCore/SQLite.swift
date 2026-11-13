@@ -248,7 +248,7 @@ extension SQLiteConnection {
             if pointer.pointee == nil { pointer.pointee = Unmanaged.passRetained(MonthlyAmounts()).toOpaque() }
             let state = Unmanaged<MonthlyAmounts>.fromOpaque(pointer.pointee!).takeUnretainedValue()
             let key = MonthlyAmounts.Key(month: text(0), source: source, channel: text(2), tier: text(3))
-            var bucket = state.buckets[key] ?? MoneyBucket(month: key.month, source: source, channel: key.channel, tier: key.tier, usd: nil, cny: nil)
+            var bucket = state.buckets[key] ?? MoneyBucket(month: key.month, source: source, channel: LedgerVocabulary.channelLabel(key.channel), tier: LedgerVocabulary.tierLabel(key.tier), usd: nil, cny: nil)
             if sqlite3_value_int(args[6]) > 0 { bucket.usd = (bucket.usd ?? 0) + sqlite3_value_double(args[4]) }
             if sqlite3_value_int(args[7]) > 0 { bucket.cny = (bucket.cny ?? 0) + sqlite3_value_double(args[5]) }
             bucket.pricedTokens += Int(sqlite3_value_int64(args[8]))

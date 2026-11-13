@@ -262,8 +262,8 @@ struct SubscriptionAttribution {
     switch plan {
     case .chatGPT:
       confirmed = "0"
-      eligible = "source='codex' AND (channel='OpenAI（付费渠道待确认）' OR channel='渠道未知')"
-      note = "Codex 本地记录未区分 ChatGPT 订阅与 OpenAI API 结算，仅显示同期候选用量。"
+      eligible = "source='codex' AND (channel='openai_unconfirmed' OR channel='unknown')"
+      note = String(localized: "Codex 本地记录未区分 ChatGPT 订阅与 OpenAI API 结算，仅显示同期候选用量。", bundle: .module)
       return
     case .devin:
       confirmed = "0"
@@ -271,21 +271,21 @@ struct SubscriptionAttribution {
       note = "Devin 本地活动未标明组织、订阅内额度或额外消费。同期用量以 CLI 优先，同一会话仅计一次。"
       return
     case .deepSeekAPI:
-      (channel, tools) = ("DeepSeek API", "'dsh','openCode'")
+      (channel, tools) = ("deepseek_api", "'dsh','openCode'")
     case .openCodeGo:
-      (channel, tools) = ("OpenCode Go", "'openCode','dsh'")
+      (channel, tools) = ("opencode_go", "'openCode','dsh'")
     case .glmDomestic:
-      (channel, tools) = ("GLM 国内 Coding Plan", "'zcode','openCode'")
+      (channel, tools) = ("glm_cn_coding", "'zcode','openCode'")
     case .glmStart:
-      (channel, tools) = ("GLM 国内 Start Plan", "'zcode'")
+      (channel, tools) = ("glm_cn_start", "'zcode'")
     case .glmInternational:
-      (channel, tools) = ("GLM 国际 Coding Plan", "'openCode'")
+      (channel, tools) = ("glm_global_coding", "'openCode'")
     case .cursorLegacy, .xSubscription, .factory:
       throw ImportError.incompatibleFormat
     }
     confirmed = "channel='\(channel)'"
-    eligible = "source IN (\(tools)) AND (\(confirmed) OR channel='渠道未知')"
-    note = "本机记录明确使用 \(channel)，未核对具体账户。未报告渠道的同期记录另列。金额是 API 等价估算。"
+    eligible = "source IN (\(tools)) AND (\(confirmed) OR channel='unknown')"
+    note = String(localized: "本机记录明确使用 \(LedgerVocabulary.channelLabel(channel))，未核对具体账户。未报告渠道的同期记录另列。金额是 API 等价估算。", bundle: .module)
   }
 
   // Exact first-party model families from the legacy pool table. Unknown routes, including Auto,

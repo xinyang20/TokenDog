@@ -347,6 +347,13 @@ final class QuotaCenter: ObservableObject {
     }
 
     /// Loading the history is opt-in at the owning view. App startup never reads whole JSONL histories.
+    func prepareWindowHistory() async {
+        guard usesDiskHistory else { return }
+        let scopes = visibleScopes.union([legacyRPCScope].compactMap { $0 })
+        // loadWindowHistory retries and reports the error if preparation failed.
+        try? await historyArchive.prepareHistory(scopes: scopes)
+    }
+
     func loadWindowHistory() {
         historyRequested = true
         queueHistory([])

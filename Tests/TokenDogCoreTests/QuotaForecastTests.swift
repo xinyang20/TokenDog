@@ -69,5 +69,10 @@ struct QuotaForecastTests {
         try await archive.add([row(719, 98)])
         let corrected = try await archive.forecastHistory(for: latest, since: start)
         #expect(corrected.recent.contains { $0.used == 98 })
+        let other = SubscriptionWindowArchive(directory: folder)
+        try await other.add([row(719, 93)])
+        let external = try await archive.forecastHistory(for: latest, since: start)
+        #expect(external.recent.contains { $0.used == 93 })
+        #expect(!external.recent.contains { $0.used == 98 })
     }
 }

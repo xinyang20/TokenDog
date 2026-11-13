@@ -303,6 +303,7 @@ struct QuotaView: View {
         }
         .task(id: HistoryRequest(root: codexRoot, revision: ledgerRevision, reload: reload)) {
             center.activateCodexRoot(codexRoot)
+            async let prepared: Void = center.prepareWindowHistory()
             if let codexRoot, let service {
                 do {
                     let rows = try await service.codexQuotaHistory(sourceRoot: codexRoot)
@@ -311,10 +312,11 @@ struct QuotaView: View {
                     historyReadError = nil
                 } catch {
                     guard !Task.isCancelled else { return }
-                    historyReadError = "Codex 本地窗口历史读取失败"
+                    historyReadError = String(localized: "Codex 本地窗口历史读取失败")
                 }
             }
-            center.loadWindowHistory()
+            await prepared
+            if !Task.isCancelled { center.loadWindowHistory() }
         }
     }
 

@@ -4,10 +4,10 @@ import TokenDogCore
 private enum RequestFormat {
     static func outcome(_ result: RequestOutcome?) -> String {
         switch result {
-        case .completed: "已完成"
-        case .failed: "失败"
-        case .cancelled: "已取消"
-        case nil: "结果未报告"
+        case .completed: String(localized: "已完成")
+        case .failed: String(localized: "失败")
+        case .cancelled: String(localized: "已取消")
+        case nil: String(localized: "结果未报告")
         }
     }
     static func ratio(_ value: Double?) -> String {
@@ -17,8 +17,8 @@ private enum RequestFormat {
         value.map { $0.formatted(.number.precision(.fractionLength(0...1))) + " tok/s" } ?? "—"
     }
     static func cost(_ detail: LedgerDetail) -> String {
-        guard let cost = detail.estimate else { return detail.unpricedReason ?? "未估值" }
-        return detail.money.marked + " · " + cost.tier
+        guard let cost = detail.estimate else { return detail.unpricedReason.map(CoreLanguage.display) ?? String(localized: "未估值") }
+        return detail.money.marked + " · " + CoreLanguage.display(cost.tier)
     }
     static func occupancy(_ event: UsageEvent) -> Double? {
         guard let used = event.contextTokens, let capacity = event.contextWindow, capacity > 0 else { return nil }
@@ -31,34 +31,34 @@ struct RequestMeasurementDetails: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            SectionHeading(title: event.isDroidAggregate ? "会话用量观测" : "请求计量")
+            SectionHeading(title: event.isDroidAggregate ? String(localized: "会话用量观测") : String(localized: "请求计量"))
             if event.isDroidAggregate {
-                field("Factory 点数", event.factoryCredits.map { $0.formatted(.number.precision(.significantDigits(1...15))) + " FSC" } ?? "未报告")
-                field("用量归属区间", event.observationStart.map { $0.formatted() + " — " + (event.observationEnd?.formatted() ?? "未知") } ?? "时间未分配")
-                field("原始输入", count(event.input))
+                field(String(localized: "Factory 点数"), event.factoryCredits.map { $0.formatted(.number.precision(.significantDigits(1...15))) + " FSC" } ?? String(localized: "未报告"))
+                field(String(localized: "用量归属区间"), event.observationStart.map { $0.formatted() + " — " + (event.observationEnd?.formatted() ?? String(localized: "未知")) } ?? String(localized: "时间未分配"))
+                field(String(localized: "原始输入"), count(event.input))
             }
-            field("总 token", count(event.total))
-            field("请求结果", RequestFormat.outcome(event.outcome))
-            field("输入长度（含缓存）", count(event.promptTokens))
-            field("输出长度（含推理）", count(event.output))
-            field("推理长度", count(event.reasoning))
-            field("缓存读取 / 写入", count(event.cacheRead) + " / " + count(event.cacheWrite))
-            field("缓存命中率", RequestFormat.ratio(event.cacheHitRatio))
-            field(event.source == .devinCLI ? "输入侧上下文 / 窗口容量" : "上下文 / 窗口容量", count(event.contextTokens) + " / " + count(event.contextWindow))
-            field("窗口占用", RequestFormat.ratio(RequestFormat.occupancy(event)))
+            field(String(localized: "总 token"), count(event.total))
+            field(String(localized: "请求结果"), RequestFormat.outcome(event.outcome))
+            field(String(localized: "输入长度（含缓存）"), count(event.promptTokens))
+            field(String(localized: "输出长度（含推理）"), count(event.output))
+            field(String(localized: "推理长度"), count(event.reasoning))
+            field(String(localized: "缓存读取 / 写入"), count(event.cacheRead) + " / " + count(event.cacheWrite))
+            field(String(localized: "缓存命中率"), RequestFormat.ratio(event.cacheHitRatio))
+            field(event.source == .devinCLI ? String(localized: "输入侧上下文 / 窗口容量") : String(localized: "上下文 / 窗口容量"), count(event.contextTokens) + " / " + count(event.contextWindow))
+            field(String(localized: "窗口占用"), RequestFormat.ratio(RequestFormat.occupancy(event)))
             if let used = event.contextTokens, let capacity = event.contextWindow {
-                field("窗口剩余", count(max(0, capacity - used)))
+                field(String(localized: "窗口剩余"), count(max(0, capacity - used)))
             }
-            field("请求首 token", ShortFormat.latency(event.firstTokenMS))
-            field("请求耗时", ShortFormat.latency(event.durationMS))
-            field(event.reportedSpeed == nil ? "输出 / 请求耗时" : "来源报告速度", RequestFormat.speed(event.outputRate))
-            field("输出 / 扣除首 token 等待后的耗时", RequestFormat.speed(event.generationRate))
+            field(String(localized: "请求首 token"), ShortFormat.latency(event.firstTokenMS))
+            field(String(localized: "请求耗时"), ShortFormat.latency(event.durationMS))
+            field(event.reportedSpeed == nil ? String(localized: "输出 / 请求耗时") : String(localized: "来源报告速度"), RequestFormat.speed(event.outputRate))
+            field(String(localized: "输出 / 扣除首 token 等待后的耗时"), RequestFormat.speed(event.generationRate))
             if event.turnFirstTokenMS != nil || event.turnDurationMS != nil {
                 Divider()
-                field("整回合首 token", ShortFormat.latency(event.turnFirstTokenMS.map(Double.init)))
-                field("整回合耗时", ShortFormat.latency(event.turnDurationMS.map(Double.init)))
-                field("回合已记录输出", count(event.turnOutputTokens))
-                field("回合平均速度（含等待）", RequestFormat.speed(event.turnOutputRate))
+                field(String(localized: "整回合首 token"), ShortFormat.latency(event.turnFirstTokenMS.map(Double.init)))
+                field(String(localized: "整回合耗时"), ShortFormat.latency(event.turnDurationMS.map(Double.init)))
+                field(String(localized: "回合已记录输出"), count(event.turnOutputTokens))
+                field(String(localized: "回合平均速度（含等待）"), RequestFormat.speed(event.turnOutputRate))
             }
         }.textSelection(.enabled)
     }
@@ -74,7 +74,7 @@ struct RequestMeasurementDetails: View {
     }
 }
 
-private struct MeasurementRow: Identifiable {
+struct MeasurementRow: Identifiable {
     struct ID: Hashable { let source: SourceKind; let event: String }
     let detail: LedgerDetail
     var event: UsageEvent { detail.event }
@@ -85,11 +85,10 @@ struct RequestAnalyticsView: View {
     @ObservedObject var store: DesktopStore
     @State private var rows: [MeasurementRow] = []
     @State private var stats: RequestStatistics?
-    @State private var page = 0
+    private var page: Int { store.requestPage }
     @State private var phase = QueryPhase.loading
     @State private var more = false
-    @State private var selected: MeasurementRow.ID?
-    @State private var inspected: MeasurementRow?
+    private var inspected: MeasurementRow? { rows.first { $0.id == store.requestSelection } }
     @State private var retry = 0
     private let pageSize = 50
 
@@ -107,29 +106,9 @@ struct RequestAnalyticsView: View {
     var body: some View {
         let query = Query(filter: store.filter.ledger(), revision: store.revision, retry: retry,
                           service: store.queryService.map(ObjectIdentifier.init))
-        Group {
-            if let inspected {
-                VStack(alignment: .leading, spacing: Theme.spacing) {
-                    HStack {
-                        Button("返回请求分析") {
-                            self.inspected = nil
-                            selected = nil
-                        }.buttonStyle(DashboardButton())
-                        Spacer()
-                        Button("查看会话") {
-                            store.librarySection = .sessions
-                            store.selectedSession = SessionSelection(source: inspected.event.source, id: inspected.event.sessionID)
-                            store.page = .sessions
-                        }.buttonStyle(DashboardButton(prominent: true))
-                    }
-                    RequestInspector(detail: inspected.detail)
-                }
-            } else {
-                overview
-            }
-        }
+        overview
         .padding(Theme.pagePadding).background(Theme.background)
-        .onChange(of: store.filter) { page = 0; inspected = nil; selected = nil }
+        .onChange(of: store.filter) { store.requestPage = 0; store.requestSelection = nil }
         .task(id: query) {
             guard let service = store.queryService else { stats = nil; return }
             do {
@@ -142,35 +121,40 @@ struct RequestAnalyticsView: View {
             do {
                 let result = try await service.details(filter: query.filter, limit: pageSize + 1, offset: page * pageSize)
                 guard !Task.isCancelled else { return }
-                if result.isEmpty && page > 0 { page = 0; return }
+                if result.isEmpty && page > 0 { store.requestPage = 0; return }
                 rows = result.prefix(pageSize).map(MeasurementRow.init)
                 more = result.count > pageSize
                 phase = rows.isEmpty ? .empty : .ready
             } catch { if !Task.isCancelled { phase = .failed } }
         }
-        .onChange(of: selected) { _, id in
-            if let id { inspected = rows.first { $0.id == id } }
-        }
+
     }
 
     private var overview: some View {
         VStack(alignment: .leading, spacing: Theme.spacing) {
-            PageHeading(title: "请求分析", subtitle: "按时间查看各工具的计量记录，选择一行可核对原始数值。")
+            HStack {
+                if inspected != nil {
+                    Button("返回请求分析") { store.requestSelection = nil }.buttonStyle(DashboardButton())
+                }
+                PageHeading(title: String(localized: "请求分析"), subtitle: String(localized: "按时间查看各工具的计量记录，选择一行可核对原始数值。"))
+            }
             FilterChips(store: store)
             if let stats {
                 MetricRibbon(items: [
-                    .init(label: "计量记录", value: stats.records.formatted(), icon: "list.bullet.rectangle"),
-                    .init(label: "平均上下文", value: stats.averageContext.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—",
-                          icon: "text.alignleft", help: "按当前筛选中提供上下文长度的 \(stats.contextSamples) 条记录计算，单位为 token。"),
-                    .init(label: "最高窗口占用", value: RequestFormat.ratio(stats.peakWindowRatio), icon: "gauge.with.dots.needle.67percent",
-                          help: "按同时提供上下文长度和窗口容量的 \(stats.windowSamples) 条记录计算。")
+                    .init(label: String(localized: "计量记录"), value: stats.records.formatted(), icon: "list.bullet.rectangle"),
+                    .init(label: String(localized: "平均上下文"), value: stats.averageContext.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—",
+                          icon: "text.alignleft", help: String(localized: "按当前筛选中提供上下文长度的 \(stats.contextSamples) 条记录计算，单位为 token。")),
+                    .init(label: String(localized: "最高窗口占用"), value: RequestFormat.ratio(stats.peakWindowRatio), icon: "gauge.with.dots.needle.67percent",
+                          help: String(localized: "按同时提供上下文长度和窗口容量的 \(stats.windowSamples) 条记录计算。"))
                 ])
             }
             if phase == .ready {
-                recordsTable
-                PagingControls(page: $page, hasMore: more, count: rows.count)
+                RequestTable(rows: rows, selected: $store.requestSelection, openSession: { row in
+                    store.openSessions(from: .requests, session: .init(source: row.event.source, id: row.event.sessionID))
+                })
+                PagingControls(page: $store.requestPage, hasMore: more, count: rows.count)
             } else {
-                QueryNotice(phase: store.queryService == nil ? store.query.phase : phase, noun: "计量记录", retry: {
+                QueryNotice(phase: store.queryService == nil ? store.query.phase : phase, noun: String(localized: "计量记录"), retry: {
                     Task { await store.retryReport(); retry += 1 }
                 })
                 Spacer()
@@ -178,31 +162,54 @@ struct RequestAnalyticsView: View {
         }
     }
 
+}
+
+struct RequestTable: View {
+    let rows: [MeasurementRow]
+    @Binding var selected: MeasurementRow.ID?
+    var openSession: ((MeasurementRow) -> Void)?
+
+    var body: some View {
+        HStack(spacing: 0) {
+            recordsTable
+            if let row = rows.first(where: { $0.id == selected }) {
+                Divider()
+                VStack(alignment: .leading) {
+                    if let openSession {
+                        Button("查看会话") { openSession(row) }.buttonStyle(DashboardButton())
+                    }
+                    RequestInspector(detail: row.detail)
+                }.frame(minWidth: 180, idealWidth: 245, maxWidth: 260)
+            }
+        }
+    }
+
     private var recordsTable: some View {
+
         Table(rows, selection: $selected) {
             TableColumn("时间 / 工具") { row in
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(row.event.timestamp?.formatted(date: .omitted, time: .standard) ?? "时间未知")
-                        .help(row.event.timestamp?.formatted() ?? "时间未知")
+                    Text(row.event.timestamp?.formatted(date: .omitted, time: .standard) ?? String(localized: "时间未知"))
+                        .help(row.event.timestamp?.formatted() ?? String(localized: "时间未知"))
                     Text([row.event.timestamp?.formatted(.dateTime.month(.twoDigits).day(.twoDigits)), row.event.source.label]
                         .compactMap { $0 }.joined(separator: " · ")).font(Theme.small).foregroundStyle(Theme.muted)
                 }
             }.width(min: 82, ideal: 95)
             TableColumn("模型 / Token") { row in
-                Button { inspected = row } label: {
+                Button { selected = row.id } label: {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(ShortFormat.model(row.event.model)).lineLimit(1)
-                        Text(ShortFormat.tokens(row.event.total) + (row.event.isDroidAggregate || (row.event.source == .devinDesktop && row.event.id.hasSuffix("/usage")) ? " · 会话汇总" : ""))
+                        Text(ShortFormat.tokens(row.event.total) + (row.event.isDroidAggregate || (row.event.source == .devinDesktop && row.event.id.hasSuffix("/usage")) ? String(localized: " · 会话汇总") : ""))
                             .font(Theme.small).foregroundStyle(Theme.muted)
                     }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain).help("查看请求明细")
             }.width(min: 88, ideal: 127)
             TableColumn("输入 / 输出 / 推理") { row in
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("入 " + ShortFormat.tokens(row.event.promptTokens)).foregroundStyle(Theme.toolColor(.codex))
+                    Text(String(localized: "入 \(ShortFormat.tokens(row.event.promptTokens))")).foregroundStyle(Theme.toolColor(.codex))
                     HStack(spacing: 5) {
-                        Text("出 " + ShortFormat.tokens(row.event.output)).foregroundStyle(Theme.good)
-                        Text("推 " + ShortFormat.tokens(row.event.reasoning)).foregroundStyle(Theme.warning)
+                        Text(String(localized: "出 \(ShortFormat.tokens(row.event.output))")).foregroundStyle(Theme.good)
+                        Text(String(localized: "推 \(ShortFormat.tokens(row.event.reasoning))")).foregroundStyle(Theme.warning)
                     }
                 }
             }.width(min: 86, ideal: 102)
@@ -247,7 +254,7 @@ struct RequestAnalyticsView: View {
 
     private func timing(_ request: Double?, turn: Int?) -> String {
         if let request { return ShortFormat.latency(request) }
-        if let turn { return "回合 " + ShortFormat.latency(Double(turn)) }
+        if let turn { return String(localized: "回合 \(ShortFormat.latency(Double(turn)))") }
         return "—"
     }
 }

@@ -56,12 +56,15 @@ extension TokenDogService {
   ) async throws -> [LedgerSeriesPoint] {
     try await queryWorker.perform { try $0.series(filter, bucket: bucket, by: by) }
   }
+  public nonisolated func sessionProjectOrder(_ filter: LedgerFilter, search: String, sort: LedgerSessionSort) async throws -> [String] {
+    try await queryWorker.perform { try $0.sessionProjectOrder(filter, search: search, sort: sort) }
+  }
   public nonisolated func sessions(
     _ filter: LedgerFilter = .init(), search: String = "", sort: LedgerSessionSort = .recent,
-    limit: Int = 50, offset: Int = 0
+    limit: Int = 50, offset: Int = 0, groupByDay: Bool = false
   ) async throws -> [LedgerSession] {
     try await queryWorker.perform {
-      try $0.sessions(filter, search: search, sort: sort, limit: limit, offset: offset)
+      try $0.sessions(filter, search: search, sort: sort, limit: limit, offset: offset, groupByDay: groupByDay)
     }
   }
   public nonisolated func session(source: SourceKind, id: String, filter: LedgerFilter = .init())
@@ -104,6 +107,7 @@ extension TokenDogService {
     try ledger.configureCursor(
       userDirectory: userDirectory, preferredCSV: preferredCSV, coverage: coverage)
   }
+  public func repriceChanged(progress: @Sendable (Int, Int) -> Void = { _, _ in }) throws { try ledger.repriceChanged(progress: progress) }
   public func reprice() throws { try ledger.reprice() }
 }
 

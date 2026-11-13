@@ -80,6 +80,10 @@ final class PriceUpdates: @unchecked Sendable {
         return name[..<slash] + "/" + PriceBook.canonicalModel(String(name[name.index(after: slash)...]))
     }
 
+    func snapshot() -> PriceCatalog {
+        lock.withLock { PriceCatalog(official: official, additional: rows, version: revision) }
+    }
+
     func candidates(model: String, provider: String?) -> [PriceRow] {
         lock.withLock {
             let base = rows[Self.key(model)] ?? []

@@ -163,11 +163,10 @@ struct CursorQueryConfig: Codable, Equatable {
 
 /// Derived rows carry the complete unit prices used at ingestion. A detail page
 /// does not reprice old events merely because a preference or catalog changed.
-struct StoredPrice: Codable {
+struct StoredPriceTerms: Codable, Hashable {
   let cacheWriteDefault: CacheWriteDefault?
   let url: URL, from: Date, input: Decimal, output: Decimal
   let read: Decimal?, write: Decimal?
-  let amount: Decimal
   init(_ price: MoneyEstimate) {
     cacheWriteDefault = price.cacheWriteDefault
     url = price.sourceURL
@@ -176,7 +175,6 @@ struct StoredPrice: Codable {
     output = price.outputPerMillion
     read = price.cacheReadPerMillion
     write = price.cacheWritePerMillion
-    amount = price.amount
   }
 }
 
@@ -187,19 +185,19 @@ final class FactWriter {
   private var known: [SourceKind: [String: SessionMetadata]] = [:]
   private var projectNames: [String: String] = [:]
   private let aliases: [String: String]
-  private let version: String
+  let pricing: FactPricing
 
   init(_ db: SQLiteConnection) throws {
     self.db = db
     aliases = (try LedgerProjection.setting(db, "aliases", [String: String].self)) ?? [:]
-    version = PriceBook.catalogVersion
+    pricing = try FactPricing(db, catalog: PriceBook.updates.snapshot())
     insert = try db.prepare(
       """
       INSERT INTO event_facts(\(LedgerProjection.eventColumns),project_key,display_name,model_key,channel,bot,
-         hour,total,currency,amount,price_status,price_reason,price_version,price_detail,price_tier)
-      VALUES(\(Array(repeating:"?",count:LedgerProjection.eventColumns.split(separator:",").count + 14).joined(separator:","))) ON CONFLICT(source,id) DO UPDATE SET
+         hour,total,currency,amount,price_status,price_reason,price_version,price_ref,price_exact,price_tier)
+      VALUES(\(Array(repeating:"?",count:LedgerProjection.eventColumns.split(separator:",").count + 15).joined(separator:","))) ON CONFLICT(source,id) DO UPDATE SET
       \((LedgerProjection.eventColumns.components(separatedBy:",").dropFirst(2) +
-               ["project_key","display_name","model_key","channel","bot","hour","total","currency","amount","price_status","price_reason","price_version","price_detail","price_tier"])
+               ["project_key","display_name","model_key","channel","bot","hour","total","currency","amount","price_status","price_reason","price_version","price_ref","price_exact","price_tier"])
                 .map{"\($0)=excluded.\($0)"}.joined(separator:","))
       """)
     lookup = try db.prepare(
@@ -239,7 +237,7 @@ final class FactWriter {
     let override = project.flatMap { aliases[$0] } ?? e.project.flatMap { aliases[$0] }
     let key = override.map { "alias:" + $0 } ?? project ?? ""
     let display =
-      override ?? m.projectName ?? project.map { ($0 as NSString).lastPathComponent } ?? "未归属"
+      override ?? m.projectName ?? project.map { ($0 as NSString).lastPathComponent } ?? ""
     let fallback = e.source == .codex ? m.model : nil
     let model = e.model ?? fallback
     var normalized = UsageEvent(
@@ -253,23 +251,15 @@ final class FactWriter {
     normalized.factoryCredits = e.factoryCredits
     normalized.observationStart = e.observationStart
     normalized.observationEnd = e.observationEnd
-    let (price, reason) = PriceBook.valuation(normalized)
-    let priceStatus: LedgerPriceStatus =
-      price.map { $0.isCarriedForward ? .carried : .priced } ?? .unpriced
-    let detail = try price.map {
-      String(decoding: try JSONEncoder().encode(StoredPrice($0)), as: UTF8.self)
-    }
     let hour =
       e.timestamp.flatMap { Int(exactly: floor($0.timeIntervalSince1970 / 3600) * 3600) }
       ?? LedgerProjection.unknownHour
     let values =
       LedgerProjection.bindings(normalized) + [
         .text(key), .text(display), .text(model.map(PriceBook.canonicalModel) ?? ""),
-        .text(normalized.billingChannelLabel), .integer(bot ? 1 : 0),
-        .integer(hour), .integer(e.total), .text(price?.currency),
-        .real(price.map { NSDecimalNumber(decimal: $0.amount).doubleValue }),
-        .text(priceStatus.rawValue), .text(reason), .text(version), .text(detail), .text(price?.tier ?? ""),
-      ]
+        .text(normalized.billingChannelCode), .integer(bot ? 1 : 0),
+        .integer(hour), .integer(e.total),
+      ] + (try pricing.bindings(for: normalized))
     try insert.bind(values)
     _ = try insert.next()
     try insert.reset()

@@ -1,0 +1,116 @@
+import Foundation
+import Testing
+@testable import TokenDogCore
+
+@Suite struct LedgerRepricingTests {
+    @Test func independentDevinPromptOnlyEstablishesAnExhaustedCacheLane() {
+        func result(_ read: Int?, _ write: Int?, context: Int?) -> (estimate: MoneyEstimate?, reason: String) {
+            let event = UsageEvent(id: "usage", source: .devinCLI, sessionID: "s",
+                model: "claude-opus-5-5-medium", provider: "devin", timestamp: Date(timeIntervalSince1970: 1_794_512_000),
+                input: 12, output: 2, cacheRead: read, cacheWrite: write, contextTokens: context)
+            return PriceBook.codedValuation(event, catalog: PriceBook.updates.snapshot())
+        }
+        #expect(result(8, nil, context: 20).estimate == result(8, 0, context: 20).estimate)
+        #expect(result(8, nil, context: 20).estimate?.tierCode == "official")
+        #expect(result(8, nil, context: 21).reason == "missing_cache_write")
+        #expect(result(8, nil, context: nil).reason == "missing_cache_write")
+        #expect(result(nil, 8, context: 20).reason == "missing_write_rate")
+        #expect(result(nil, 8, context: 21).reason == "missing_cache_read")
+    }
+
+    @Test func changedProviderAndIntervalMatchFullPriceEvaluation() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let ledger = try UsageLedger(url: dir.appending(path: "fixture.sqlite"))
+        let url = URL(string: "tokendog://prices/manual")!
+        func rate(_ price: Int, _ epoch: Int) -> PriceRow {
+            PriceRow(models: ["route/sample"], currency: "USD", source: url,
+                     since: Date(timeIntervalSince1970: Double(epoch)), input: Decimal(price),
+                     output: 1, read: 0, write: 0, rule: nil)
+        }
+        var events: [UsageEvent] = []
+        for provider in ["route", "other"] {
+            for time in [5,10,20,29,30,45] {
+                events.append(UsageEvent(id: provider + String(time), source: .dsh, sessionID: "fixture",
+                    model: "sample", provider: provider, timestamp: Date(timeIntervalSince1970: Double(time)),
+                    input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0))
+            }
+        }
+        try ledger.upsert(events)
+        let old = [rate(1,10),rate(3,30)]
+        let new = old + [rate(2,20)]
+        let oldCatalog = PriceCatalog(official: [:], additional: ["route/sample": old], version: "old")
+        let newCatalog = PriceCatalog(official: [:], additional: ["route/sample": new], version: "new")
+        try ledger.db.transaction {
+            let count = try ledger.applyCatalog(oldCatalog)
+            #expect(count == 6)
+        }
+        try ledger.db.transaction {
+            let count = try ledger.applyCatalog(newCatalog)
+            #expect(count == 2)
+        }
+        let detail = try ledger.details()
+        for row in detail {
+            let fresh = PriceBook.codedValuation(row.event, catalog: newCatalog)
+            #expect(row.estimate?.amount == fresh.estimate?.amount)
+        }
+        #expect(try ledger.totals().usd == 12)
+        try ledger.db.transaction {
+            let count = try ledger.applyCatalog(newCatalog)
+            #expect(count == 0)
+        }
+    }
+
+    @Test func aBundledRateRevisionAlsoUpdatesPreviouslyResolvedCustomSlots() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let ledger = try UsageLedger(url: dir.appending(path: "fixture.sqlite"))
+        let date = Date(timeIntervalSince1970: 10)
+        let url = URL(string: "https://example.test/official")!
+        let row = PriceRow(models: ["test-model"], currency: "USD", source: url, since: date,
+            input: 2, output: 1, read: 0, write: 0, rule: nil)
+        try ledger.upsert(["test-model", "custom:test-model-2", "unrelated"].map { model in
+            UsageEvent(id: model, source: .droid, sessionID: "s", model: model, timestamp: date,
+                input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0, reportedTotal: 1_000_000)
+        })
+        for official in [["test-model": [row]], [:]] {
+            let updated = PriceCatalog(official: official, additional: [:], version: "bundled")
+            try ledger.db.transaction {
+                let count = try ledger.applyCatalog(updated)
+                #expect(count == 2)
+            }
+            let facts = try ledger.details()
+            for fact in facts {
+                #expect(fact.estimate?.amount == PriceBook.codedValuation(fact.event, catalog: updated).estimate?.amount)
+            }
+        }
+    }
+
+    @Test func priceVersionMigrationRetriesAfterFailure() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appending(path: "fixture.sqlite")
+        do {
+            let old = try UsageLedger(url: url)
+            try old.upsert([UsageEvent(id: "sample", source: .codex, sessionID: "s", model: "missing", input: 1, output: 1)])
+            try old.db.execute("""
+                ALTER TABLE event_facts DROP COLUMN price_ref;
+                ALTER TABLE event_facts DROP COLUMN price_exact;
+                ALTER TABLE event_facts ADD COLUMN price_detail TEXT;
+                UPDATE event_facts SET price_reason='旧版未收录的原因',price_detail='invalid',channel='渠道未知';
+                PRAGMA user_version=11;
+                """)
+        }
+        #expect(throws: (any Error).self) { try UsageLedger(url: url) }
+        let storage = try SQLiteConnection(url, flags: 2)
+        let version = try storage.prepare("PRAGMA user_version")
+        #expect(try version.next() && version.integer(0) == 11)
+        _ = try version.next()
+        try storage.execute("UPDATE event_facts SET price_detail=NULL")
+        for _ in 0..<2 {
+            let reopened = try UsageLedger(url: url)
+            #expect(try reopened.totals().tokens == 2)
+            #expect(try reopened.details().first?.unpricedReason == "缺请求时间")
+        }
+    }
+}

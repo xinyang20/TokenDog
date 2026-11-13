@@ -18,7 +18,7 @@ public final class UsageLedger: @unchecked Sendable {
         try readDB.execute("PRAGMA query_only=ON")
         try db.transaction {
             let version = try db.prepare("PRAGMA user_version")
-            guard try version.next(), let value = version.integer(0), value <= 11 else { throw DatabaseError.invalidLedger }
+            guard try version.next(), let value = version.integer(0), value <= 12 else { throw DatabaseError.invalidLedger }
             _ = try version.next()
             if value == 0 {
                 try db.execute("""
@@ -95,15 +95,22 @@ public final class UsageLedger: @unchecked Sendable {
                     CREATE TABLE IF NOT EXISTS monthly_fx (month TEXT PRIMARY KEY,payload TEXT NOT NULL) WITHOUT ROWID;
                     """)
             }
+            if value < 12 { try migrateValuationStorage() }
             let repairedDroid = value < 11 ? try repairDroidComponentTotals() : []
-            if value < 3 {
-
+            let catalog = PriceBook.updates.snapshot()
+            let stored = try LedgerProjection.setting(db, "catalog", String.self)
+            if value < 10 || stored?.components(separatedBy: "/").first != PriceBook.rulesVersion {
                 try rebuildAllFacts()
-                try db.execute("PRAGMA user_version=3")
-            } else if try value < 10 || LedgerProjection.setting(db, "catalog", String.self) != PriceBook.catalogVersion {
-                try rebuildAllFacts()
-            } else if !repairedDroid.isEmpty {
-                try refreshFacts([], changedMetadata: [.droid: repairedDroid], replaced: nil)
+            } else {
+                if !repairedDroid.isEmpty { try refreshFacts([], changedMetadata: [.droid: repairedDroid], replaced: nil) }
+                let bundled = try LedgerProjection.setting(db, "officialRows", [String: [PriceRow]].self)
+                if stored != PriceBook.rulesVersion + "/" + catalog.version || (bundled != nil && bundled != catalog.official) {
+                    if try LedgerProjection.setting(db, "priceRows", [String: [PriceRow]].self) == nil {
+                        try rebuildAllFacts()
+                    } else { try applyCatalog(catalog) }
+                } else if bundled == nil {
+                    try catalog.save(to: db)
+                }
             }
             if value < 4 {
                 let columns = try db.prepare("SELECT 1 FROM pragma_table_info('codex_quota_windows') WHERE name='source_root'")
@@ -129,7 +136,14 @@ public final class UsageLedger: @unchecked Sendable {
                     PRAGMA user_version=5;
                     """)
             }
-            if value < 11 { try db.execute("PRAGMA user_version=11") }
+            if value < 12 {
+                try db.execute("PRAGMA user_version=12")
+                if value > 0 { try LedgerProjection.save(db, "compactAfterMigration", true) }
+            }
+        }
+        if try LedgerProjection.setting(db, "compactAfterMigration", Bool.self) == true {
+            try db.execute("VACUUM")
+            try db.run("DELETE FROM query_settings WHERE key=?", [.text("compactAfterMigration")])
         }
     }
 
@@ -250,11 +264,23 @@ public final class UsageLedger: @unchecked Sendable {
         try read {
             let root = sourceRoot?.resolvingSymlinksInPath().standardizedFileURL.path
             let query = try readDB.statement("""
-                SELECT snapshot FROM codex_quota_windows
+                SELECT limit_id,slot,json_extract(snapshot,'$.observedAt'),json_extract(snapshot,'$.label'),
+                       json_extract(snapshot,'$.usedPercent'),json_extract(snapshot,'$.windowMinutes'),json_extract(snapshot,'$.resetsAt')
+                FROM codex_quota_windows
                 WHERE json_type(snapshot,'$.usedPercent') IN ('integer','real') AND json_extract(snapshot,'$.provider')='openai'
                   \(root == nil ? "" : "AND source_root=?")
                 """, root.map { [.text($0)] } ?? [])
-            return try decodeQuotaSamples(query)
+            var windows: [CodexQuotaWindow] = []
+            while try query.next() {
+                try Task.checkCancellation()
+                guard let limit = query.text(0), let slot = query.text(1), let at = query.real(2) else {
+                    throw DatabaseError.invalidLedger
+                }
+                windows.append(.init(limitID: limit, label: query.text(3), slot: slot, usedPercent: query.real(4),
+                                     windowMinutes: query.integer(5), resetsAt: query.real(6).map(Date.init(timeIntervalSinceReferenceDate:)),
+                                     observedAt: Date(timeIntervalSinceReferenceDate: at), provider: "openai"))
+            }
+            return windows
         }
     }
 

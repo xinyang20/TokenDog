@@ -182,8 +182,8 @@ import XCTest
         try await Task.sleep(for: .milliseconds(260))
         for page in [Page.sessions,.models,.quota,.dashboard] {
             let labels = try visibleLabels(in: host)
-            let target = try XCTUnwrap(labels.first { $0.1.x < 160 && $0.0.contains(page.rawValue) },
-                                       "侧栏未显示 \(page.rawValue)：\(labels.filter { $0.1.x < 160 }.map(\.0))")
+            let target = try XCTUnwrap(labels.first { $0.1.x < 160 && $0.0.contains(page.title) },
+                                       "侧栏未显示 \(page.title)：\(labels.filter { $0.1.x < 160 }.map(\.0))")
             try click(target.1, in: window)
             try await Task.sleep(for: .milliseconds(250))
             XCTAssertEqual(store.page, page)
@@ -197,8 +197,14 @@ import XCTest
                 XCTAssertTrue(host.bounds.insetBy(dx: -1, dy: -1).contains(viewport))
             }
             if page == .sessions {
+                store.sessionGrouping = .time
+                try await Task.sleep(for: .milliseconds(220))
                 let list = try visibleLabels(in: host)
-                let open = try XCTUnwrap(list.first { $0.0.contains("会话详情") })
+                let recent = try XCTUnwrap(store.query.dashboard?.recentSessions).map { $0.displayTitle.replacingOccurrences(of: " ", with: "").lowercased() }
+                let open = try XCTUnwrap(list.first { item in
+                    let text = item.0.replacingOccurrences(of: " ", with: "").lowercased()
+                    return recent.contains { text.contains(String($0.prefix(6))) }
+                }, String(describing: list))
                 try click(open.1, in: window)
                 try await Task.sleep(for: .milliseconds(250))
                 XCTAssertNotNil(store.selectedSession)

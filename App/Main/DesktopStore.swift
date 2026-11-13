@@ -3,10 +3,15 @@ import Combine
 import SwiftUI
 import TokenDogCore
 
-enum LibrarySection: String, CaseIterable { case sessions = "会话", projects = "项目" }
+enum SessionGrouping: String, CaseIterable {
+    case time, project
+    var title: String {
+        self == .time ? String(localized: "按时间") : String(localized: "按项目")
+    }
+}
 
 enum Page: String, CaseIterable {
-    case dashboard = "总览", sessions = "会话与项目", requests = "请求分析", models = "模型", quota = "额度"
+    case dashboard = "总览", sessions = "会话", requests = "请求分析", models = "模型", quota = "额度"
     var symbol: String {
         switch self {
         case .dashboard: "chart.bar.xaxis"
@@ -26,7 +31,34 @@ struct CursorPreference: Codable {
 @MainActor final class DesktopStore: ObservableObject {
     @Published var page = Page.dashboard
     @Published var filter = UsageFilter()
-    @Published var librarySection = LibrarySection.sessions
+    @Published var sessionGrouping = SessionGrouping(rawValue: DemoMode.defaults.string(forKey: "sessions.grouping") ?? "") ?? .time {
+        didSet { DemoMode.defaults.set(sessionGrouping.rawValue, forKey: "sessions.grouping") }
+    }
+    var sessionOpenedFromLink = false
+    @Published var sessionInterval: DateInterval?
+    @Published var sessionOrigin: Page?
+    @Published var requestPage = 0
+    @Published var requestSelection: MeasurementRow.ID?
+
+    func openSessions(from origin: Page, group: SessionGrouping? = nil, project: String? = nil,
+                      interval: DateInterval? = nil, session: SessionSelection? = nil) {
+        sessionOpenedFromLink = session != nil
+        sessionOrigin = origin
+        if let group { sessionGrouping = group }
+        selectedProject = project
+        sessionInterval = interval
+        selectedSession = session
+        page = .sessions
+    }
+
+    func openSidebar(_ destination: Page) {
+        sessionOpenedFromLink = false
+        sessionOrigin = nil
+        sessionInterval = nil
+        selectedSession = nil
+        selectedProject = nil
+        page = destination
+    }
     @Published var selectedProject: String?
     @Published var selectedSession: SessionSelection?
     @Published var error: String?
@@ -347,8 +379,22 @@ struct CursorPreference: Codable {
         }
     }
 
-    func reprice() async {
-        do { try await queryService?.reprice(); try await reload() }
-        catch { self.error = "价目已保存，本地估值未完成重算。请在价目设置中重试。" }
+    @Published private(set) var repricing = false
+    @Published private(set) var repricingFraction: Double?
+
+    func reprice(all: Bool = false) async {
+        repricing = true
+        repricingFraction = nil
+        defer { repricing = false }
+        do {
+            if all { try await queryService?.reprice() }
+            else {
+                try await queryService?.repriceChanged { [weak self] done, total in
+                    Task { @MainActor in self?.repricingFraction = total > 0 ? Double(done) / Double(total) : 1 }
+                }
+            }
+            try await reload()
+        }
+        catch { self.error = String(localized: "价目已保存，本地估值未完成重算。请在价目设置中重试。") }
     }
 }

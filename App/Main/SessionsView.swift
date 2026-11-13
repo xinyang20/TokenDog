@@ -9,11 +9,11 @@ extension LedgerSession {
         }
         let date =
             (metadata.startedAt ?? metadata.updatedAt)?.formatted(date: .abbreviated, time: .shortened)
-            ?? "时间未知"
-        return "\(metadata.source.label) · \(date)"
+            ?? String(localized: "时间未知")
+        return String(localized: "\(metadata.source.label) · \(date)")
     }
     var projectLabel: String {
-        ShortFormat.project(metadata.projectName ?? metadata.project ?? "未归属")
+        ShortFormat.project(metadata.projectName ?? metadata.project ?? String(localized: "未归属"))
     }
 }
 
@@ -62,7 +62,12 @@ struct SessionsView: View {
     @State private var page = 0
     @State private var hasMore = false
     @State private var rows: [LedgerSession] = []
+    @State private var projects: [LedgerGroup] = []
+    @State private var localSummary: (LedgerTotals, Int, Int)?
     @State private var phase = QueryPhase.loading
+    @State private var expanded: Set<String> = []
+    @State private var editing: ProjectRow?
+    @State private var inspected: MeasurementRow.ID?
     private let pageSize = 100
 
     init(store: DesktopStore) {
@@ -70,109 +75,272 @@ struct SessionsView: View {
         query = store.query
     }
     private struct Key: Equatable {
-        let filter: UsageFilter
+        let filter: LedgerFilter
         let search: String
         let currency: MoneyMode
         let sort: SessionOrdering
-        let offset: Int
+        let grouping: SessionGrouping
+        let page: Int
         let revision: Int
+        let dashboard: ViewQueries.ReportKey?
     }
-    private struct DetailKey: Hashable {
-        let session: SessionSelection
-        let project: String?
+    private var filter: LedgerFilter {
+        if let interval = store.sessionInterval { return store.filter.ledger(interval: interval) }
+        return store.filter.ledger()
     }
-
+    private var key: Key {
+        Key(filter: filter, search: search, currency: store.moneyMode, sort: sort,
+            grouping: store.sessionGrouping, page: page, revision: store.revision, dashboard: query.completedReport)
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.spacing) {
             HStack {
-                PageHeading(title: "会话与项目", subtitle: store.librarySection == .sessions ? "选择会话查看消息和请求明细。" : "选择项目查看用量及关联会话。")
+                if let label = backTitle { Button(label, action: goBack).buttonStyle(DashboardButton()) }
+                PageHeading(title: String(localized: "会话"), subtitle: store.sessionInterval.map {
+                    $0.start.formatted(date: .abbreviated, time: $0.duration <= 3600 ? .shortened : .omitted)
+                } ?? "")
                 Spacer()
-                HStack(spacing: 2) {
-                    ForEach(LibrarySection.allCases, id: \.self) { section in
-                        SelectorItem(title: section.rawValue, active: store.librarySection == section) {
-                            guard store.librarySection != section else { return }
-                            store.librarySection = section
-                            store.selectedSession = nil
-                        }
-                    }
-                }.padding(3).modifier(SelectorTrack()).fixedSize()
-                if store.selectedSession != nil {
-                    Button("返回列表") { store.selectedSession = nil }
-                }
             }
             FilterChips(store: store)
-            if query.phase != .ready {
-                QueryNotice(phase: query.phase, noun: "会话与项目", retry: retry)
-                Spacer()
-            } else if let selected = store.selectedSession {
-                let project = store.librarySection == .projects ? store.selectedProject : nil
-                SessionDetail(store: store, selected: selected, project: project)
-                    .id(DetailKey(session: selected, project: project))
-            } else if store.librarySection == .projects {
-                ProjectView(store: store)
-            } else {
-                if let data = query.dashboard {
-                    MetricRibbon(items: [
-                        .init(label: "时段内会话", value: data.sessionCount.formatted(), icon: "bubble.left.and.bubble.right.fill"),
-                        .init(label: "涉及项目", value: data.projectCount.formatted(), icon: "doc"),
-                        .init(label: "用量记录", value: data.totals.events.formatted(), icon: "list.bullet.rectangle")])
-                }
-                HStack {
-                    SearchBox(query: $search, prompt: "搜索会话标题或项目")
-                    Picker("排序", selection: $sort) {
-                        ForEach(SessionOrdering.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }.frame(width: 160)
-                }
-                if phase == .ready {
-                    sessionTree
-                    PagingControls(page: $page, hasMore: hasMore, count: rows.count)
-                } else {
-                    QueryNotice(phase: phase, noun: "匹配的会话", retry: retry)
-                    Spacer()
+            ZStack(alignment: .topLeading) {
+                // Keep the list mounted while drilling down so its scroll position and open groups survive Back.
+                browser.opacity(store.selectedSession == nil ? 1 : 0)
+                    .allowsHitTesting(store.selectedSession == nil).accessibilityHidden(store.selectedSession != nil)
+                if let selected = store.selectedSession {
+                    SessionDetail(store: store, selected: selected, filter: filter, inspected: $inspected)
+                        .id(selected).background(Theme.background)
                 }
             }
         }.padding(Theme.pagePadding).background(Theme.background)
-            .onChange(of: search) { _, _ in page = 0 }
-            .onChange(of: store.filter) { _, _ in page = 0 }
-            .onChange(of: sort) { _, _ in page = 0 }
-            .task(id: Key(filter: store.filter, search: search, currency: store.moneyMode, sort: sort, offset: page, revision: store.revision)) {
-                await load()
-            }
+        .sheet(item: $editing) { ProjectAssignmentSheet(store: store, row: $0) }
+        .onChange(of: search) { page = 0 }
+        .onChange(of: store.filter) { page = 0; inspected = nil }
+        .onChange(of: sort) { page = 0 }
+        .onChange(of: store.sessionGrouping) { page = 0 }
+        .onChange(of: store.selectedSession) { inspected = nil }
+        .task(id: key) { await load(key) }
     }
 
-    private var sessionTree: some View {
-        List(rows, id: \.stableID) { session in
+    private var backTitle: String? {
+        if inspected != nil { return String(localized: "返回会话") }
+        if store.selectedSession != nil && !store.sessionOpenedFromLink { return String(localized: "返回列表") }
+        if let origin = store.sessionOrigin { return origin == .requests ? String(localized: "返回请求分析") : String(localized: "返回总览") }
+        return nil
+    }
+    private func goBack() {
+        if inspected != nil { inspected = nil; return }
+        if store.selectedSession != nil && !store.sessionOpenedFromLink { store.selectedSession = nil; return }
+        if let origin = store.sessionOrigin { store.openSidebar(origin) }
+    }
+    private var browser: some View {
+        VStack(alignment: .leading, spacing: Theme.spacing) {
+            if let data = query.dashboard {
+                let summary = store.sessionInterval == nil ? (data.totals, data.sessionCount, data.projectCount) : localSummary
+                if let (totals, sessions, projects) = summary {
+                    MetricRibbon(items: [
+                        .init(label: String(localized: "会话数"), value: sessions.formatted(), icon: "bubble.left.and.bubble.right.fill"),
+                        .init(label: String(localized: "涉及项目"), value: projects.formatted(), icon: "folder"),
+                        .init(label: "Token", value: totals.tokenText, icon: "waveform"),
+                        .init(label: String(localized: "API 等价值"), value: totals.totalCostText, icon: "banknote")
+                    ])
+                }
+            }
             HStack {
-                Button { store.selectedSession = session.stableID } label: {
-                    SessionLine(session: session)
-                }.buttonStyle(.plain)
-                Button("会话详情") { store.selectedSession = session.stableID }.buttonStyle(.borderless)
+                SegmentStrip(options: SessionGrouping.allCases, value: $store.sessionGrouping) { $0.title }
+                SearchBox(query: $search, prompt: String(localized: "搜索会话标题或项目"))
+                Picker("排序", selection: $sort) {
+                    ForEach(SessionOrdering.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
+                }.frame(width: 155)
             }
-        }.listStyle(.plain).scrollContentBackground(.hidden)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius))
+            if phase == .ready {
+                if store.sessionGrouping == .project { projectList } else { dayList }
+            } else {
+                QueryNotice(phase: store.queryService == nil ? query.phase : phase, noun: String(localized: "匹配的会话")) {
+                    Task { await store.retryReport(); await load(key) }
+                }
+                Spacer()
+            }
+        }
     }
 
-    private func load() async {
-        guard let service = store.queryService else { return }
-        if rows.isEmpty { phase = .loading }
-        if !search.isEmpty { try? await Task.sleep(for: .milliseconds(150)) }
+    private var dayList: some View {
+        let calendar = Calendar.current
+        let keyed = rows.map { ($0.metadata.updatedAt.map { calendar.startOfDay(for: $0) }, $0) }
+        let byDay = Dictionary(grouping: keyed, by: { $0.0 })
+        var seen: Set<Date?> = []
+        let days = keyed.compactMap { row in seen.insert(row.0).inserted ? Optional.some(row.0) : nil }
+        return VStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 5) {
+                    ForEach(days, id: \.self) { day in
+                        Text(day.map { calendar.isDateInToday($0) ? String(localized: "今天") : calendar.isDateInYesterday($0) ? String(localized: "昨天") : $0.formatted(date: .abbreviated, time: .omitted) } ?? String(localized: "时间未知"))
+                            .font(Theme.heading).padding(.top, 6)
+                        ForEach(byDay[day] ?? [], id: \.1.stableID) { entry in
+                            sessionButton(entry.1)
+                        }
+                    }
+                }
+            }
+            PagingControls(page: $page, hasMore: hasMore, count: rows.count)
+        }
+    }
+    private func sessionButton(_ session: LedgerSession) -> some View {
+        Button {
+            store.sessionOpenedFromLink = false
+            store.selectedSession = session.stableID
+        } label: { SessionLine(session: session) }.buttonStyle(.plain).help("会话详情").accessibilityIdentifier("sessions.row")
+    }
+    private struct ProjectJump: Equatable { let id: String?; let loaded: Bool }
+    private var projectList: some View {
+        let nameCounts = Dictionary(grouping: projects, by: \.displayName).mapValues(\.count)
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    ForEach(projects, id: \.key) { group in
+                        let row = ProjectRow(group: group)
+                        let name = (nameCounts[group.displayName] ?? 0) > 1 && group.key.hasPrefix("/") ? group.key : row.name
+                        let binding = Binding(get: { expanded.contains(row.id) }, set: {
+                            if $0 { expanded.insert(row.id) } else { expanded.remove(row.id) }
+                        })
+                        SessionProjectSection(store: store, row: row, name: name, filter: filter, search: search, sort: sort.sql,
+                                              expanded: binding, edit: { editing = row }, open: { session in
+                            store.sessionOpenedFromLink = false
+                            store.selectedSession = session.stableID
+                        }).id(row.id)
+                    }
+                }
+            }
+            .task(id: ProjectJump(id: store.selectedProject, loaded: store.selectedProject.map { key in projects.contains { $0.key == key } } ?? false)) {
+                if let id = store.selectedProject { expanded.insert(id); proxy.scrollTo(id, anchor: .top) }
+            }
+        }
+    }
+    private func load(_ request: Key) async {
+        guard let service = store.queryService else { phase = query.phase; return }
+        if !request.search.isEmpty { try? await Task.sleep(for: .milliseconds(150)) }
         guard !Task.isCancelled else { return }
         do {
-            let all = try await service.sessions(
-                store.filter.ledger(), search: search, sort: sort.sql, limit: pageSize + 1,
-                offset: page * pageSize)
-            guard !Task.isCancelled else { return }
-            if all.isEmpty, page > 0 { page -= 1; return }
-            hasMore = all.count > pageSize
-            rows = Array(all.prefix(pageSize))
-            phase = rows.isEmpty ? .empty : .ready
+            if store.sessionInterval != nil {
+                let data = try await service.dashboard(request.filter)
+                guard !Task.isCancelled else { return }
+                localSummary = (data.totals, data.sessionCount, data.projectCount)
+            }
+            if request.grouping == .time {
+                let all = try await service.sessions(request.filter, search: request.search, sort: request.sort.sql,
+                                                     limit: pageSize + 1, offset: request.page * pageSize, groupByDay: true)
+                guard !Task.isCancelled else { return }
+                if all.isEmpty, page > 0 { page -= 1; return }
+                hasMore = all.count > pageSize
+                rows = Array(all.prefix(pageSize))
+                phase = rows.isEmpty ? .empty : .ready
+            } else {
+                let headers: [LedgerGroup]
+                if query.completedReport?.filter == request.filter, let cached = query.dashboard?.projects { headers = cached }
+                else { headers = try await service.groups(.project, filter: request.filter) }
+                let order = try await service.sessionProjectOrder(request.filter, search: request.search, sort: request.sort.sql)
+                guard !Task.isCancelled else { return }
+                let indexed = Dictionary(uniqueKeysWithValues: headers.map { ($0.key, $0) })
+                projects = order.compactMap { indexed[$0] }
+                phase = projects.isEmpty ? .empty : .ready
+            }
         } catch { if !Task.isCancelled { phase = .failed } }
     }
-    private func retry() {
-        Task {
-            await store.retryReport()
-            await load()
+}
+
+private struct SessionProjectSection: View {
+    let store: DesktopStore
+    let row: ProjectRow
+    let name: String
+    var filter: LedgerFilter
+    let search: String
+    let sort: LedgerSessionSort
+    @Binding var expanded: Bool
+    let edit: () -> Void
+    let open: (LedgerSession) -> Void
+    @State private var information = false
+    @State private var actions = false
+    private var scopedFilter: LedgerFilter {
+        var scoped = filter
+        scoped.project = row.id
+        return scoped
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Button {
+                    expanded.toggle()
+                } label: {
+                    HStack {
+                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        Text(name).font(Theme.heading).lineLimit(2)
+                        Spacer()
+                        Text(row.group.totals.tokenText + " token")
+                        Text(row.group.totals.costText)
+                        Text("\(row.count) 个会话")
+                        Text(row.group.lastActive?.formatted(date: .abbreviated, time: .shortened) ?? "—")
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityIdentifier("sessions.project.header")
+                Button { information.toggle() } label: { Image(systemName: "info.circle") }
+                    .buttonStyle(.plain).accessibilityLabel("项目信息")
+                    .popover(isPresented: $information) { ProjectSummaryPopover(store: store, row: row, filter: scopedFilter) }
+                Button { actions.toggle() } label: { Text("项目操作").font(Theme.small) }
+                    .buttonStyle(.plain).accessibilityLabel("项目操作").accessibilityIdentifier("sessions.project.actions")
+                    .popover(isPresented: $actions, arrowEdge: .bottom) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if !row.id.isEmpty {
+                                Button("更改归属…") { actions = false; edit() }
+                            }
+                            Button("只看该项目") { actions = false; store.filter.project = row.id }
+                        }.buttonStyle(DashboardButton()).padding(8)
+                    }
+            }.font(Theme.label).padding(.vertical, 6)
+            if expanded {
+                ProjectSessionRows(store: store, filter: scopedFilter, search: search, sort: sort, open: open)
+                    .padding(.leading, 18)
+            }
         }
+    }
+}
+
+private struct ProjectSessionRows: View {
+    let store: DesktopStore
+    let filter: LedgerFilter
+    let search: String
+    let sort: LedgerSessionSort
+    let open: (LedgerSession) -> Void
+    @State private var rows: [LedgerSession] = []
+    @State private var page = 0
+    @State private var more = false
+    @State private var phase = QueryPhase.loading
+    private struct Key: Equatable {
+        let filter: LedgerFilter
+        let search: String
+        let sort: LedgerSessionSort
+        let revision: Int
+    }
+    private struct PageKey: Equatable { let key: Key; let page: Int }
+    var body: some View {
+        let key = Key(filter: filter, search: search, sort: sort, revision: store.revision)
+        VStack(alignment: .leading) {
+            ForEach(rows, id: \.stableID) { session in
+                Button { open(session) } label: { SessionLine(session: session) }.buttonStyle(.plain)
+            }
+            if phase == .failed { Button("重试") { Task { await load() } } }
+            if phase == .loading { ProgressView().controlSize(.small) }
+            if more || page > 0 { PagingControls(page: $page, hasMore: more, count: rows.count) }
+        }.onChange(of: key) { page = 0 }
+        .task(id: PageKey(key: key, page: page)) { await load() }
+    }
+    private func load() async {
+        guard let service = store.queryService else { return }
+        do {
+            let items = try await service.sessions(filter, search: search, sort: sort, limit: 101, offset: page * 100)
+            guard !Task.isCancelled else { return }
+            if items.isEmpty && page > 0 { page -= 1; return }
+            rows = Array(items.prefix(100))
+            more = items.count > 100
+            phase = .ready
+        } catch { if !Task.isCancelled { phase = .failed } }
     }
 }
 
@@ -184,44 +352,34 @@ struct PagingControls: View {
             Text("第 \(page+1) 页 · 本页 \(count) 项").font(Theme.small).foregroundStyle(Theme.muted)
             Spacer()
             Button("上一页") { page -= 1 }.disabled(page == 0)
-            Button("下一页") { page += 1 }.disabled(!hasMore)
+            Button(String(localized: "下一页")) { page += 1 }.disabled(!hasMore)
         }.controlSize(.small)
-    }
-}
-
-private struct RequestRow: Identifiable {
-    let detail: LedgerDetail
-    var id: String { detail.event.id }
-    var speed: Double? { detail.event.outputRate }
-    var cost: String {
-        guard let cost = detail.estimate else { return "—" }
-        return detail.money.marked + " · " + cost.tier
     }
 }
 
 private struct SessionDetail: View {
     @ObservedObject var store: DesktopStore
     let selected: SessionSelection
-    let project: String?
+    let filter: LedgerFilter
+    @Binding var inspected: MeasurementRow.ID?
     @State private var session: LedgerSession?
     @State private var droidReading: DroidSessionReading?
     @State private var performance: SessionPerformance?
     @State private var performanceRevision: Int?
-    @State private var rows: [RequestRow] = []
+    @State private var rows: [MeasurementRow] = []
     @State private var page = 0
     @State private var hasMore = false
-    @State private var inspected: String?
     @State private var wantsMessages = true
     @State private var phase = QueryPhase.loading
     private struct Key: Equatable {
-        let filter: UsageFilter
+        let filter: LedgerFilter
         let page: Int
         let rev: Int
     }
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.spacing) {
             if phase != .ready {
-                QueryNotice(phase: phase, noun: "会话明细") { Task { await load() } }
+                QueryNotice(phase: phase, noun: String(localized: "会话明细")) { Task { await load() } }
                 Spacer()
             } else if let s = session {
                 Card {
@@ -235,7 +393,7 @@ private struct SessionDetail: View {
                                 s.totals.tokens.formatted()).fixedSize()
                         }
                         Text(
-                            [s.metadata.source.label, ShortFormat.model(s.metadata.model), project.map { _ in "项目 · " + s.projectLabel }].compactMap { $0 }.joined(
+                            [s.metadata.source.label, ShortFormat.model(s.metadata.model), s.projectLabel].compactMap { $0 }.joined(
                                 separator: "  ·  ")
                         ).font(Theme.label)
                         Text(
@@ -244,132 +402,75 @@ private struct SessionDetail: View {
                             }.joined(separator: " — ")
                         ).font(Theme.small).foregroundStyle(Theme.muted)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("API 等价值 " + s.totals.costText).font(Theme.label.monospacedDigit())
+                            Text(String(localized: "API 等价值 \(s.totals.costText)")).font(Theme.label.monospacedDigit())
                             if !s.totals.priceComposition.isEmpty {
                                 Text(s.totals.priceComposition).font(Theme.small).foregroundStyle(Theme.muted)
                             }
                         }.help(s.totals.displayMoney.notes.joined(separator: "\n"))
-                        TokenComposition(totals: s.totals, showLegend: false)
+                        HStack(spacing: 20) {
+                            LabeledContent(String(localized: "输出速度"), value: ShortFormat.speed(performance?.outputPerSecond))
+                            LabeledContent(String(localized: "首 token 中位数"), value: ShortFormat.latency(performance?.firstTokenMedianMS))
+                        }.font(Theme.label)
                         if selected.source == .droid {
                             HStack {
                                 Text("会话累计观测").foregroundStyle(Theme.muted)
                                 if let credits = s.totals.factoryCredits { Text(credits.formatted(.number.precision(.significantDigits(1...15))) + " FSC") }
                             }.font(Theme.label)
                             if let reading = droidReading {
-                                Text("整场最近累计读数 · " + reading.observedAt.formatted()).font(Theme.small)
-                                Text([("输入", "inputTokens"), ("输出", "outputTokens"), ("推理", "thinkingTokens"),
-                                      ("缓存读", "cacheReadTokens"), ("缓存写", "cacheCreationTokens")].map {
-                                    $0.0 + " " + (reading.counters[$0.1]?.formatted() ?? "未报告")
+                                Text(String(localized: "整场最近累计读数 · \(reading.observedAt.formatted())")).font(Theme.small)
+                                Text([(String(localized: "输入"), "inputTokens"), (String(localized: "输出"), "outputTokens"), (String(localized: "推理"), "thinkingTokens"),
+                                      (String(localized: "缓存读"), "cacheReadTokens"), (String(localized: "缓存写"), "cacheCreationTokens")].map {
+                                    $0.0 + " " + (reading.counters[$0.1]?.formatted() ?? String(localized: "未报告"))
                                 }.joined(separator: "  ·  ")).font(Theme.label)
-                                let labels = [("配置模型", reading.configuredModel), ("路由模型", reading.routedModel),
-                                              ("渠道", reading.provider), ("推理强度", reading.reasoningEffort)]
+                                let labels = [(String(localized: "配置模型"), reading.configuredModel), (String(localized: "路由模型"), reading.routedModel),
+                                              (String(localized: "渠道"), reading.provider), (String(localized: "推理强度"), reading.reasoningEffort)]
                                 Text(labels.compactMap { label, value in value.map { label + " " + $0 } }.joined(separator: "  ·  "))
                                     .font(Theme.small).foregroundStyle(Theme.muted)
                                 if let n = reading.unallocatedDayTokens, n > 0 {
-                                    Text("时间未分配到具体日期 · " + n.formatted() + " token").font(Theme.small)
+                                    Text(String(localized: "时间未分配到具体日期 · \(n.formatted()) token")).font(Theme.small)
                                 }
                                 if reading.conflict { Text("累计读数出现冲突，当前展示最近可信读数。").font(Theme.small) }
                             }
-                        } else if project != nil {
-                            MetricRibbon(items: [
-                                .init(label: "项目记录", value: s.totals.events.formatted(), icon: "list.bullet.rectangle"),
-                                .init(label: "项目估值", value: s.totals.costText, icon: "banknote"),
-                                .init(label: "输出速度", value: ShortFormat.speed(s.totals.speed), icon: "speedometer",
-                                      help: "该项目在此会话和筛选范围内的计时记录 \(s.totals.speedSamples) 条")
-                            ])
-                        } else if let p = performance {
-                            MetricRibbon(items: [
-                                .init(label: "整场会话 · 输出", value: ShortFormat.speed(p.outputPerSecond), icon: "speedometer",
-                                      help: "有效输出 ÷ 对应请求总耗时；含计时 \(p.timedEvents) 条，缺计时 \(p.events - p.timedEvents) 条"),
-                                .init(label: "消耗 · TPM", value: p.tokensPerMinute.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—",
-                                      icon: "timer", help: "按有总量和耗时的请求计算，每分钟 token"),
-                                .init(label: "首 token 中位数", value: ShortFormat.latency(p.firstTokenMedianMS), icon: "stopwatch",
-                                      help: "\(p.firstTokenSamples) 条有首 token 时间"),
-                                .init(label: "观察吞吐 · 含等待", value: ShortFormat.speed(p.observedOutputPerSecond), icon: "clock",
-                                      help: "从已知会话开始至最近一次输出，包含等待。缺少开始时间时取首次计量为基线。"),
-                            ])
-                            Text("计时记录 \(p.timedEvents) / \(p.events)" + (p.nativeSamples > 0 ? "  ·  来源报告中位数 \(ShortFormat.speed(p.reportedMedianSpeed))（\(p.nativeSamples) 条）" : ""))
-                                .font(Theme.small).foregroundStyle(Theme.muted)
                         }
                     }
                 }
                 let sourceURL = selected.source != .cursor && store.enabled.contains(selected.source) ? store.paths[selected.source] : nil
                 HStack {
-                    SectionHeading(title: sourceURL != nil && wantsMessages ? "整场会话消息" : selected.source == .droid ? "用量观测明细" : "请求明细")
+                    SectionHeading(title: sourceURL != nil && wantsMessages ? String(localized: "整场会话消息") : selected.source == .droid ? String(localized: "用量观测明细") : String(localized: "请求明细"))
                     Spacer()
-                    if project != nil {
-                        Button("整场会话") {
-                            store.librarySection = .sessions
-                            store.selectedProject = nil
-                        }
-                    }
-                    if sourceURL != nil {
-                        Picker("查看", selection: $wantsMessages) {
-                            Text("消息").tag(true)
-                            Text(selected.source == .droid ? "用量观测" : "请求明细").tag(false)
-                        }.pickerStyle(.segmented).labelsHidden().fixedSize()
-                    }
+                    Picker("查看", selection: Binding(get: { wantsMessages && sourceURL != nil }, set: {
+                        wantsMessages = $0
+                        inspected = nil
+                    })) {
+                        Text("消息").tag(true).disabled(sourceURL == nil)
+                        Text(selected.source == .droid ? String(localized: "用量观测") : String(localized: "请求")).tag(false)
+                    }.pickerStyle(.segmented).labelsHidden().fixedSize()
                 }
                 if let sourceURL, wantsMessages {
                     SessionMessagesView(source: LocalSource(kind: selected.source, url: sourceURL), sessionID: selected.id)
                         .id(sourceURL)
                 } else {
-                HStack(spacing: 0) {
-                    Table(rows, selection: $inspected) {
-                        TableColumn("时间") { r in
-                            Text(r.detail.event.timestamp?.formatted(date: .omitted, time: .standard) ?? "—")
-                        }.width(min: 52, ideal: 72)
-                        TableColumn("模型") { r in Text(ShortFormat.model(r.detail.event.model)).lineLimit(1) }
-                            .width(min: 75, ideal: 150)
-                        TableColumn("输入") { r in number(r.detail.event.input) }.width(min: 43, ideal: 72)
-                        TableColumn("输出") { r in number(r.detail.event.output) }.width(min: 43, ideal: 72)
-                        TableColumn("缓存读") { r in number(r.detail.event.cacheRead) }.width(min: 43, ideal: 72)
-                        TableColumn("缓存写") { r in number(r.detail.event.cacheWrite) }.width(min: 43, ideal: 72)
-                        TableColumn("估值") { r in
-                            Text(r.cost).lineLimit(1).help(([r.detail.estimate.map { $0.sourceURL.absoluteString + " · " + windowDate($0.effectiveFrom) }].compactMap { $0 } + r.detail.money.notes).joined(separator: "\n"))
-                        }.width(min: 92, ideal: 160)
-                        TableColumn("tok/s") { r in
-                            Text(r.speed.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—")
-                        }.width(min: 43, ideal: 60)
-                        TableColumn("首 token") { r in Text(ShortFormat.latency(r.detail.event.firstTokenMS)) }
-                            .width(min: 52, ideal: 78)
-                    }
-                    .modifier(RequestTableEdges())
-                    if let d = rows.first(where: { $0.id == inspected })?.detail {
-                        Divider()
-                        VStack(alignment: .trailing) {
-                            Button("关闭详情") { inspected = nil }.buttonStyle(DashboardButton())
-                            RequestInspector(detail: d)
-                        }.frame(width: 245)
-                    }
-                }
+                RequestTable(rows: rows, selected: $inspected)
                 PagingControls(page: $page, hasMore: hasMore, count: rows.count)
                 }
             }
         }
-        .onChange(of: store.filter) { _, _ in
+        .onChange(of: filter) { _, _ in
             page = 0
             inspected = nil
         }
-        .task(id: Key(filter: store.filter, page: page, rev: store.revision)) { await load() }
+        .task(id: Key(filter: filter, page: page, rev: store.revision)) { await load() }
     }
-    private func number(_ n: Int?) -> some View {
-        Text(ShortFormat.tokens(n)).monospacedDigit().help(n?.formatted() ?? "未提供")
-    }
+
     private func load() async {
         guard let service = store.queryService else { return }
-        var f = store.filter.ledger()
-        if let project {
-            guard f.project == nil || f.project == project else { phase = .empty; return }
-            f.project = project
-        }
+        let f = filter
         let revision = store.revision
         do {
             let s = try await service.session(source: selected.source, id: selected.id, filter: f)
             let reading = selected.source == .droid ? try await service.droidReading(sessionID: selected.id) : nil
             let timing: SessionPerformance?
-            if project != nil { timing = nil }
-            else if let performance, performanceRevision == revision { timing = performance }
+            if let performance, performanceRevision == revision { timing = performance }
             else { timing = try await service.sessionPerformance(source: selected.source, id: selected.id) }
             let items = try await service.details(
                 source: selected.source, sessionID: selected.id, filter: f, limit: 101, offset: page * 100)
@@ -378,21 +479,11 @@ private struct SessionDetail: View {
             droidReading = reading
             performance = timing
             performanceRevision = revision
-            rows = Array(items.prefix(100)).map(RequestRow.init)
+            rows = Array(items.prefix(100)).map(MeasurementRow.init)
             hasMore = items.count > 100
             if !rows.contains(where: { $0.id == inspected }) { inspected = nil }
             phase = s == nil ? .empty : .ready
         } catch { if !Task.isCancelled { phase = .failed } }
-    }
-}
-
-private struct RequestTableEdges: ViewModifier {
-    @ViewBuilder func body(content: Content) -> some View {
-        if #available(macOS 26, *) {
-            content.scrollEdgeEffectHidden(true, for: .top).clipped()
-        } else {
-            content.clipped()
-        }
     }
 }
 
@@ -407,28 +498,28 @@ struct RequestInspector: View {
                 RequestMeasurementDetails(event: detail.event)
                 if let c = detail.estimate {
                     Divider()
-                    SectionHeading(title: "API 等价值", detail: detail.money.marked + " · " + c.tier)
+                    SectionHeading(title: String(localized: "API 等价值"), detail: detail.money.marked + " · " + c.tier)
                     Text(detail.money.notes.joined(separator: " · ")).font(Theme.small)
-                    Text("每百万 token · " + c.currency).font(Theme.small).foregroundStyle(Theme.muted)
-                    field("输入", c.inputPerMillion.formatted())
-                    field("输出", c.outputPerMillion.formatted())
-                    field("缓存读取", c.cacheReadPerMillion?.formatted() ?? "未提供")
-                    field("缓存写入", c.cacheWritePerMillion?.formatted() ?? "未提供")
-                    Text(detail.priceStatus == .carried ? "沿用最早价目" : "按事件时间定价").font(Theme.label)
+                    Text(String(localized: "每百万 token · \(c.currency)")).font(Theme.small).foregroundStyle(Theme.muted)
+                    field(String(localized: "输入"), c.inputPerMillion.formatted())
+                    field(String(localized: "输出"), c.outputPerMillion.formatted())
+                    field(String(localized: "缓存读取"), c.cacheReadPerMillion?.formatted() ?? String(localized: "未提供"))
+                    field(String(localized: "缓存写入"), c.cacheWritePerMillion?.formatted() ?? String(localized: "未提供"))
+                    Text(detail.priceStatus == .carried ? String(localized: "沿用最早价目") : String(localized: "按事件时间定价")).font(Theme.label)
                     if c.sourceURL.scheme == "https" {
                         Link("价目来源 · \(c.effectiveFrom.formatted(date:.abbreviated,time:.omitted))", destination: c.sourceURL)
                     } else {
                         Text("手动价目 · \(c.effectiveFrom.formatted(date:.abbreviated,time:.omitted))")
                     }
                 } else {
-                    Text(detail.unpricedReason ?? "没有适用的模型价目或完整计量字段。").foregroundStyle(Theme.muted)
+                    Text(detail.unpricedReason ?? String(localized: "没有适用的模型价目或完整计量字段。")).foregroundStyle(Theme.muted)
                 }
                 DisclosureGroup("记录来源") {
                     VStack(alignment: .leading, spacing: 8) {
-                        field("记录 ID", detail.event.id)
-                        field("会话 ID", detail.event.sessionID)
-                        field("原始项目", detail.event.project ?? "未归属")
-                        field("原始 provider", detail.event.provider ?? "未记录")
+                        field(String(localized: "记录 ID"), detail.event.id)
+                        field(String(localized: "会话 ID"), detail.event.sessionID)
+                        field(String(localized: "原始项目"), detail.event.project ?? String(localized: "未归属"))
+                        field(String(localized: "原始 provider"), detail.event.provider ?? String(localized: "未记录"))
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(Theme.padding)

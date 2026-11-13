@@ -10,7 +10,7 @@ extension UsageLedger {
     try rebuildDevin(writer: writer)
     try rebuildCursor(writer: writer)
     try LedgerProjection.flush(db)
-    try LedgerProjection.save(db, "catalog", PriceBook.catalogVersion)
+    try writer.pricing.catalog.save(to: db)
   }
 
   func streamRows(
@@ -277,7 +277,7 @@ extension UsageLedger {
           let alias = canonical.flatMap { aliases[$0] } ?? raw.flatMap { aliases[$0] }
           let key = alias.map { "alias:" + $0 } ?? canonical ?? ""
           let display =
-            alias ?? select.text(4) ?? canonical.map { ($0 as NSString).lastPathComponent } ?? "未归属"
+            alias ?? select.text(4) ?? canonical.map { ($0 as NSString).lastPathComponent } ?? ""
           edits.append(Edit(source: source, session: session, raw: raw, key: key, display: display))
         }
         let update = try db.prepare(

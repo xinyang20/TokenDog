@@ -16,7 +16,7 @@ private struct Selection {
     if let family = filter.modelFamily {
       predicate("model_key IN (SELECT key FROM (SELECT DISTINCT model_key AS key FROM hourly) WHERE filter_model_family(key)=?)", .text(family))
     }
-    if let channel = filter.provider { predicate("channel=?", .text(channel)) }
+    if let channel = filter.provider { predicate("channel=?", .text(LedgerVocabulary.channelCodes[channel] ?? channel)) }
     if filter.grokBotOnly { predicate("bot=1") }
     if let timeColumn, let interval = filter.interval {
       predicate(
@@ -125,11 +125,12 @@ extension UsageLedger {
         let query = try readDB.statement("SELECT \(field),\(label),max(last_at) FROM (\(slices.sql)) GROUP BY \(field)", slices.parameters)
         var choices: [String: LedgerChoice] = [:]
         while try query.next() {
-          let raw = query.text(0) ?? ""
+          let value = query.text(0) ?? ""
+          let raw = dimension == .provider ? LedgerVocabulary.channelLabel(value) : value
           let key = dimension == .model ? FilterModel.family(raw) : raw
           let last = query.real(2).map(Date.init(timeIntervalSince1970:))
           if let old = choices[key], (old.lastActive ?? .distantPast) >= (last ?? .distantPast) { continue }
-          choices[key] = LedgerChoice(key: key, displayName: dimension == .model ? key : query.text(1) ?? raw, lastActive: last)
+          choices[key] = LedgerChoice(key: key, displayName: dimension == .model || dimension == .provider ? key : query.text(1) ?? raw, lastActive: last)
         }
         result[dimension] = Array(choices.values)
       }
@@ -275,7 +276,7 @@ extension UsageLedger {
         result.append(
           LedgerSeriesPoint(
             date: Date(timeIntervalSince1970: stamp),
-            key: q.text(1) ?? "", totals: amount(q, 2)))
+            key: by == .provider ? LedgerVocabulary.channelLabel(q.text(1) ?? "") : q.text(1) ?? "", totals: amount(q, 2)))
       }
     }
     return result
@@ -334,7 +335,7 @@ extension UsageLedger {
           + ") WHERE price_reason!='' GROUP BY model_key,price_reason", slices.parameters)
       while try r.next() {
         if let reason = r.text(1) {
-          reasons[r.text(0) ?? "", default: [:]][reason] = r.integer(2) ?? 0
+          reasons[r.text(0) ?? "", default: [:]][LedgerVocabulary.reasonLabel(reason)] = r.integer(2) ?? 0
         }
       }
     }
@@ -348,7 +349,7 @@ extension UsageLedger {
         q.text(1).flatMap { $0.isEmpty ? nil : $0 } ?? (dimension == .model ? "模型未知" : "未归属")
       result.append(
         LedgerGroup(
-          displayName: label, key: key, totals: amount(q, 6), sessionCount: q.integer(2) ?? 0,
+          displayName: dimension == .provider ? LedgerVocabulary.channelLabel(label) : label, key: dimension == .provider ? LedgerVocabulary.channelLabel(key) : key, totals: amount(q, 6), sessionCount: q.integer(2) ?? 0,
           lastActive: q.real(3).map(Date.init(timeIntervalSince1970:)), mainModel: q.text(5),
           sources: sources, unpricedReasons: reasons[key] ?? [:]))
     }
@@ -357,9 +358,9 @@ extension UsageLedger {
 
   public func sessions(
     _ filter: LedgerFilter = .init(), search: String = "", sort: LedgerSessionSort = .recent,
-    limit: Int = 50, offset: Int = 0
+    limit: Int = 50, offset: Int = 0, groupByDay: Bool = false
   ) throws -> [LedgerSession] {
-    try read { try readSessions(filter, search: search, sort: sort, limit: limit, offset: offset) }
+    try read { try readSessions(filter, search: search, sort: sort, limit: limit, offset: offset, groupByDay: groupByDay) }
   }
   public func session(source: SourceKind, id: String, filter: LedgerFilter = .init()) throws
     -> LedgerSession?
@@ -370,9 +371,51 @@ extension UsageLedger {
       ).first
     }
   }
+  // Return only header keys. Expanded groups use the ordinary bounded sessions query.
+  public func sessionProjectOrder(_ filter: LedgerFilter, search: String, sort: LedgerSessionSort) throws -> [String] {
+    try read {
+      let slices = Slices(filter)
+      let searchClause = search.isEmpty ? "" : "HAVING instr(lower(coalesce(s.title,'')),lower(?))>0 OR max(instr(lower(d.display_name),lower(?)))>0"
+      let searchParams: [SQLiteValue] = search.isEmpty ? [] : [.text(search), .text(search)]
+      let sql: String
+      if sort == .recent && search.isEmpty {
+        // The best session per project has the latest metadata or activity timestamp.
+        sql = """
+          SELECT d.project_key FROM (\(slices.sql)) d LEFT JOIN sessions s
+            ON s.source=d.source AND s.id=d.session_id GROUP BY d.project_key
+          ORDER BY max(max(coalesce(d.last_at,s.updated_at),coalesce(s.updated_at,d.last_at))) DESC,d.project_key
+          """
+      } else {
+        sql = """
+        WITH d AS (\(slices.sql)), ranked AS (
+          SELECT d.project_key AS project,
+                 row_number() OVER (ORDER BY \(sessionOrder(sort)) \(sort == .title ? "ASC" : "DESC"),d.source,d.session_id,d.project_key) AS ordinal
+          FROM d LEFT JOIN sessions s ON s.source=d.source AND s.id=d.session_id
+          GROUP BY d.project_key,d.source,d.session_id \(searchClause)
+        )
+        SELECT project FROM ranked GROUP BY project ORDER BY min(ordinal)
+        """
+      }
+      let query = try readDB.statement(sql, slices.parameters + searchParams)
+      var result: [String] = []
+      while try query.next() { if let key = query.text(0) { result.append(key) } }
+      return result
+    }
+  }
+
+  private func sessionOrder(_ sort: LedgerSessionSort) -> String {
+    switch sort {
+      case .recent: return "CASE WHEN s.updated_at IS NULL THEN max(d.last_at) WHEN max(d.last_at) IS NULL THEN s.updated_at ELSE max(s.updated_at,max(d.last_at)) END"
+      case .tokens: return "sum(d.tokens)"
+      case .cost, .costCNY:
+        let rate = "(SELECT json_extract(payload,'$.rate') FROM monthly_fx WHERE month <= strftime('%Y-%m',d.first_at,'unixepoch','localtime') ORDER BY month DESC LIMIT 1)"
+        return sort == .costCNY ? "sum(d.cny + coalesce(d.usd * " + rate + ",0))" : "sum(d.usd + coalesce(d.cny / " + rate + ",0))"
+      case .title: return "coalesce(s.title,'') COLLATE NOCASE"
+    }
+  }
   private func readSessions(
     _ filter: LedgerFilter, search: String, sort: LedgerSessionSort, limit: Int, offset: Int,
-    identity: (SourceKind, String)? = nil
+    identity: (SourceKind, String)? = nil, groupByDay: Bool = false
   ) throws -> [LedgerSession] {
     let slices = Slices(filter, session: identity)
     let searchClause: String
@@ -384,26 +427,34 @@ extension UsageLedger {
       searchClause = "HAVING instr(lower(coalesce(s.title,'')),lower(?))>0 OR max(instr(lower(d.display_name),lower(?)))>0"
       params += [.text(search), .text(search)]
     }
-    let order =
-      { switch sort {
-      case .recent: return "last DESC"
-      case .tokens: return "sum(d.tokens) DESC"
-      case .cost, .costCNY:
-        let rate = "(SELECT json_extract(payload,'$.rate') FROM monthly_fx WHERE month <= strftime('%Y-%m',d.first_at,'unixepoch','localtime') ORDER BY month DESC LIMIT 1)"
-        return sort == .costCNY ? "sum(d.cny + coalesce(d.usd * " + rate + ",0)) DESC" : "sum(d.usd + coalesce(d.cny / " + rate + ",0)) DESC"
-      case .title: return "coalesce(s.title,'') COLLATE NOCASE"
-      } }()
+    let direction = sort == .title ? "ASC" : "DESC"
+    let sortExpression = sessionOrder(sort)
+    // Sorting by recent activity already keeps each natural day together. For other
+    // sort modes rank the days by their best session, before applying pagination.
+    let groupColumn: String
+    let groupOrder: String
+    if groupByDay && sort != .recent {
+      let day = "date(" + sessionOrder(.recent) + ",'unixepoch','localtime')"
+      groupColumn = "first_value(" + sortExpression + ") OVER (PARTITION BY " + day + " ORDER BY "
+        + sortExpression + " " + direction + ",d.source,d.session_id) AS best," + day + " AS group_day"
+      groupOrder = "best " + direction + ",group_day DESC,"
+    } else { groupColumn = "0 AS best"; groupOrder = "" }
     let q = try readDB.statement(
       """
-      WITH d AS (\(slices.sql))
+      WITH d AS NOT MATERIALIZED (\(slices.sql)), page AS MATERIALIZED (
+        SELECT d.source,d.session_id,\(sortExpression) AS ordering,\(groupColumn)
+        FROM d LEFT JOIN sessions s ON s.source=d.source AND s.id=d.session_id
+        GROUP BY d.source,d.session_id \(searchClause)
+        ORDER BY \(groupOrder)ordering \(direction),d.source,d.session_id LIMIT ? OFFSET ?
+      )
       SELECT d.source,d.session_id,s.title,coalesce(nullif(min(d.project_key),''),s.project),min(d.display_name),s.directory,
              CASE WHEN s.started_at IS NULL THEN min(d.first_at) WHEN min(d.first_at) IS NULL THEN s.started_at
                   ELSE min(s.started_at,min(d.first_at)) END,
              CASE WHEN s.updated_at IS NULL THEN max(d.last_at) WHEN max(d.last_at) IS NULL THEN s.updated_at
                   ELSE max(s.updated_at,max(d.last_at)) END AS last,
              s.parent_id,s.role,coalesce(s.model,nullif(min(d.model_key),'')),s.git_origin,s.git_branch,s.title_updated_at,
-             \(sums("d.")) FROM d LEFT JOIN sessions s ON s.source=d.source AND s.id=d.session_id
-      GROUP BY d.source,d.session_id \(searchClause) ORDER BY \(order),d.source,d.session_id LIMIT ? OFFSET ?
+             \(sums("d.")) FROM page JOIN d ON d.source=page.source AND d.session_id=page.session_id LEFT JOIN sessions s ON s.source=d.source AND s.id=d.session_id
+      GROUP BY d.source,d.session_id ORDER BY \(groupOrder)page.ordering \(direction),d.source,d.session_id
       """, params + [.integer(max(0, min(limit, 500))), .integer(max(0, offset))])
     var result: [LedgerSession] = []
     while try q.next() {
@@ -438,7 +489,7 @@ extension UsageLedger {
       let index = source != nil && sessionID != nil ? "facts_by_session_time" : "facts_by_time"
       let q = try readDB.statement(
         "SELECT " + LedgerProjection.eventColumns
-          + ",currency,price_status,price_reason,price_version,price_detail FROM event_facts INDEXED BY \(index)"
+          + ",currency,price_status,price_reason,price_version,(SELECT payload FROM price_terms WHERE term_id=event_facts.price_ref),price_exact FROM event_facts INDEXED BY \(index)"
           + selection.sql + " ORDER BY event_time DESC,source,id DESC LIMIT ? OFFSET ?",
         selection.parameters + [.integer(max(0, min(limit, 500))), .integer(max(0, offset))])
       let price = Int32(LedgerProjection.eventColumns.split(separator: ",").count)
@@ -448,9 +499,10 @@ extension UsageLedger {
         let status = q.text(price + 1).flatMap(LedgerPriceStatus.init(rawValue:)) ?? .unpriced
         var estimate: MoneyEstimate?
         if let stored = q.text(price + 4), let currency = q.text(price) {
-          let s = try JSONDecoder().decode(StoredPrice.self, from: Data(stored.utf8))
+          guard let exact = q.text(price + 5), let amount = Decimal(string: exact, locale: Locale(identifier: "en_US_POSIX")) else { throw DatabaseError.invalidLedger }
+          let s = try JSONDecoder().decode(StoredPriceTerms.self, from: Data(stored.utf8))
           estimate = MoneyEstimate(
-            amount: s.amount, currency: currency, sourceURL: s.url, effectiveFrom: s.from,
+            amount: amount, currency: currency, sourceURL: s.url, effectiveFrom: s.from,
             inputPerMillion: s.input, outputPerMillion: s.output, cacheReadPerMillion: s.read,
             cacheWritePerMillion: s.write,
             isCarriedForward: status == .carried, cacheWriteDefault: s.cacheWriteDefault)
@@ -458,7 +510,7 @@ extension UsageLedger {
         result.append(
           LedgerDetail(
             event: event, estimate: estimate, priceStatus: status,
-            unpricedReason: q.text(price + 2).flatMap { $0.isEmpty ? nil : $0 },
+            unpricedReason: q.text(price + 2).flatMap { $0.isEmpty ? nil : LedgerVocabulary.reasonLabel($0) },
             priceVersion: q.text(price + 3) ?? ""))
       }
       return result
