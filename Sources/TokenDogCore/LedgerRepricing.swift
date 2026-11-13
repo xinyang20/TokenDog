@@ -88,7 +88,8 @@ extension UsageLedger {
                 // An explicit model ID such as "route/sample" can itself match a
                 // tariff. The provider is needed when matching its bare alias.
                 if scoped && (model != change.key || ["cursor", "devin", "opencode-go"].contains(components[0])) {
-                    predicates.append("f.provider=? COLLATE NOCASE")
+                    let hasProvider = "f.provider=? COLLATE NOCASE"
+                    predicates.append(components[0] == "devin" ? "(\(hasProvider) OR (f.source='devinDesktop' AND f.provider IS NULL))" : hasProvider)
                     params.append(.text(components[0]))
                 }
                 if let start = change.start {

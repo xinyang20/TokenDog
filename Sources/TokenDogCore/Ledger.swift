@@ -99,9 +99,15 @@ public final class UsageLedger: @unchecked Sendable {
             let repairedDroid = value < 11 ? try repairDroidComponentTotals() : []
             let catalog = PriceBook.updates.snapshot()
             let stored = try LedgerProjection.setting(db, "catalog", String.self)
-            if value < 10 || stored?.components(separatedBy: "/").first != PriceBook.rulesVersion {
+            let storedRules = stored?.components(separatedBy: "/").first
+            let updateDevin = storedRules == "2026.11.r4.3" && PriceBook.rulesVersion == "2026.11.r5.1"
+            if value < 10 || (storedRules != PriceBook.rulesVersion && !updateDevin) {
                 try rebuildAllFacts()
             } else {
+                if updateDevin {
+                    try rebuildDevin()
+                    try LedgerProjection.flush(db)
+                }
                 if !repairedDroid.isEmpty { try refreshFacts([], changedMetadata: [.droid: repairedDroid], replaced: nil) }
                 let bundled = try LedgerProjection.setting(db, "officialRows", [String: [PriceRow]].self)
                 if stored != PriceBook.rulesVersion + "/" + catalog.version || (bundled != nil && bundled != catalog.official) {

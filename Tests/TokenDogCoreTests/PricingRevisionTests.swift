@@ -160,7 +160,8 @@ struct PricingRevisionTests {
     #expect(PriceBook.rates(model: "cursor/" + model, asOf: time) == PriceBook.rates(model: model, asOf: time, provider: "cursor"))
     #expect(quote(.devinCLI, "cursor", "cursor/" + model, 1_000_000) == nil)
     #expect(quote(.cursor, "other", model, 1_000_000) == nil)
-    #expect(quote(.devinCLI, "devin", model, 1_000_000) == nil)
+    let devin = try #require(quote(.devinCLI, "devin", model, 1_000_000))
+    #expect(devin.amount == 9 && devin.cacheWriteDefault == .fiveMinutes)
     #expect(quote(.devinCLI, "devin", model, nil) == nil)
     #expect(quote(.devinCLI, "devin", model, nil, total: 1_000_001) == nil)
     #expect(quote(.devinCLI, "devin", model, nil, total: 1_000_000)?.amount == 4)
@@ -216,7 +217,7 @@ struct PricingRevisionTests {
     #expect(PriceBook.rates(model: "gpt-5.4-medium", asOf: date, provider: "cursor")?.inputPerMillion == Decimal(string: "2.5"))
     #expect(PriceBook.rates(model: "gpt-6-astra-medium", asOf: date, provider: "devin")?.outputPerMillion == 50)
     #expect(PriceBook.rates(model: "gpt-6-sol-medium", asOf: date, provider: "devin")?.outputPerMillion == 10)
-    #expect(PriceBook.valuation(event("gpt-6-astra-medium", .devinCLI, "devin", read: 20, write: 100)).estimate == nil)
+    #expect(PriceBook.valuation(event("gpt-6-astra-medium", .devinCLI, "devin", read: 20, write: 100)).reason == "缺适用的缓存写入单价或时长")
     #expect(PriceBook.valuation(event("gpt-6-sol-medium", .devinCLI, "devin", read: 20)).reason == "缺缓存写入计数")
     #expect(PriceBook.estimate(event("gpt-6-sol-medium", .devinCLI, "devin", read: 20, total: 1020)) != nil)
     #expect(PriceBook.rates(model: "gpt-6-astra-medium", asOf: date, provider: "unrelated") == nil)
@@ -245,9 +246,10 @@ struct PricingRevisionTests {
     #expect(lanes.map(\.provider) == ["cursor", "devin"])
     let quotes = lanes.compactMap { PriceBook.rates(model: model, asOf: $0.lastActive!, provider: $0.provider, source: $0.source) }
     #expect(quotes.count == 2 && quotes.allSatisfy { $0.inputPerMillion == 2 })
-    #expect(quotes.first?.cacheWritePerMillion == Decimal(string: "2.5") && quotes.last?.cacheWritePerMillion == nil)
-    #expect(try ledger.totals(filter).pricedEvents == 1)
-    #expect(try ledger.groups(.model, filter: filter).first?.unpricedReasons["缺适用的缓存写入单价或时长"] == 220)
+    #expect(quotes.allSatisfy { $0.cacheWritePerMillion == Decimal(string: "2.5") })
+    #expect(try ledger.totals(filter).pricedEvents == 2)
+    let totals = try #require(ledger.groups(.model, filter: filter).first?.totals)
+    #expect(CacheWriteDefault.notes(in: totals.money) == [CacheWriteDefault.fiveMinutes.label])
   }
 }
 

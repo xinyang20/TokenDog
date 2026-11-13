@@ -45,7 +45,13 @@ struct PriceRow: Codable, Equatable, Sendable {
     let read: Decimal?
     let write: Decimal?
     let rule: String?
-    var droidWriteDefault: CacheWriteDefault?
+    var defaultWriteDuration: CacheWriteDefault?
+
+    enum CodingKeys: String, CodingKey {
+        case models, currency, source, since, input, output, read, write, rule
+        // Retain the key used by bundled and persisted catalogs.
+        case defaultWriteDuration = "droidWriteDefault"
+    }
     var isManual: Bool { source.absoluteString == "tokendog://prices/manual" }
 }
 
@@ -72,7 +78,7 @@ public enum PriceBook {
         return URL.applicationSupportDirectory.appending(path: "TokenDog/price-updates.json")
     }()
     static let updates = PriceUpdates(official: prices, url: historyURL)
-    static let rulesVersion = "2026.11.r4.3"
+    static let rulesVersion = "2026.11.r5.1"
     public static var catalogVersion: String { rulesVersion + "/" + updates.version }
     public static var catalogModels: [String] { updates.models }
     public static func rates(model: String, asOf time: Date = .now, provider: String? = nil, source recordedSource: SourceKind? = nil) -> MoneyEstimate? {
@@ -125,10 +131,10 @@ public enum PriceBook {
             if let known = candidates.first(where: { !$0.contains("/") && catalog.official[$0] != nil }) { model = known }
         }
         guard model != "codex-auto-review" else { return (nil, "unreported_review_model") }
-        let route = event.provider?.lowercased()
+        let route = event.provider?.lowercased() ?? (event.source == .devinDesktop ? "devin" : nil)
         let allowed: String?
         switch (event.source, route) {
-        case (.cursor,"cursor"), (.devinCLI,"devin"), (.openCode,"opencode-go"), (.dsh,"opencode-go"):
+        case (.cursor,"cursor"), (.devinCLI,"devin"), (.devinDesktop,"devin"), (.openCode,"opencode-go"), (.dsh,"opencode-go"):
             allowed = route
         default: allowed = nil
         }
@@ -144,7 +150,7 @@ public enum PriceBook {
         var firstReason: String?
         func tryRows(_ rows: [PriceRow]) -> (estimate: MoneyEstimate?, reason: String)? {
             guard !rows.isEmpty else { return nil }
-            let result = valuation(event, model: base, using: rows, referenceRate: referenceRate)
+            let result = valuation(event, model: base, provider: route, using: rows, referenceRate: referenceRate)
             if result.estimate != nil { return result }
             if firstReason == nil { firstReason = result.reason }
             switch result.reason {
@@ -164,7 +170,7 @@ public enum PriceBook {
         for feed in PriceFeed.allCases {
             if let result = tryRows(extra.filter { $0.source == feed.url }) { return result }
         }
-        return (nil, firstReason ?? valuation(event, model: base, using: []).reason)
+        return (nil, firstReason ?? valuation(event, model: base, provider: route, using: []).reason)
     }
 
     /// A provider-scoped feed may have a different rate from an unscoped feed.
@@ -191,12 +197,12 @@ public enum PriceBook {
 
     static func estimate(_ event: UsageEvent, using rows: [PriceRow]) -> MoneyEstimate? {
         guard let model = event.model else { return nil }
-        return valuation(event, model: canonicalModel(model), using: rows).estimate
+        return valuation(event, model: canonicalModel(model), provider: event.provider, using: rows).estimate
     }
 
-    private static func valuation(_ event: UsageEvent, model: String, using rows: [PriceRow], referenceRate: Bool = false) -> (estimate: MoneyEstimate?, reason: String) {
+    private static func valuation(_ event: UsageEvent, model: String, provider: String?, using rows: [PriceRow], referenceRate: Bool = false) -> (estimate: MoneyEstimate?, reason: String) {
         guard let time = event.timestamp else { return (nil, "missing_time") }
-        guard let row = rate(for: model, provider: event.provider, at: time, rows: rows) else {
+        guard let row = rate(for: model, provider: provider, at: time, rows: rows) else {
             switch model {
             case "cursor auto", "adaptive", "summarizer", "compactor", "grok-bot-default", "grok-bot-automation", "grok-bot-cua":
                 return (nil, "unresolved_route")
@@ -207,7 +213,7 @@ public enum PriceBook {
         }
         if !referenceRate && event.isDroidAggregate && event.total == nil { return (nil, "incomplete_droid") }
         if event.isDroidAggregate, let start = event.observationStart {
-            if rate(for: model, provider: event.provider, at: start, rows: rows)?.since != row.since {
+            if rate(for: model, provider: provider, at: start, rows: rows)?.since != row.since {
                 return (nil, "rate_boundary")
             }
             if ["deepseek", "deepseek-go"].contains(row.rule), floor(start.timeIntervalSince1970 / 3600) != floor(time.timeIntervalSince1970 / 3600) {
@@ -226,7 +232,8 @@ public enum PriceBook {
         else { return (nil, "missing_cache_read") }
         // Devin can report metered writes for GPT-6 as well as Claude. Without
         // an independent total, an omitted count is not proof of zero writes.
-        let meteredWrites = row.rule == "claude-cache" || (event.source == .devinCLI && model.hasPrefix("gpt-6"))
+        let devin = event.source == .devinCLI || event.source == .devinDesktop
+        let meteredWrites = row.rule == "claude-cache" || (devin && model.hasPrefix("gpt-6"))
         let contextProvesZeroWrites = devinContext.map { $0 == Decimal(input) + Decimal(read) } ?? false
         if meteredWrites, event.cacheWrite == nil, event.reportedTotal == nil, !contextProvesZeroWrites {
             return (nil, "missing_cache_write")
@@ -267,9 +274,10 @@ public enum PriceBook {
             }
         default: break
         }
-        // Droid reports cache creation tokens without their lifetime. Only catalog
-        // entries with a documented short-duration tariff opt into this estimate.
-        let defaultTTL = event.isDroidAggregate && row.write == nil ? row.droidWriteDefault : nil
+        // Devin and Droid meter cache creation without reporting its lifetime.
+        // Use a short-duration tariff only when the selected price row provides one.
+        let usesDefault = event.isDroidAggregate || (devin && row.defaultWriteDuration == .fiveMinutes)
+        let defaultTTL = usesDefault && row.write == nil ? row.defaultWriteDuration : nil
         let writeRate = row.write ?? defaultTTL.map { _ in inputRate * 1.25 }
         guard write == 0 || writeRate != nil else { return (nil, "missing_write_rate") }
         guard read == 0 || row.read != nil else { return (nil, "missing_read_rate") }
