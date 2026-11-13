@@ -6,12 +6,14 @@ struct WindowFilterBar: View {
     @State private var showing = false
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(DatePreset.allCases, id: \.self) { preset in
-                SelectorItem(title: label(preset), active: preset == store.filter.preset) {
-                    store.filter.preset = preset
+            ForEach(DatePreset.allCases.filter { $0.toolbarSlot == $0 }, id: \.self) { preset in
+                let active = preset == store.filter.preset.toolbarSlot
+                let next = preset.selecting(from: store.filter.preset)
+                SelectorItem(title: label(active ? store.filter.preset : preset), active: active, widthTitle: label(preset)) {
+                    store.filter.preset = next
                     store.filter.focusedDate = nil
                     if preset == .custom { showing = true }
-                }
+                }.help((preset == .week || preset == .month) ? "点击切换到" + next.rawValue : label(preset))
             }
             Divider().frame(height: 14).padding(.horizontal, 3)
             Button {
@@ -69,15 +71,23 @@ private struct FilterPanel: View {
                 Option(id: source.rawValue, title: source.label, last: rows.first { $0.key == source.rawValue }?.lastActive)
             })
         }
-        return sorted(rows.map { row in
+        var items = rows.map { row in
             let title: String = switch dim {
             case .model: ShortFormat.model(row.displayName)
-            case .project: ShortFormat.project(row.displayName)
+            case .project: row.displayName.isEmpty ? "未归属" : row.displayName
             case .provider: channelTitle(row.displayName)
             case .source: row.displayName
             }
             return Option(id: row.key, title: title, last: row.lastActive)
-        })
+        }
+        if dim == .project {
+            let names = Dictionary(grouping: items, by: \.title)
+            items = items.map { item in
+                guard names[item.title, default: []].count > 1, item.id.hasPrefix("/") else { return item }
+                return Option(id: item.id, title: item.id, last: item.last)
+            }
+        }
+        return sorted(items)
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -147,7 +157,7 @@ private struct FilterPanel: View {
         let current = items.first { $0.id == selected }?.title ?? selected.map { value in
             switch dimension {
             case .model: ShortFormat.model(value)
-            case .project: ShortFormat.project(value)
+            case .project: value.isEmpty ? "未归属" : value
             case .provider: channelTitle(value)
             case .source: SourceKind(rawValue: value)?.label ?? value
             }

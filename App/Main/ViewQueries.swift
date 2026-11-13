@@ -21,9 +21,10 @@ extension LedgerTotals {
         guard !money.isEmpty else { return costText }
         return (pricedEvents > 0 && pricedEvents < events ? "≥ " : "") + totalMoney.marked(compact: compact)
     }
-    var costText: String {
+    var costText: String { costText(compact: false) }
+    func costText(compact: Bool) -> String {
         let parts = [usdEvents > 0 ? ShortFormat.money(usd) : nil, cnyEvents > 0 ? ShortFormat.money(cny, currency: "CNY") : nil].compactMap { $0 }
-        let text = money.isEmpty ? (parts.isEmpty ? "—" : parts.joined(separator: " / ")) : displayMoney.marked
+        let text = money.isEmpty ? (parts.isEmpty ? "—" : parts.joined(separator: " / ")) : displayMoney.marked(compact: compact)
         return (pricedEvents > 0 && pricedEvents < events ? "≥ " : "") + text
     }
     var priceComposition: String {

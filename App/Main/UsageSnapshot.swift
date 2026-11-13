@@ -5,9 +5,25 @@ enum DatePreset: String, CaseIterable {
     case today = "今日"
     case week = "近 7 天"
     case month = "近 30 天"
+    case thisWeek = "本周"
+    case thisMonth = "本月"
     case year = "今年"
     case all = "全部"
     case custom = "自定义"
+
+    var toolbarSlot: Self {
+        switch self {
+        case .thisWeek: .week
+        case .thisMonth: .month
+        default: self
+        }
+    }
+
+    func selecting(from current: Self) -> Self {
+        if self == .week && current == .week { return .thisWeek }
+        if self == .month && current == .month { return .thisMonth }
+        return self
+    }
 }
 
 enum Bucket: String, CaseIterable {
@@ -53,8 +69,14 @@ struct UsageFilter: Equatable {
             return DateInterval(start: lower, end: calendar.date(byAdding: .day, value: 1, to: upper) ?? upper)
         case .today: return DateInterval(start: today, end: tomorrow)
         case .year: return DateInterval(start: calendar.dateInterval(of: .year, for: now)?.start ?? today, end: tomorrow)
+        case .thisWeek:
+            var weekCalendar = calendar
+            weekCalendar.firstWeekday = 2
+            return DateInterval(start: weekCalendar.dateInterval(of: .weekOfYear, for: today)?.start ?? today, end: tomorrow)
+        case .thisMonth:
+            return DateInterval(start: calendar.dateInterval(of: .month, for: today)?.start ?? today, end: tomorrow)
         case .week, .month:
-            let days = preset == .week ? 7 : preset == .month ? 30 : 365
+            let days = preset == .week ? 7 : 30
             let lower = calendar.date(byAdding: .day, value: -days + 1, to: today) ?? today
             return DateInterval(start: lower, end: tomorrow)
         }

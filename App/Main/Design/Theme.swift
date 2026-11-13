@@ -236,7 +236,7 @@ enum ShortFormat {
     }
     static func model(_ name: String?) -> String {
         guard let name, !name.isEmpty else { return "模型未知" }
-        return name == "codex-auto-review" ? "Codex 自动审查" : name
+        return name
     }
 }
 

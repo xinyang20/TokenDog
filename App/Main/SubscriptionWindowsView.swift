@@ -160,11 +160,16 @@ struct ScopedWindowUsage: View {
                         }
                     }
                 } else {
-                    if [.chatGPT,.devin,.cursorLegacy,.xSubscription,.factory].contains(plan) {
+                    let summaries = [(current, "本窗口"), (past.first, "上一窗口")].compactMap { row, label -> (SubscriptionWindowRecord, String, SubscriptionWindowUsage)? in
+                        guard let row, let interval = row.interval, let usage = amounts[interval], usage.primary.records > 0 else { return nil }
+                        return (row, label, usage)
+                    }
+                    if !summaries.isEmpty && [.chatGPT,.devin,.cursorLegacy,.xSubscription,.factory].contains(plan) {
                         Text("同期本地用量").font(Theme.small).foregroundStyle(Theme.muted).help("本地记录尚未确认实际扣款去向。")
                     }
-                    compact(current, label: "本窗口")
-                    compact(past.first, label: "上一窗口")
+                    ForEach(summaries, id: \.0.id) { row, label, usage in
+                        compact(row, label: label, usage: usage, now: now)
+                    }
                     Button("详情", action: open).buttonStyle(.link)
                 }
                 if error { Text("同期用量读取失败").foregroundStyle(Theme.warning) }
@@ -206,38 +211,38 @@ struct ScopedWindowUsage: View {
         }.labelsHidden().pickerStyle(.segmented)
     }
 
-    @ViewBuilder private func compact(_ row: SubscriptionWindowRecord?, label: String) -> some View {
-        if let row {
-            let usage = row.interval.flatMap { amounts[$0] }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(label + " · " + windowDate(row.start) + " — " + (label == "本窗口" ? "至今" : windowDate(row.end)))
-                    .font(Theme.small).foregroundStyle(Theme.muted)
-                if let usage {
-                    let value = usage.primary
-                    if value.records == 0 { Text("本地无记录").font(Theme.label) }
-                    else {
-                        let partial = usage.incompleteHistory || row.boundarySource == .firstObservation || value.knownTokenRecords < value.records
-                        let tokenText = value.tokens.map { (partial ? "≥ " : "") + ShortFormat.tokens($0) } ?? "—"
-                        let priceFloor = (partial || usage.crossingRecords > 0) && value.pricedRecords == value.records && value.pricedRecords > 0 ? "≥ " : ""
-                        Text(tokenText + " token · " + priceFloor + value.amountLabel + (value.pricedRecords > 0 && value.pricedRecords < value.records ? " · 部分定价" : ""))
-                            .font(Theme.label).help(([value.tokens?.formatted() ?? "总量未知"] + MoneyDisplay.shared.value(value.money).notes).joined(separator: "\n"))
-                    }
-                    if row.endedEarly || row.boundarySource == .firstObservation {
-                        Text(row.endedEarly ? "提前结束" : "部分周期").font(Theme.small)
-                    }
-                } else { Text(row.interval == nil ? "窗口边界待确认" : "—").font(Theme.label) }
+    private func compact(_ row: SubscriptionWindowRecord, label: String, usage: SubscriptionWindowUsage, now: Date) -> some View {
+        let current = label == "本窗口"
+        let until = current ? now : row.end
+        let crossesYear = row.start.flatMap { start in until.map { !Calendar.current.isDate(start, equalTo: $0, toGranularity: .year) } } ?? false
+        func date(_ value: Date?) -> String {
+            guard let value else { return "未知" }
+            return crossesYear ? windowDate(value) : QuotaClock.time(value)
+        }
+        let value = usage.primary
+        let partial = usage.incompleteHistory || row.boundarySource == .firstObservation || value.knownTokenRecords < value.records
+        let tokenText = value.tokens.map { (partial ? "≥ " : "") + ShortFormat.tokens($0) } ?? "—"
+        let priceFloor = (partial || usage.crossingRecords > 0) && value.pricedRecords == value.records && value.pricedRecords > 0 ? "≥ " : ""
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(label + " · " + date(row.start) + " — " + (current ? "至今" : date(row.end)))
+                .font(Theme.small).foregroundStyle(Theme.muted)
+            Text(tokenText + " token · " + priceFloor + value.compactAmountLabel + (value.pricedRecords > 0 && value.pricedRecords < value.records ? " · 部分定价" : ""))
+                .font(Theme.label).help(([value.tokens?.formatted() ?? "总量未知"] + MoneyDisplay.shared.value(value.money).notes).joined(separator: "\n"))
+            if row.endedEarly || row.boundarySource == .firstObservation {
+                Text(row.endedEarly ? "提前结束" : "部分周期").font(Theme.small)
             }
-        } else {
-            Text("未读到" + label).font(Theme.small).foregroundStyle(Theme.muted)
         }
     }
 }
 
 extension SubscriptionAmounts {
     var amountLabel: String {
+        ([compactAmountLabel] + CacheWriteDefault.notes(in: money)).joined(separator: " · ")
+    }
+
+    var compactAmountLabel: String {
         if !money.isEmpty {
-            let amount = (pricedRecords < records ? "≥ " : "") + MoneyDisplay.shared.value(money).marked
-            return ([amount] + CacheWriteDefault.notes(in: money)).joined(separator: " · ")
+            return (pricedRecords < records ? "≥ " : "") + MoneyDisplay.shared.value(money).marked
         }
         let parts = [usd.map { ShortFormat.money($0) }, cny.map { ShortFormat.money($0, currency: "CNY") }].compactMap { $0 }
         return parts.isEmpty ? "—" : (pricedRecords < records ? "≥ " : "") + parts.joined(separator: " / ")

@@ -251,7 +251,7 @@ struct QuotaView: View {
     }
     @Environment(\.openSettings) private var openSettings
     @State private var cardFrames: [String: CGRect] = [:]
-    @GestureState private var dropTarget: String?
+    @GestureState private var cardDrag: QuotaCardDrag?
     @State private var connect: QuotaProvider?
     @State private var cursor = false
     @State private var factoryEntry = false
@@ -347,12 +347,10 @@ struct QuotaView: View {
                         AdaptiveCardGrid {
                             ForEach(providers.filter { !center.isUnconfiguredProvider($0) }, id: \.self) { key in
                                 quotaCard(key, now: max(timeline.date, .now))
-                                    .overlay {
-                                        if dropTarget == key {
-                                            RoundedRectangle(cornerRadius: Theme.radius)
-                                                .strokeBorder(Theme.accent, lineWidth: 2).allowsHitTesting(false)
-                                        }
-                                    }
+                                    .shadow(color: cardDrag?.source == key ? .black.opacity(0.18) : .clear, radius: 8, y: 4)
+                                    .offset(cardDrag?.offset(for: key) ?? .zero)
+                                    .animation(cardDrag?.source == key ? nil : .easeOut(duration: 0.16), value: cardDrag?.target)
+                                    .zIndex(cardDrag?.source == key ? 1 : 0)
                                     .background {
                                         GeometryReader { card in
                                             Color.clear.preference(key: QuotaCardFrames.self,
@@ -401,13 +399,19 @@ struct QuotaView: View {
     }
 
     private func reorderCard(_ source: String) -> some Gesture {
-        DragGesture(minimumDistance: 5, coordinateSpace: .named("quotaCards"))
-            .updating($dropTarget) { drag, target, _ in
-                target = cardFrames.first { $0.key != source && $0.value.contains(drag.location) }?.key
+        DragGesture(minimumDistance: 6, coordinateSpace: .named("quotaCards"))
+            .updating($cardDrag) { gesture, state, _ in
+                if state == nil {
+                    state = QuotaCardDrag(source: source, order: center.cardOrder.filter { cardFrames[$0] != nil },
+                                          frames: cardFrames, translation: .zero)
+                }
+                state?.update(location: gesture.location, translation: gesture.translation)
             }
-            .onEnded { drag in
-                guard let target = cardFrames.first(where: { $0.value.contains(drag.location) })?.key else { return }
-                withAnimation { _ = center.moveCard(source, onto: target) }
+            .onEnded { gesture in
+                var drag = QuotaCardDrag(source: source, order: center.cardOrder.filter { cardFrames[$0] != nil },
+                                         frames: cardFrames, translation: gesture.translation)
+                drag.update(location: gesture.location, translation: gesture.translation)
+                if let target = drag.target { _ = center.moveCard(source, onto: target) }
             }
     }
 
@@ -429,9 +433,6 @@ struct QuotaView: View {
                         .foregroundStyle(issue != nil ? Theme.danger : presentation.label == "正常" ? Theme.good : Theme.muted)
                         .padding(.horizontal, 7).padding(.vertical, 3).background(Theme.layer, in: Capsule())
                 }
-                .contentShape(Rectangle())
-                .gesture(reorderCard(key))
-                .help("拖动标题可调整额度卡片顺序")
                 if let help = presentation.guidance { Text(help).font(Theme.small).foregroundStyle(Theme.muted) }
                 if let plan = center.displayedSnapshot(key)?.plan { Text(plan).font(Theme.label).foregroundStyle(Theme.muted) }
                 if key == "cursor", center.snapshots[key] != nil, center.desktopEnabled.contains(key), center.demoState == nil {
@@ -475,6 +476,18 @@ struct QuotaView: View {
                     }
                 }
             }
+        }
+        .overlay(alignment: .top) {
+            Canvas { context, size in
+                for y in [size.height / 2 - 3, size.height / 2 + 3] {
+                    for x in [size.width / 2 - 6, size.width / 2, size.width / 2 + 6] {
+                        context.fill(Path(ellipseIn: CGRect(x: x - 1.5, y: y - 1.5, width: 3, height: 3)), with: .color(Theme.muted))
+                    }
+                }
+            }
+            .frame(width: 46, height: 18).contentShape(Rectangle())
+            .gesture(reorderCard(key))
+            .accessibilityElement().accessibilityLabel("拖动排序").help("拖动调整额度卡片顺序")
         }
     }
 }

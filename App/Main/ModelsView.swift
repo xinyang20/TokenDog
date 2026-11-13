@@ -174,7 +174,7 @@ struct ModelsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(source?.label ?? "全部工具").font(Theme.label.bold())
                             Text(ShortFormat.tokens(sum) + " token · " + (Double(sum) / Double(max(1,total))).formatted(.percent.precision(.fractionLength(0...1))))
-                            Text((priced < sum && (amount.usd != nil || amount.cny != nil) ? "≥ " : "") + amount.marked + " · " + String(Set(rows.map(\.model)).count) + " 个模型")
+                            Text((priced < sum && (amount.usd != nil || amount.cny != nil) ? "≥ " : "") + amount.marked(compact: true) + " · " + String(Set(rows.map(\.model)).count) + " 个模型")
                             Text(sum > 0 ? "定价覆盖 " + (Double(priced) / Double(sum)).formatted(.percent.precision(.fractionLength(0...1))) : "仅有活动记录")
                         }.font(Theme.small).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(7)
                             .background(store.filter.source == source ? Theme.accent.opacity(0.13) : Theme.layer, in: RoundedRectangle(cornerRadius: 8))
@@ -221,7 +221,7 @@ private struct ModelPriceTable: View {
             TableColumn("Token", value: \.token) { r in
                 Text(r.group.totals.tokenText).monospacedDigit().help(r.token.formatted())
             }.width(min: 48, ideal: 75)
-            TableColumn("估值", value: \.amount) { r in Text(r.group.totals.costText).monospacedDigit()
+            TableColumn("估值", value: \.amount) { r in Text(r.group.totals.costText(compact: true)).monospacedDigit()
             }.width(min: 48, ideal: 75)
             TableColumn("参考单价 / 百万 · 入 / 出", value: \.price) { row in
                 Text(row.price).monospacedDigit().lineLimit(1).help(row.rateDetail)

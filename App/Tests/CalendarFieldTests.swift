@@ -5,6 +5,28 @@ import XCTest
 @testable import TokenDog
 
 @MainActor final class CalendarFieldTests: XCTestCase {
+    func testRepeatedPeriodSelectsCalendarWeekAndMonthAcrossNewYear() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        func date(_ year: Int, _ month: Int, _ day: Int) throws -> Date {
+            try XCTUnwrap(calendar.date(from: DateComponents(year: year, month: month, day: day)))
+        }
+        let now = try date(2026, 1, 1)
+        let end = try date(2026, 1, 2)
+        var filter = UsageFilter()
+        for (button, expected, start) in [(DatePreset.week, DatePreset.week, try date(2025, 12, 26)),
+                                          (.week, .thisWeek, try date(2025, 12, 29)),
+                                          (.week, .week, try date(2025, 12, 26)),
+                                          (.month, .month, try date(2025, 12, 3)),
+                                          (.month, .thisMonth, now),
+                                          (.month, .month, try date(2025, 12, 3))] {
+            filter.preset = button.selecting(from: filter.preset)
+            XCTAssertEqual(filter.preset, expected)
+            XCTAssertEqual(filter.preset.toolbarSlot, button)
+            XCTAssertEqual(filter.interval(now: now, calendar: calendar), DateInterval(start: start, end: end))
+        }
+    }
+
     func testGridCoversLeapDayAndCrossesMonthAndYearBoundaries() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))

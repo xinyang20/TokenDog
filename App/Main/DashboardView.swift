@@ -213,9 +213,6 @@ struct UsageSummaryBanner: View {
                         Chart(data.series.indices, id: \.self) { index in
                             let p = data.series[index]
                             if p.totals.known > 0 {
-                                AreaMark(x: .value("时间", p.date), y: .value("Token", p.totals.tokens))
-                                    .interpolationMethod(.monotone)
-                                    .foregroundStyle(LinearGradient(colors: [Theme.heroAccent.opacity(0.23), .clear], startPoint: .top, endPoint: .bottom))
                                 LineMark(x: .value("时间", p.date), y: .value("Token", p.totals.tokens))
                                     .interpolationMethod(.monotone)
                                     .foregroundStyle(Theme.heroAccent).lineStyle(.init(lineWidth: 2))
@@ -247,8 +244,7 @@ struct UsageSummaryBanner: View {
                     }
             }
         }.padding(.horizontal, 22).padding(.vertical, 17)
-            .background(LinearGradient(colors: [Theme.heroStart, Theme.heroEnd], startPoint: .topLeading, endPoint: .bottomTrailing),
-                        in: RoundedRectangle(cornerRadius: Theme.radius))
+            .background(Theme.heroStart, in: RoundedRectangle(cornerRadius: Theme.radius))
     }
     private func speedMetric(_ label: String, value: String) -> some View {
         HStack(spacing: 12) {

@@ -51,6 +51,7 @@ struct SelectorTrack: ViewModifier {
 struct SelectorItem: View {
     let title: String
     let active: Bool
+    var widthTitle: String? = nil
     let select: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -58,10 +59,11 @@ struct SelectorItem: View {
         Button {
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { select() }
         } label: {
-            Text(title).padding(.horizontal, 10).frame(height: 25)
+            Text(widthTitle ?? title).hidden().overlay { Text(title).fixedSize() }
+                .padding(.horizontal, 10).frame(height: 25)
                 .foregroundStyle(active ? Theme.accent : Theme.muted)
                 .anchorPreference(key: SelectorHighlight.self, value: .bounds) { active ? $0 : nil }
                 .contentShape(Capsule())
-        }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+        }.buttonStyle(.plain).accessibilityLabel(title).accessibilityAddTraits(active ? .isSelected : [])
     }
 }

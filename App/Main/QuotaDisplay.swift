@@ -8,6 +8,38 @@ struct QuotaCardFrames: PreferenceKey {
     }
 }
 
+struct QuotaCardDrag {
+    let source: String
+    let order: [String]
+    let frames: [String: CGRect]
+    var translation: CGSize
+    var target: String?
+
+    mutating func update(location: CGPoint, translation: CGSize) {
+        self.translation = translation
+        let bounds = frames.values.reduce(CGRect.null) { $0.union($1) }
+        guard bounds.contains(location) else { target = nil; return }
+        func distance(_ key: String) -> CGFloat {
+            guard let frame = frames[key] else { return .infinity }
+            if frame.contains(location) { return 0 }
+            return hypot(frame.midX - location.x, frame.midY - location.y)
+        }
+        target = order.min { distance($0) < distance($1) }
+    }
+
+    func offset(for key: String) -> CGSize {
+        if key == source { return translation }
+        guard let target, let from = order.firstIndex(of: source), let to = order.firstIndex(of: target),
+              let index = order.firstIndex(of: key), let frame = frames[key] else { return .zero }
+        let slot: Int
+        if from < index && index <= to { slot = index - 1 }
+        else if to <= index && index < from { slot = index + 1 }
+        else { return .zero }
+        guard let destination = frames[order[slot]] else { return .zero }
+        return CGSize(width: destination.minX - frame.minX, height: destination.minY - frame.minY)
+    }
+}
+
 enum QuotaClock {
     static func shouldRefreshOnOpen(provider: String, lastAttempt: Date?, now: Date = .now) -> Bool {
         guard let lastAttempt else { return true }

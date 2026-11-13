@@ -346,10 +346,9 @@ extension UsageLedger {
       }.sorted { $0.rawValue < $1.rawValue }
       let label =
         q.text(1).flatMap { $0.isEmpty ? nil : $0 } ?? (dimension == .model ? "模型未知" : "未归属")
-      let name = dimension == .model && key == "codex-auto-review" ? "Codex 自动审查" : label
       result.append(
         LedgerGroup(
-          displayName: name, key: key, totals: amount(q, 6), sessionCount: q.integer(2) ?? 0,
+          displayName: label, key: key, totals: amount(q, 6), sessionCount: q.integer(2) ?? 0,
           lastActive: q.real(3).map(Date.init(timeIntervalSince1970:)), mainModel: q.text(5),
           sources: sources, unpricedReasons: reasons[key] ?? [:]))
     }
