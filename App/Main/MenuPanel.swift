@@ -109,8 +109,7 @@ struct StatusPanel: View {
     }
     .font(Theme.label).foregroundStyle(Theme.ink)
     .padding(15).frame(width: 332).background(Theme.background)
-    .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in anchor = .now }
-    .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in anchor = .now }
+    .onReceive(NotificationCenter.calendarChangesOnMain) { _ in anchor = .now }
     .onChange(of: store.revision) {
       if !Calendar.current.isDateInToday(anchor) { anchor = .now }
     }

@@ -32,6 +32,15 @@ enum Page: String, CaseIterable {
     }
 }
 
+extension NotificationCenter {
+    // Foundation can post the midnight notification on a background queue.
+    static var calendarChangesOnMain: some Combine.Publisher<Notification, Never> {
+        NotificationCenter.default.publisher(for: .NSCalendarDayChanged)
+            .merge(with: NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange))
+            .receive(on: DispatchQueue.main)
+    }
+}
+
 struct CursorPreference: Codable {
     let file: URL
     let interval: DateInterval
@@ -145,12 +154,11 @@ struct CursorPreference: Codable {
         scans.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &links)
         query.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &links)
         menuTotals.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &links)
-        let calendarChanges = NotificationCenter.default.publisher(for: .NSCalendarDayChanged)
-            .merge(with: NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange))
-        calendarChanges.sink { [weak self] _ in
+        NotificationCenter.calendarChangesOnMain.sink { [weak self] _ in
             Task { @MainActor in await self?.clockChanged() }
         }.store(in: &links)
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 Task { @MainActor in
                     if QuotaCenter.shared.nextRefreshAt.map({ $0 <= .now }) == true { QuotaCenter.shared.refreshAll(allowCredentialPrompt: false) }

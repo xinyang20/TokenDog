@@ -1,9 +1,34 @@
 import AppKit
+import SwiftUI
 import XCTest
 
 @testable import TokenDog
 
 @MainActor final class DesktopEntrypointTests: XCTestCase {
+    func testBackgroundCalendarAndWakeNotificationsRefreshTheLedgerWithMenuOpen() async throws {
+        let store = try await workspaceFixture()
+        let panel = NSHostingView(rootView: StatusPanel(store: store, quotas: QuotaCenter(demoState: .empty)))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 332, height: 560),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = panel
+        window.orderBack(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+        let workspace = NSWorkspace.shared.notificationCenter
+        for (center, notification) in [(NotificationCenter.default, Notification.Name.NSCalendarDayChanged),
+                                       (.default, .NSSystemTimeZoneDidChange),
+                                       (workspace, NSWorkspace.didWakeNotification)] {
+            let before = store.revision
+            await Task.detached {
+                center.post(name: notification, object: nil)
+            }.value
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while store.revision == before && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertGreaterThan(store.revision, before, notification.rawValue)
+        }
+    }
+
     func testChoicesDefaultOffAndReloadIndependently() {
         let defaults = DemoMode.defaults
         let keys = ["islandEnabled", "menuBarEnabled", "menuShowsTokens", "refreshOnOpen", "hideDockIcon"]
