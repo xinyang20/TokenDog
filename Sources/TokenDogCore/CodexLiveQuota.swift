@@ -16,9 +16,51 @@ public enum CodexRPCFailure: Error, LocalizedError, Equatable, Sendable {
 public struct CodexLiveQuotaResult: Sendable {
   public let windows: [CodexQuotaWindow]
   public let snapshot: QuotaSnapshot
-  public init(windows: [CodexQuotaWindow], snapshot: QuotaSnapshot) {
+  public let bankedResets: CodexBankedResets?
+  public init(windows: [CodexQuotaWindow], snapshot: QuotaSnapshot, bankedResets: CodexBankedResets? = nil) {
     self.windows = windows
     self.snapshot = snapshot
+    self.bankedResets = bankedResets
+  }
+}
+
+/// The server may report more available resets than it returns in the detail list.
+public struct CodexBankedResets: Sendable {
+  private let availableCount: Int
+  private let nonExpiringCount: Int
+  public let expirations: [Date]
+
+  init?(_ summary: LogFields, observedAt: Date) {
+    guard let count = summary.count("availableCount") else { return nil }
+    availableCount = count
+    var dates: [Date] = []
+    var nonExpiring = 0
+    var seen = Set<String>()
+    for case let credit as LogFields in summary["credits"] as? [Any] ?? [] {
+      guard credit.string("status") == "available", credit.string("resetType") == "codexRateLimits",
+        let id = credit.string("id"), seen.insert(id).inserted else { continue }
+      if let seconds = credit.count("expiresAt") {
+        let date = Date(timeIntervalSince1970: Double(seconds))
+        if date > observedAt { dates.append(date) }
+      } else if credit["expiresAt"] is NSNull {
+        nonExpiring += 1
+      }
+    }
+    expirations = dates.sorted()
+    nonExpiringCount = nonExpiring
+  }
+
+  public func remaining(at now: Date) -> Int {
+    max(0, availableCount - expirations.prefix { $0 <= now }.count)
+  }
+
+  public func nextExpirations(at now: Date) -> [Date] {
+    Array(expirations.lazy.filter { $0 > now }.prefix(min(3, remaining(at: now))))
+  }
+
+  public func allRemainingAreNonExpiring(at now: Date) -> Bool {
+    let count = remaining(at: now)
+    return count > 0 && nonExpiringCount == count
   }
 }
 
@@ -160,6 +202,7 @@ public enum CodexLiveQuota {
     }
     return .init(
       windows: windows,
-      snapshot: .init(observedAt: observedAt, metrics: metrics, plan: plan, windowSamples: samples))
+      snapshot: .init(observedAt: observedAt, metrics: metrics, plan: plan, windowSamples: samples),
+      bankedResets: result.field("rateLimitResetCredits").flatMap { CodexBankedResets($0, observedAt: observedAt) })
   }
 }

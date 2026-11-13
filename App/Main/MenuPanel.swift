@@ -61,6 +61,10 @@ struct StatusPanel: View {
         Divider()
         MenuFavoriteQuotas(center: quotas)
       }
+      if let bank = quotas.visibleBankedResets {
+        Divider()
+        BankedResetView(inventory: bank, now: .now, retained: quotas.menuRetainsFailedReading(for: "codex"))
+      }
       Divider()
 
       HStack(spacing: 8) {

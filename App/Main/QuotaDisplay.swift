@@ -155,6 +155,10 @@ struct QuotaVisibilitySheet: View {
                                 Toggle(line.label, isOn: binding(key, line.id))
                                     .disabled(!center.isVisible(key)).padding(.leading, 20)
                             }
+                            if key == "codex", center.liveCodex?.bankedResets != nil {
+                                Toggle(isOn: binding(key, QuotaCenter.bankedResetKey)) { Text(verbatim: "Banked Reset") }
+                                    .disabled(!center.isVisible(key)).padding(.leading, 20)
+                            }
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }

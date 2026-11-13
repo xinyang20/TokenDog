@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import TokenDogCore
+@testable import TokenDogCore
 import XCTest
 @testable import TokenDog
 
@@ -128,6 +128,47 @@ import XCTest
             }
         }
     }
+    func testBankedResetsVisibleOnQuotaPageAndMenuWithoutTrackedWindows() async throws {
+        let now = Date.now
+        let end = Int(Calendar.current.startOfDay(for: now).timeIntervalSince1970) + 36 * 3600
+        let credits: [[String: Any]] = (0..<4).reversed().map {
+            ["id": "fixture-\($0)", "status": "available", "resetType": "codexRateLimits", "expiresAt": end + $0 * 3600]
+        }
+        let data = try JSONSerialization.data(withJSONObject: ["result": [
+            "rateLimits": ["primary": NSNull()], "rateLimitResetCredits": ["availableCount": 5, "credits": credits]
+        ]])
+        let center = QuotaCenter(demoState: .empty)
+        center.acceptCodex(try CodexLiveQuota.decode(data, observedAt: now))
+        let store = try await workspaceFixture()
+        center.setTrackedMenuQuotas([])
+        let countText = String(localized: "剩余 \(5) 次")
+        let pages: [(AnyView, CGSize)] = [
+            (AnyView(StatusPanel(store: store, quotas: center)), CGSize(width: 332, height: 560)),
+            (AnyView(QuotaView(center: center)), CGSize(width: 1050, height: 750))
+        ]
+        for (page, size) in pages {
+            let host = NSHostingView(rootView: page.environment(\.locale, AppLanguage.locale))
+            let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
+            window.contentView = host
+            window.orderBack(nil)
+            defer { window.orderOut(nil); window.contentView = nil }
+            try await Task.sleep(for: .milliseconds(250))
+            let labels = try visibleLabels(in: host).map(\.0).joined().filter { !$0.isWhitespace }
+            XCTAssertTrue(labels.contains("CodexBankedReset"), labels)
+            XCTAssertTrue(labels.contains(countText.filter { !$0.isWhitespace }), labels)
+            for index in 0..<4 {
+                let date = Date(timeIntervalSince1970: TimeInterval(end + index * 3600))
+                let stamp = Calendar.current.isDate(now, equalTo: date, toGranularity: .year) ? QuotaClock.time(date) : windowDate(date)
+                XCTAssertEqual(labels.contains(stamp.filter { !$0.isWhitespace }), index < 3, labels)
+            }
+        }
+        center.setVisible(false, provider: "codex", line: QuotaCenter.bankedResetKey)
+        XCTAssertNil(center.visibleBankedResets)
+        center.setVisible(true, provider: "codex", line: QuotaCenter.bankedResetKey)
+        center.rejectDesktop("codex", error: CodexRPCFailure.notLoggedIn)
+        XCTAssertNil(center.visibleBankedResets)
+    }
+
     private static func accessibleLabels(in window: NSWindow) -> Set<String> {
         NSAccessibility.post(element: window, notification: .layoutChanged)
         let root = window.contentView!

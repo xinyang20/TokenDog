@@ -7,6 +7,56 @@ import Testing
 struct CodexLiveQuotaTests {
   let now = Date(timeIntervalSince1970: 1_800_000_000)
 
+  @Test func bankedResetCountAndExpirationsAreIndependentOfUsageWindows() throws {
+    let rows: [(String, String, String, Any)] = [
+      ("fourth", "available", "codexRateLimits", 1_800_000_040),
+      ("used", "redeemed", "codexRateLimits", 1_800_000_001),
+      ("first", "available", "codexRateLimits", 1_800_000_010),
+      ("wrong", "available", "unknown", 1_800_000_001),
+      ("pending", "redeeming", "codexRateLimits", 1_800_000_001),
+      ("expiredBeforeRead", "available", "codexRateLimits", 1_799_999_999),
+      ("second", "available", "codexRateLimits", 1_800_000_020),
+      ("third", "available", "codexRateLimits", 1_800_000_020),
+      ("second", "available", "codexRateLimits", 1_800_000_020),
+      ("noExpiry", "available", "codexRateLimits", NSNull()),
+    ]
+    let credits: [LogFields] = rows.map { ["id": $0.0, "status": $0.1, "resetType": $0.2, "expiresAt": $0.3] }
+    let result: LogFields = ["rateLimits": ["primary": ["usedPercent": 10]],
+                             "rateLimitResetCredits": ["availableCount": 6, "credits": credits]]
+    let data = try JSONSerialization.data(withJSONObject: ["result": result])
+    let reply = try CodexLiveQuota.decode(data, observedAt: now)
+    let bank = try #require(reply.bankedResets)
+    #expect(reply.windows.count == 1 && reply.snapshot.metrics.count == 1)
+    #expect(bank.remaining(at: now) == 6)
+    #expect(bank.nextExpirations(at: now) == [10, 20, 20].map { now.addingTimeInterval($0) })
+    let later = now.addingTimeInterval(20)
+    #expect(bank.remaining(at: later) == 3)
+    #expect(bank.nextExpirations(at: later) == [now.addingTimeInterval(40)])
+    #expect(!bank.allRemainingAreNonExpiring(at: now.addingTimeInterval(60)))
+  }
+
+  @Test func absentZeroCountOnlyAndNonExpiringResetCredits() throws {
+    func read(_ bank: Any?) throws -> CodexBankedResets? {
+      var result: LogFields = ["rateLimitsByLimitId": [:]]
+      result["rateLimitResetCredits"] = bank
+      let data = try JSONSerialization.data(withJSONObject: ["result": result])
+      return try CodexLiveQuota.decode(data, observedAt: now).bankedResets
+    }
+    #expect(try read(nil) == nil)
+    #expect(try read(NSNull()) == nil)
+    for invalid: Any in [true, -1, 1.5] {
+      #expect(try read(["availableCount": invalid]) == nil)
+    }
+    #expect(try read(["availableCount": 0, "credits": []])?.remaining(at: now) == 0)
+    let summary = try #require(try read(["availableCount": 5, "credits": NSNull()]))
+    #expect(summary.remaining(at: now) == 5 && summary.nextExpirations(at: now).isEmpty)
+    #expect(!summary.allRemainingAreNonExpiring(at: now))
+    let permanent = try #require(try read(["availableCount": 1, "credits": [
+      ["id": "test", "resetType": "codexRateLimits", "status": "available", "expiresAt": NSNull()]
+    ]]))
+    #expect(permanent.allRemainingAreNonExpiring(at: now))
+  }
+
   @Test func authoritativeSetReplacesRemovedLimitsAndSeparatesUnknownFromExpired() throws {
     let json = #"""
       {"result":{"rateLimits":{"limitId":"retired","primary":{"usedPercent":80}},

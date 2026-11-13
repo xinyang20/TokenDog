@@ -741,7 +741,7 @@ extension QuotaCenter {
     }
 
     func acceptCodex(_ result: CodexLiveQuotaResult) {
-        // The RPC has no account identifier. Publish the complete response as one observation.
+        // Replace the entire observation so omitted windows or reset credits do not carry over.
         liveCodex = result
         desktopProblems.removeValue(forKey: "codex")
         queueHistory((result.snapshot.windowSamples ?? []).map { $0.scopedForHistory(codexLiveScope, origin: .codexRPC) })
@@ -861,7 +861,8 @@ extension QuotaCenter {
         let now = Date.now
         let ends = snapshots.values.flatMap { $0.metrics.compactMap(\.reset) + ($0.windowSamples ?? []).compactMap(\.resetsAt) }
             + codexWindows.compactMap(\.resetsAt)
-        guard let next = ends.filter({ $0 > now }).min() else { return }
+        let creditExpirations = liveCodex?.bankedResets?.expirations ?? []
+        guard let next = (ends + creditExpirations).filter({ $0 > now }).min() else { return }
         resetTask = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(next.timeIntervalSince(now))) } catch { return }
             self?.objectWillChange.send()

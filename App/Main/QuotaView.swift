@@ -458,6 +458,9 @@ struct QuotaView: View {
                 }
                 let visible = lines.filter { center.isVisible(key, line: $0.id) }
                 ForEach(visible) { MeterLine(item: $0, now: now, showsObservation: Set(visible.map(\.observedAt)).count > 1, center: center, retained: presentation.stale) }
+                if key == "codex", let bank = center.visibleBankedResets {
+                    BankedResetView(inventory: bank, now: now, retained: presentation.stale)
+                }
                 if visible.isEmpty && !lines.isEmpty {
                     Button("已隐藏额度窗口 · 管理显示") { showsVisibility = true }.buttonStyle(DashboardButton())
                 }
