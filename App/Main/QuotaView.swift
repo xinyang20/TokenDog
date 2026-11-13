@@ -12,6 +12,7 @@ struct QuotaDisplayLine: Identifiable {
     var reading: Reading?
     var menuRowKey: [String] = []
     var menuReadingSource: String?
+    var forecastSample: SubscriptionWindowSample?
 
     enum Reading {
         case codex(CodexQuotaWindow)
@@ -33,14 +34,18 @@ extension QuotaCenter {
 
     private func displayLines(for key: String, now: Date, forMenu: Bool) -> [QuotaDisplayLine] {
         if key == "codex" {
+            let scope = menuQuotaScope(for: key)
             return codexWindows.map { window in
                 let percent = window.currentPercent(at: now)
                 return QuotaDisplayLine(id: "\(window.limitID)/\(window.slot)", label: window.displayName,
                     usedPercent: percent, value: window.hasReset(at: now) ? "已重置，等待新数据" : percent.map(Self.percentText) ?? "未知",
-                    reset: window.resetsAt, observedAt: window.observedAt, reading: forMenu ? .codex(window) : nil)
+                    reset: window.resetsAt, observedAt: window.observedAt, reading: forMenu ? .codex(window) : nil,
+                    forecastSample: scope.flatMap { SubscriptionWindowSample.codex(window, scope: $0) })
             }
         }
         guard let snap = displayedSnapshot(key) else { return [] }
+        let scope = menuQuotaScope(for: key)
+        let windowRows = scope.map { currentWindowSamples(for: key, scope: $0) } ?? []
         var occurrences: [String: Int] = [:]
         var lines = snap.metrics.map { item in
             let series = "\(key)/metric/\(item.unit)/\(item.label)"
@@ -48,7 +53,8 @@ extension QuotaCenter {
             occurrences[series] = index + 1
             return QuotaDisplayLine(id: "\(series)/\(index)", label: item.label, usedPercent: item.unit == "%" ? item.value : nil,
                 value: item.unit == "%" ? Self.percentText(item.value) : "\(item.value.formatted(.number.precision(.fractionLength(2)))) \(item.unit)",
-                reset: item.reset, observedAt: snap.observedAt, reading: forMenu ? .metric(item) : nil)
+                reset: item.reset, observedAt: snap.observedAt, reading: forMenu ? .metric(item) : nil,
+                forecastSample: windowRows.first { item.unit == "%" && $0.label == item.label && $0.resetsAt == item.reset && $0.percentUsed == item.value })
         }
         let samples = snap.windowSamples ?? []
         let matches = Self.matchingMetrics(in: snap, windows: samples, allowMissingReset: forMenu)
@@ -68,7 +74,11 @@ extension QuotaCenter {
             let value = parts.isEmpty ? "未知" : parts.joined(separator: " · ")
             let line = QuotaDisplayLine(id: "\(sample.plan.rawValue)/\(sample.pool.rawValue)/\(sample.windowKey)", label: sample.label,
                 usedPercent: sample.percentUsed, value: value, reset: reset, observedAt: sample.observedAt,
-                reading: forMenu ? .window(sample) : nil)
+                reading: forMenu ? .window(sample) : nil,
+                forecastSample: scope.flatMap { active in
+                    guard sample.scope.isEmpty || sample.scope == active else { return nil }
+                    return sample.scopedForHistory(active, origin: sample.origin)
+                })
             if let match { lines[match] = line } else { lines.append(line) }
         }
         return lines.map { line in
@@ -187,6 +197,8 @@ struct MeterLine: View {
     let item: QuotaDisplayLine
     var now: Date = .now
     var showsObservation = false
+    var center: QuotaCenter = .shared
+    var retained = false
     private var level: Color {
         guard let percentage = item.usedPercent else { return Theme.muted }
         return percentage < 70 ? Theme.good : percentage < 90 ? Theme.warning : Theme.danger
@@ -194,13 +206,16 @@ struct MeterLine: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack { Text(item.label); Spacer(); Text(item.value).monospacedDigit().fontWeight(.semibold) }.font(Theme.label)
-            if let used = item.usedPercent { SignalBar(ratio: NumberDisplay.shared.quotaPercent(used) / 100, color: level) }
+            if let used = item.usedPercent ?? item.forecastSample?.forecastPercent {
+                ForecastBar(percent: used, color: level, forecast: center.forecast(item, now: now, retained: retained))
+            }
             if let reset = item.reset {
                 Text(QuotaClock.resetDescription(reset, now: now))
                     .font(Theme.small).foregroundStyle(.secondary).help(reset.formatted())
             } else if item.usedPercent != nil {
                 Text("重置时间未知").font(Theme.small).foregroundStyle(.secondary)
             }
+            ForecastSummary(line: item, center: center, now: now, retained: retained)
             if showsObservation {
                 Text("本窗口读取于 " + QuotaClock.time(item.observedAt))
                     .font(Theme.small).foregroundStyle(.secondary).help(item.observedAt.formatted())
@@ -440,7 +455,7 @@ struct QuotaView: View {
                         .buttonStyle(DashboardButton())
                 }
                 let visible = lines.filter { center.isVisible(key, line: $0.id) }
-                ForEach(visible) { MeterLine(item: $0, now: now, showsObservation: Set(visible.map(\.observedAt)).count > 1) }
+                ForEach(visible) { MeterLine(item: $0, now: now, showsObservation: Set(visible.map(\.observedAt)).count > 1, center: center, retained: presentation.stale) }
                 if visible.isEmpty && !lines.isEmpty {
                     Button("已隐藏额度窗口 · 管理显示") { showsVisibility = true }.buttonStyle(DashboardButton())
                 }

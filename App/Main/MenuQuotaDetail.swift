@@ -34,26 +34,7 @@ extension QuotaDisplayLine {
             default: return nil
             }
         }
-        let day: String
-        if calendar.isDate(reset, inSameDayAs: now) {
-            day = "今天"
-        } else if let tomorrow = calendar.dateInterval(of: .day, for: now)?.end,
-                  calendar.isDate(reset, inSameDayAs: tomorrow) {
-            day = "明天"
-        } else {
-            let year = calendar.component(.year, from: reset)
-            let month = calendar.component(.month, from: reset)
-            let date = calendar.component(.day, from: reset)
-            day = (year == calendar.component(.year, from: now) ? "" : "\(year)年") + "\(month)月\(date)日"
-        }
-        let seconds = calendar.component(.second, from: reset)
-        let time = String(format: "%02d:%02d", calendar.component(.hour, from: reset),
-                          calendar.component(.minute, from: reset)) + (seconds == 0 ? "" : String(format: ":%02d", seconds))
-        let localTime = "\(day) \(time)"
-        guard reset > now else { return "重置时间 \(localTime)" }
-        let hours = Int(reset.timeIntervalSince(now) / 3600)
-        let remaining = (3..<24).contains(hours) ? "\(hours)小时" : QuotaClock.remaining(until: reset, now: now)
-        return "\(remaining)后重置 · \(localTime)"
+        return QuotaClock.resetDescription(reset, now: now, calendar: calendar)
     }
 }
 
@@ -84,7 +65,7 @@ struct MenuFavoriteQuotas: View {
                 if rows.isEmpty {
                     Text("尚无关注的额度").font(Theme.small).foregroundStyle(Theme.muted)
                 } else {
-                    ForEach(rows, id: \.menuRowKey) { row in MenuFavoriteQuotaRow(line: row, now: now) }
+                    ForEach(rows, id: \.menuRowKey) { row in MenuFavoriteQuotaRow(line: row, now: now, center: center) }
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -94,6 +75,7 @@ struct MenuFavoriteQuotas: View {
 private struct MenuFavoriteQuotaRow: View {
     let line: QuotaDisplayLine
     let now: Date
+    let center: QuotaCenter
     @State private var showingDetail = false
     @State private var hovering = false
     @FocusState private var detailFocused: Bool
@@ -108,6 +90,7 @@ private struct MenuFavoriteQuotaRow: View {
     }
 
     var body: some View {
+        let forecast = center.forecast(line, now: now, retained: line.retained)
         let resetText = line.menuResetText(at: now)
         Button { showingDetail.toggle() } label: {
             VStack(alignment: .leading, spacing: 4) {
@@ -119,11 +102,13 @@ private struct MenuFavoriteQuotaRow: View {
                         .accessibilityHidden(true)
                 }
                 if let percent = line.usedPercent {
-                    SignalBar(ratio: NumberDisplay.shared.quotaPercent(percent) / 100, color: color)
+                    ForecastBar(percent: percent, color: color, forecast: forecast)
                 }
                 if let resetText {
                     Text(resetText).font(Theme.small).monospacedDigit().foregroundStyle(Theme.muted)
                 }
+                Text(forecast.summary(now: now)).font(Theme.small).foregroundStyle(forecast.color)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .font(Theme.label).foregroundStyle(Theme.ink)
             .padding(.horizontal, 5).padding(.vertical, 3)
@@ -133,14 +118,17 @@ private struct MenuFavoriteQuotaRow: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .accessibilityIdentifier("menu.quota." + line.id)
-        .accessibilityLabel([line.label, compactValue, resetText].compactMap { $0 }.joined(separator: "，"))
+        .accessibilityLabel([line.label, compactValue, resetText, forecast.summary(now: now)].compactMap { $0 }.joined(separator: "，"))
         .accessibilityHint("查看额度观测详情")
         .popover(isPresented: $showingDetail, attachmentAnchor: .rect(.bounds), arrowEdge: .trailing) {
             let detail = MenuQuotaDetail(line: line, now: now)
+            VStack(alignment: .leading, spacing: 8) {
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 6) {
                 if let quantity = detail.quantities { detailRow("已用／上限", quantity) }
                 detailRow("上次成功读取", detail.observation)
                 if let source = line.menuReadingSource { detailRow("读数来源", source) }
+            }
+            ForecastDetails(line: line, center: center, now: now, retained: line.retained)
             }
             .font(Theme.small).foregroundStyle(Theme.ink)
             .padding(12).background(Theme.surface, in: RoundedRectangle(cornerRadius: 9))

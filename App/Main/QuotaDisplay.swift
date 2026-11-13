@@ -63,11 +63,14 @@ enum QuotaClock {
     static func remaining(until reset: Date, now: Date) -> String {
         let seconds = reset.timeIntervalSince(now)
         guard seconds > 0 else { return "已重置" }
-        let hours = Int(seconds / 3600)
-        if hours >= 3 { return "\(hours / 24)天\(hours % 24)小时" }
         let minutes = Int(seconds / 60)
-        if minutes == 0 { return "不足1分钟" }
-        return hours == 0 ? "\(minutes)分钟" : "\(hours)小时\(minutes % 60)分钟"
+        let hours = minutes / 60
+        if minutes == 0 { return String(localized: "不足1分钟") }
+        if hours == 0 { return String(localized: "\(minutes)分钟") }
+        if hours < 24 {
+            return minutes % 60 == 0 ? String(localized: "\(hours)小时") : String(localized: "\(hours)小时\(minutes % 60)分钟")
+        }
+        return hours % 24 == 0 ? String(localized: "\(hours / 24)天") : String(localized: "\(hours / 24)天\(hours % 24)小时")
     }
 
     static func time(_ date: Date) -> String {
@@ -75,9 +78,23 @@ enum QuotaClock {
             .locale(Locale(identifier: "zh_CN")))
     }
 
-    static func resetDescription(_ reset: Date, now: Date) -> String {
-        if reset <= now { return time(reset) + " 已重置，等待新数据" }
-        return remaining(until: reset, now: now) + "后重置 · " + time(reset)
+    static func resetDescription(_ reset: Date, now: Date, calendar: Calendar = .current) -> String {
+        let clock = Date.FormatStyle(locale: Locale(identifier: Bundle.main.preferredLocalizations.first ?? "zh-Hans"), calendar: calendar, timeZone: calendar.timeZone)
+            .hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)
+        let localTime = reset.formatted(clock)
+        let stamp: String
+        if calendar.component(.year, from: now) != calendar.component(.year, from: reset) {
+            stamp = reset.formatted(clock.year().month(.wide).day())
+        } else if calendar.isDate(reset, inSameDayAs: now) {
+            stamp = String(localized: "今天 \(localTime)")
+        } else if let tomorrow = calendar.dateInterval(of: .day, for: now)?.end,
+                  calendar.isDate(reset, inSameDayAs: tomorrow) {
+            stamp = String(localized: "明天 \(localTime)")
+        } else {
+            stamp = reset.formatted(clock.month(.wide).day())
+        }
+        guard reset > now else { return String(localized: "\(stamp) 已重置，等待新数据") }
+        return String(localized: "\(remaining(until: reset, now: now))后重置 · \(stamp)")
     }
 }
 

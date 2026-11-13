@@ -54,14 +54,14 @@ import XCTest
         let fivePast = try XCTUnwrap(Calendar.current.date(bySettingHour: 8, minute: 5, second: 0, of: now))
         XCTAssertTrue(QuotaClock.time(fivePast).hasSuffix("08:05"))
         let cases: [(Int, String)] = [
-            (-1, "已重置"), (0, "已重置"), (12, "不足1分钟"), (2520, "42分钟"),
-            (8280, "2小时18分钟"), (10800, "0天3小时"), (86399, "0天23小时"),
-            (86400, "1天0小时"), (190800, "2天5小时")
+            (-1, "已重置"), (0, "已重置"), (59, "不足1分钟"), (3599, "59分钟"), (17933, "4小时58分钟"), (2520, "42分钟"),
+            (8280, "2小时18分钟"), (10800, "3小时"), (86399, "23小时59分钟"),
+            (86400, "1天"), (190800, "2天5小时")
         ]
         for (seconds, expected) in cases {
             let reset = now.addingTimeInterval(Double(seconds))
             XCTAssertEqual(QuotaClock.remaining(until: reset, now: now), expected)
-            XCTAssertTrue(QuotaClock.resetDescription(reset, now: now).contains(QuotaClock.time(reset)))
+            if seconds > 0 { XCTAssertTrue(QuotaClock.resetDescription(reset, now: now).hasPrefix(expected)) }
         }
     }
 

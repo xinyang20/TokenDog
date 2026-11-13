@@ -273,6 +273,15 @@ final class QuotaCenter: ObservableObject {
                 for sample in current {
                     guard let end = sample.resetsAt else { continue }
                     let minutes = sample.durationMinutes ?? (sample.cycle == .weekly ? 10080 : sample.cycle == .monthly ? 43200 : 300)
+                    if let percent = sample.percentUsed {
+                        for step in 1...6 {
+                            let at = sample.observedAt.addingTimeInterval(-Double(step * 600))
+                            guard at >= end.addingTimeInterval(-Double(minutes * 60)) else { continue }
+                            demoHistory.append(.init(plan: sample.plan, pool: sample.pool, scope: sample.scope,
+                                windowKey: sample.windowKey, label: sample.label, cycle: sample.cycle, observedAt: at,
+                                resetsAt: end, durationMinutes: minutes, percentUsed: max(0, percent - Double(step)), origin: sample.origin))
+                        }
+                    }
                     for offset in 1...14 {
                         let delta = Double(-offset * minutes * 60)
                         demoHistory.append(.init(plan: sample.plan, pool: sample.pool, scope: sample.scope,
@@ -883,5 +892,38 @@ extension QuotaCenter {
     func confirmsCurrentWindow(_ record: SubscriptionWindowRecord) -> Bool {
         guard record.latest.origin != .manual, isCurrentObservation(record) else { return false }
         return record.scope == activeCodexScope || record.scope == codexLiveScope || scopes.values.contains(record.scope)
+    }
+}
+
+extension QuotaCenter {
+    func forecastRecord(for sample: SubscriptionWindowSample) -> SubscriptionWindowRecord? {
+        windowHistory.first {
+            !$0.isSupersededForecast && !$0.isOutsideWindow && !$0.endedEarly && $0.scope == sample.scope
+                && $0.plan == sample.plan && $0.pool == sample.pool && $0.windowKey == sample.windowKey
+                && $0.cycle == sample.cycle && $0.latest.resetsAt == sample.resetsAt
+        }
+    }
+
+    func forecastHistory(for sample: SubscriptionWindowSample, start: Date) async throws -> ForecastHistory {
+        let archive = usesDiskHistory ? try await historyArchive.forecastHistory(for: sample, since: start) : .init()
+        guard !usesDiskHistory || (sample.plan == .chatGPT && activeCodexScope == sample.scope) else { return archive }
+        let local = usesDiskHistory ? lastImportedCodex.compactMap { row -> SubscriptionWindowSample? in
+            guard row.observedAt >= start, row.observedAt <= sample.observedAt else { return nil }
+            return SubscriptionWindowSample.codex(row, scope: sample.scope)
+        } : demoHistory
+        var points: [Date: ForecastPoint] = [:]
+        for row in local where row.scope == sample.scope && row.plan == sample.plan && row.pool == sample.pool
+            && row.seriesMatches(sample) && row.observedAt >= start && row.observedAt <= sample.observedAt {
+            if let percent = row.forecastPercent { points[row.observedAt] = .init(row.observedAt, percent) }
+        }
+        for point in archive.curve + archive.recent { points[point.date] = point }
+        return .init(points: Array(points.values), observed: sample.observedAt)
+    }
+}
+
+private extension SubscriptionWindowSample {
+    func seriesMatches(_ other: Self) -> Bool {
+        guard windowKey == other.windowKey, cycle == other.cycle, let reset = resetsAt, let end = other.resetsAt else { return false }
+        return abs(reset.timeIntervalSince(end)) <= (plan == .chatGPT ? 240 : 120)
     }
 }

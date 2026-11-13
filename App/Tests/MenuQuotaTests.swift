@@ -288,7 +288,7 @@ import XCTest
         XCTAssertNil(balanceRow.menuResetText(at: observed))
     }
 
-    func testPanelResetUsesLocalDayAcrossMidnightAndPreservesReportedSeconds() throws {
+    func testPanelResetUsesLocalDayAcrossMidnightToMinutePrecision() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
         let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 29, hour: 23, minute: 30)))
@@ -298,11 +298,11 @@ import XCTest
             return line.menuResetText(at: date ?? now, calendar: calendar)
         }
         XCTAssertEqual(resetText(after: 60), "1分钟后重置 · 今天 23:31")
-        XCTAssertEqual(resetText(after: 15), "不足1分钟后重置 · 今天 23:30:15")
-        XCTAssertEqual(resetText(after: 8 * 3600 + 7), "8小时后重置 · 明天 07:30:07")
-        XCTAssertEqual(resetText(after: 2 * 86400), "2天0小时后重置 · 12月31日 23:30")
-        XCTAssertEqual(resetText(after: 3 * 86400), "3天0小时后重置 · 2027年1月1日 23:30")
-        XCTAssertEqual(resetText(after: 15, at: now.addingTimeInterval(15)), "重置时间 今天 23:30:15")
+        XCTAssertEqual(resetText(after: 15), "不足1分钟后重置 · 今天 23:30")
+        XCTAssertEqual(resetText(after: 8 * 3600 + 7), "8小时后重置 · 明天 07:30")
+        XCTAssertEqual(resetText(after: 2 * 86400), "2天后重置 · 12月31日 23:30")
+        XCTAssertEqual(resetText(after: 3 * 86400), "3天后重置 · 2027年1月1日 23:30")
+        XCTAssertEqual(resetText(after: 15, at: now.addingTimeInterval(15)), "今天 23:30 已重置，等待新数据")
     }
 
     func testLegacyWindowsUseKnownIdentityAndGlobalVisibilityWithoutGuessingUnknownMetrics() throws {

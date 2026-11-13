@@ -4,6 +4,7 @@ import SQLite3
 /// SQLite IO and legacy imports run outside the UI actor.
 public actor SubscriptionWindowArchive {
     private let directory: URL
+    private var forecastCache: [String: (start: Date, sample: SubscriptionWindowSample, history: ForecastHistory)] = [:]
     private var connection: SQLiteConnection?
     public init(directory: URL) { self.directory = directory }
 
@@ -45,8 +46,8 @@ public actor SubscriptionWindowArchive {
         for item in rows {
             try Task.checkCancellation()
             let bounds = item.bounds
-            let series = [item.plan.rawValue,item.pool.rawValue,item.scope,item.seriesKey,item.cycle.rawValue]
-                .map { "\($0.utf8.count):\($0)" }.joined(separator:"/")
+            let series = item.archiveSeries
+            forecastCache.removeValue(forKey: series)
             let active = bounds.end.map { item.observedAt < $0 } == true && bounds.start.map { item.observedAt < $0 } != true
             let payload = try encoder.encode(item)
             let values: [SQLiteValue] = [
@@ -116,6 +117,48 @@ public actor SubscriptionWindowArchive {
         return skipped
     }
 
+    public func forecastHistory(for sample: SubscriptionWindowSample, since start: Date) throws -> ForecastHistory {
+        guard let reset = sample.resetsAt,
+              let db = try db(create: false) else { return .init() }
+        let key = sample.archiveSeries
+        if let hit = forecastCache[key], hit.start == start, hit.sample == sample { return hit.history }
+        // Group simultaneous observations before sampling. Keep every point in the last
+        // hour for correction detection, independently of the chart's drawing budget.
+        let query = try db.prepare("""
+            WITH series_points AS (
+              SELECT at, payload, row_number() OVER(PARTITION BY at ORDER BY origin DESC,reset DESC) AS duplicate
+              FROM points WHERE series=? AND valid_forecast=1 AND at>=? AND at<=?
+                AND abs(reset-?)<=?
+            ), numbered AS (
+              SELECT at,payload,row_number() OVER(ORDER BY at)-1 AS i,count(*) OVER() AS n
+              FROM series_points WHERE duplicate=1
+            ), sampled AS (
+              SELECT at,payload,i,n,
+                (n<=300 OR i=0 OR (i*299)/(n-1) > ((i-1)*299)/(n-1)) AS draw
+              FROM numbered
+            ) SELECT payload,draw FROM sampled WHERE draw OR at>=? ORDER BY at
+            """)
+        let observed = sample.observedAt.timeIntervalSince1970
+        for (i, value) in [SQLiteValue.text(key), .real(start.timeIntervalSince1970), .real(observed),
+                           .real(reset.timeIntervalSince1970), .real(sample.plan == .chatGPT ? 240 : 120),
+                           .real(observed - 3600)].enumerated() { try query.bind(value, at: Int32(i + 1)) }
+        var history = ForecastHistory()
+        let decoder = JSONDecoder()
+        while try query.next() {
+            try Task.checkCancellation()
+            guard let json = query.text(0) else { continue }
+            let row = try decoder.decode(SubscriptionWindowSample.self, from: Data(json.utf8))
+            if let percent = row.forecastPercent {
+                let point = ForecastPoint(row.observedAt, percent)
+                if query.integer(1) == 1 { history.curve.append(point) }
+                if row.observedAt.timeIntervalSince1970 >= observed - 3600 { history.recent.append(point) }
+            }
+        }
+        if forecastCache.count >= 64 { forecastCache.removeAll(keepingCapacity: true) }
+        forecastCache[key] = (start, sample, history)
+        return history
+    }
+
     public func records(scopes: Set<String>, codexLocal: [CodexQuotaWindow] = [],
                         codexScope: String? = nil, legacyRPCScope: String? = nil) throws -> [SubscriptionWindowRecord] {
         var samples = codexScope.map { scope in codexLocal.compactMap { SubscriptionWindowSample.codex($0, scope: scope) } } ?? []
@@ -137,5 +180,12 @@ public actor SubscriptionWindowArchive {
             }
         }
         return SubscriptionWindowRecord.group(samples)
+    }
+}
+
+private extension SubscriptionWindowSample {
+    var archiveSeries: String {
+        [plan.rawValue, pool.rawValue, scope, seriesKey, cycle.rawValue]
+            .map { "\($0.utf8.count):\($0)" }.joined(separator: "/")
     }
 }
