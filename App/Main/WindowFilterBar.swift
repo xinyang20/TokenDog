@@ -13,7 +13,7 @@ struct WindowFilterBar: View {
                     store.filter.preset = next
                     store.filter.focusedDate = nil
                     if preset == .custom { showing = true }
-                }.help((preset == .week || preset == .month) ? "点击切换到" + next.rawValue : label(preset))
+                }.help((preset == .week || preset == .month) ? String(localized: "点击切换到\(next.title)") : label(preset))
             }
             Divider().frame(height: 14).padding(.horizontal, 3)
             Button {
@@ -32,20 +32,28 @@ struct WindowFilterBar: View {
     }
     private func label(_ p: DatePreset) -> String {
         switch p {
-        case .week: "7 天"
-        case .month: "30 天"
-        case .year: "今年"
-        default: p.rawValue
+        case .week: String(localized: "7 天")
+        case .month: String(localized: "30 天")
+        case .year: String(localized: "今年")
+        default: p.title
         }
     }
 }
 
-private struct FilterPanel: View {
+struct FilterPanel: View {
     @ObservedObject var store: DesktopStore
     @ObservedObject var query: ViewQueries
     private enum Boundary { case start, end }
     @State private var editingDate: Boundary?
-    private enum Order: String, CaseIterable { case recent = "最近使用", name = "拼音 A–Z" }
+    private enum Order: String, CaseIterable {
+        case recent, name
+        var title: String {
+            switch self {
+            case .recent: String(localized: "最近使用")
+            case .name: String(localized: "拼音 A–Z")
+            }
+        }
+    }
     @AppStorage("filter.choiceOrder", store: DemoMode.defaults) private var order = Order.recent
     private struct Request: Equatable {
         let interval: DateInterval?
@@ -59,8 +67,7 @@ private struct FilterPanel: View {
     private func sorted(_ items: [Option]) -> [Option] {
         items.sorted { a, b in
             if order == .recent, a.last != b.last { return (a.last ?? .distantPast) > (b.last ?? .distantPast) }
-            let comparison = a.title.compare(b.title, options: [.caseInsensitive, .numeric], range: nil,
-                                             locale: Locale(identifier: "zh_CN@collation=pinyin"))
+            let comparison = AppLanguage.compare(a.title, b.title)
             return comparison == .orderedSame ? a.id < b.id : comparison == .orderedAscending
         }
     }
@@ -73,8 +80,8 @@ private struct FilterPanel: View {
         }
         var items = rows.map { row in
             let title: String = switch dim {
-            case .model: ShortFormat.model(row.displayName)
-            case .project: row.displayName.isEmpty ? "未归属" : row.displayName
+            case .model: ShortFormat.model(row.key)
+            case .project: row.displayName.isEmpty ? String(localized: "未归属") : row.displayName
             case .provider: channelTitle(row.displayName)
             case .source: row.displayName
             }
@@ -89,31 +96,36 @@ private struct FilterPanel: View {
         }
         return sorted(items)
     }
+    private var labelWidth: CGFloat {
+        let labels = [String(localized: "选项排序"), String(localized: "工具"), String(localized: "项目"), String(localized: "模型"), String(localized: "计费渠道")]
+        let attributes = [NSAttributedString.Key.font: NSFont.systemFont(ofSize: 12)]
+        return max(62, labels.map { ceil(($0 as NSString).size(withAttributes: attributes).width) + 2 }.max() ?? 0)
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("筛选用量").font(Theme.heading)
             HStack {
                 Text("选项排序").font(Theme.label).foregroundStyle(Theme.muted)
-                    .frame(width: 52, alignment: .leading)
-                SegmentStrip(options: Order.allCases, value: $order, name: { $0.rawValue })
+                    .frame(width: labelWidth, alignment: .leading)
+                SegmentStrip(options: Order.allCases, value: $order, name: { $0.title })
             }.help("工具、项目和模型的排列顺序")
-            dropdown("工具", .source, selected: store.filter.source?.rawValue) {
+            dropdown(String(localized: "工具"), .source, selected: store.filter.source?.rawValue) {
                 store.filter.source = $0.flatMap(SourceKind.init(rawValue:))
             }
-            dropdown("项目", .project, selected: store.filter.project) { store.filter.project = $0 }
-            dropdown("模型", .model, selected: store.filter.model.map(FilterModel.family)) { key in
+            dropdown(String(localized: "项目"), .project, selected: store.filter.project) { store.filter.project = $0 }
+            dropdown(String(localized: "模型"), .model, selected: store.filter.model.map(FilterModel.family)) { key in
                 var filter = store.filter
                 filter.model = key
                 filter.includesModelVariants = key != nil
                 store.filter = filter
             }
-            dropdown("计费渠道", .provider, selected: store.filter.billingChannel) { store.filter.billingChannel = $0 }
+            dropdown(String(localized: "计费渠道"), .provider, selected: store.filter.billingChannel) { store.filter.billingChannel = $0 }
             Toggle("只看 Grok Bot 活动", isOn: $store.filter.grokBotOnly)
             if store.filter.preset == .custom {
                 HStack {
-                    boundary(.start, title: "开始", date: store.filter.start)
+                    boundary(.start, title: String(localized: "开始"), date: store.filter.start)
                     Spacer(minLength: 4)
-                    boundary(.end, title: "结束", date: store.filter.end)
+                    boundary(.end, title: String(localized: "结束"), date: store.filter.end)
                 }
                 if let editingDate {
                     CalendarEditor(initial: editingDate == .start ? store.filter.start : store.filter.end) { day in
@@ -140,7 +152,7 @@ private struct FilterPanel: View {
                 store.filter.grokBotOnly = false
             }
             .buttonStyle(DashboardButton())
-        }.tint(Theme.accent).padding(Theme.padding).frame(width: 300).background(Theme.background)
+        }.tint(Theme.accent).padding(Theme.padding).frame(width: 238 + labelWidth).background(Theme.background)
             .task(id: request) { if let service = store.queryService { await query.loadChoices(service: service, interval: request.interval) } }
     }
     private func boundary(_ side: Boundary, title: String, date: Date) -> some View {
@@ -153,11 +165,11 @@ private struct FilterPanel: View {
     }
     private func dropdown(_ title: String, _ dimension: LedgerDimension, selected: String?, select: @escaping (String?) -> Void) -> some View {
         let items = options(dimension)
-        let all = dimension == .source ? "所有工具" : "全部"
+        let all = dimension == .source ? String(localized: "所有工具") : String(localized: "全部")
         let current = items.first { $0.id == selected }?.title ?? selected.map { value in
             switch dimension {
             case .model: ShortFormat.model(value)
-            case .project: value.isEmpty ? "未归属" : value
+            case .project: value.isEmpty ? String(localized: "未归属") : value
             case .provider: channelTitle(value)
             case .source: SourceKind(rawValue: value)?.label ?? value
             }
@@ -165,12 +177,12 @@ private struct FilterPanel: View {
         let byVendor = dimension == .model ? Dictionary(grouping: items) { FilterModel.vendor($0.id) } : [:]
         let vendors = byVendor.map { vendor, rows in Option(id: vendor, title: vendor, last: rows.compactMap(\.last).max()) }
         let groups = sorted(vendors).map { FilterDropdown.Group(id: $0.id, items: byVendor[$0.id] ?? []) }
-        return FilterDropdown(title: title, value: current, all: all, selected: selected, items: items, groups: groups, select: select)
+        return FilterDropdown(title: title, labelWidth: labelWidth, value: current, all: all, selected: selected, items: items, groups: groups, select: select)
     }
 }
 
 private func channelTitle(_ value: String) -> String {
-    String(value.prefix { $0 != "（" && $0 != "(" }).trimmingCharacters(in: .whitespaces)
+    CoreLanguage.display(String(value.prefix { $0 != "（" && $0 != "(" }).trimmingCharacters(in: .whitespaces))
 }
 
 struct FilterChips: View {
@@ -216,7 +228,7 @@ struct FilterChips: View {
 
 struct QueryNotice: View {
     let phase: QueryPhase
-    var noun = "用量"
+    var noun = String(localized: "用量")
     var retry: () -> Void
     @Environment(\.openSettings) private var openSettings
     var body: some View {
@@ -230,12 +242,12 @@ struct QueryNotice: View {
                 }
                 VStack(alignment: .leading, spacing: 5) {
                     Text(
-                        phase == .loading ? "正在读取\(noun)" : phase == .failed ? "\(noun)暂时无法读取" : "此范围还没有\(noun)"
+                        phase == .loading ? String(localized: "正在读取\(noun)") : phase == .failed ? String(localized: "\(noun)暂时无法读取") : String(localized: "此范围还没有\(noun)")
                     ).font(Theme.heading)
                     Text(
                         phase == .loading
-                            ? "可以继续切换页面，记录会在后台载入。"
-                            : phase == .failed ? "请重新查询。如果问题持续，可在设置中检查数据来源。" : "试试更大的时间范围，或前往设置查看已启用的来源。"
+                            ? String(localized: "可以继续切换页面，记录会在后台载入。")
+                            : phase == .failed ? String(localized: "请重新查询。如果问题持续，可在设置中检查数据来源。") : String(localized: "试试更大的时间范围，或前往设置查看已启用的来源。")
                     )
                     .font(Theme.label).foregroundStyle(Theme.muted)
                 }

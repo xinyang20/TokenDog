@@ -47,37 +47,37 @@ struct CursorReview: View {
           } description: {
             Text("请等待当前扫描结束，然后重新读取本地账本。")
           } actions: {
-            Button("重新读取") { refreshCount += 1 }
+            Button(String(localized: "重新读取")) { refreshCount += 1 }
           }
         } else if let result, !result.rows.isEmpty {
           Table(result.rows) {
-            TableColumn("日期") { row in Text(row.timestamp?.formatted() ?? "未知") }
-            TableColumn("Token") { row in Text(row.total?.formatted() ?? "—").monospacedDigit() }
+            TableColumn("日期") { row in Text(row.timestamp?.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: AppLanguage.locale)) ?? String(localized: "未知")) }
+            TableColumn("Token") { row in Text(row.total?.formatted(.number.locale(AppLanguage.locale)) ?? "—").monospacedDigit() }
             TableColumn("模型") { row in Text(ShortFormat.model(row.model)) }
             TableColumn("项目") { row in Text(ShortFormat.project(row.project ?? "")).lineLimit(1) }
-            TableColumn("会话关联") { row in Text(row.sessionID.hasPrefix("未关联会话/") ? "未关联" : "已关联") }
+            TableColumn("会话关联") { row in Text(row.sessionID.hasPrefix(String(localized: "未关联会话/")) ? String(localized: "未关联") : String(localized: "已关联")) }
           }
         } else {
           ContentUnavailableView(
-            "没有待核对的记录", systemImage: "checkmark.circle", description: Text("当前导入范围没有重叠记录。"))
+            String(localized: "没有待核对的记录"), systemImage: "checkmark.circle", description: Text("当前导入范围没有重叠记录。"))
         }
       }.frame(maxWidth: .infinity, minHeight: 185)
       HStack {
-        Text(result.map { "共 \($0.total) 条 · 每页 \($0.size) 条" } ?? "正在查询记录数").font(Theme.small)
+        Text(result.map { String(localized: "共 \($0.total) 条 · 每页 \($0.size) 条") } ?? String(localized: "正在查询记录数")).font(Theme.small)
         Spacer()
         Button("上一页") { page = max(0, (result?.page ?? 0) - 1) }.disabled(
           loading || (result?.page ?? 0) == 0)
         Text(result.map { "\($0.page + 1) / \($0.last + 1)" } ?? "—").font(Theme.mono)
-        Button("下一页") { page = (result?.page ?? 0) + 1 }.disabled(
+        Button(String(localized: "下一页")) { page = (result?.page ?? 0) + 1 }.disabled(
           loading || (result?.page ?? 0) >= (result?.last ?? 0))
       }.controlSize(.small)
       HStack {
         Button("选择官方 CSV…") { chooseCSV() }
-        Text(csv?.lastPathComponent ?? "尚未选择").foregroundStyle(.secondary)
+        Text(csv?.lastPathComponent ?? String(localized: "尚未选择")).foregroundStyle(.secondary)
       }
       HStack {
-        CalendarField("开始", selection: $start)
-        CalendarField("结束（不含）", selection: $end)
+        CalendarField(String(localized: "开始"), selection: $start)
+        CalendarField(String(localized: "结束（不含）"), selection: $end)
       }
       if let message { Text(message).foregroundStyle(.secondary) }
       HStack {
@@ -128,9 +128,9 @@ struct CursorReview: View {
         CursorPreference(file: csv, interval: DateInterval(start: start, end: end)))
       page = 0
       refreshCount += 1
-      message = "已按所选 CSV 和覆盖时间重新核对。"
+      message = String(localized: "已按所选 CSV 和覆盖时间重新核对。")
     } catch {
-      message = "未能采用此导出。请确认选择的是 Cursor 官方用量 CSV、文件仍可读取，且结束时间晚于开始时间，再重试。"
+      message = String(localized: "未能采用此导出。请确认选择的是 Cursor 官方用量 CSV、文件仍可读取，且结束时间晚于开始时间，再重试。")
     }
   }
 }

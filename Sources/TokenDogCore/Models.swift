@@ -221,10 +221,10 @@ public enum ImportError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .noSource: "未找到此来源的数据文件"
-        case .incompatibleFormat: "未识别的数据格式"
-        case .unreadable: "没有权限读取来源或文件不可读"
-        case .sourceChanged: "来源仍在写入，将在下次刷新时重新读取"
+        case .noSource: String(localized: "未找到此来源的数据文件", bundle: .module)
+        case .incompatibleFormat: String(localized: "未识别的数据格式", bundle: .module)
+        case .unreadable: String(localized: "没有权限读取来源或文件不可读", bundle: .module)
+        case .sourceChanged: String(localized: "来源仍在写入，将在下次刷新时重新读取", bundle: .module)
         }
     }
 }

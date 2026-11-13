@@ -65,6 +65,7 @@ struct CalendarEditor: View {
     static var civilCalendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .autoupdatingCurrent
+        calendar.locale = AppLanguage.locale
         return calendar
     }
 
@@ -126,7 +127,7 @@ struct CalendarEditor: View {
             Image(systemName: delta < 0 ? "chevron.left" : "chevron.right")
                 .font(.system(size: 11, weight: .semibold)).frame(width: 24, height: 24)
         }.buttonStyle(.plain).disabled(neighbour(delta).map(allowed) != true)
-            .accessibilityLabel((delta < 0 ? "上一" : "下一") + (page == .days ? "个月" : page == .months ? "年" : "组年份"))
+            .accessibilityLabel((delta < 0 ? String(localized: "上一") : String(localized: "下一")) + (page == .days ? String(localized: "个月") : page == .months ? String(localized: "年") : String(localized: "组年份")))
     }
 
     var body: some View {
@@ -136,7 +137,7 @@ struct CalendarEditor: View {
                     Text("\(String(firstYear))–\(String(firstYear + 11))").font(Theme.heading)
                 } else {
                     Button("\(String(year))年") { page = .years }.buttonStyle(.plain).font(Theme.heading)
-                    Button("\(monthNumber)月") { page = .months }.buttonStyle(.plain).font(Theme.heading)
+                    Button(calendar.standaloneMonthSymbols[monthNumber - 1]) { page = .months }.buttonStyle(.plain).font(Theme.heading)
                 }
                 Spacer()
                 navigate(-1)
@@ -144,8 +145,8 @@ struct CalendarEditor: View {
             }
             if page == .days {
                 LazyVGrid(columns: columns, spacing: 2) {
-                    ForEach(["一", "二", "三", "四", "五", "六", "日"], id: \.self) {
-                        Text($0).font(Theme.small).foregroundStyle(Theme.muted).frame(height: 17)
+                    ForEach(0..<7, id: \.self) { index in
+                        Text(calendar.veryShortStandaloneWeekdaySymbols[(index + 1) % 7]).font(Theme.small).foregroundStyle(Theme.muted).frame(height: 17)
                     }
                     ForEach(Self.grid(for: month, calendar: calendar), id: \.self) { date in
                         let selected = calendar.isDate(date, inSameDayAs: day)
@@ -159,7 +160,7 @@ struct CalendarEditor: View {
                                 }
                                 .contentShape(Rectangle())
                         }.buttonStyle(.plain).disabled(!allowed(date)).opacity(allowed(date) ? 1 : 0.32)
-                            .accessibilityLabel(date.formatted(.dateTime.year().month().day().weekday()))
+                            .accessibilityLabel(date.formatted(.dateTime.locale(AppLanguage.locale).year().month().day().weekday()))
                             .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
@@ -168,7 +169,7 @@ struct CalendarEditor: View {
                     ForEach(0..<12) { index in
                         let isYear = page == .years
                         let target = isYear ? date(firstYear + index, 1) : date(year, index + 1)
-                        Button(isYear ? String(firstYear + index) : "\(index + 1)月") {
+                        Button(isYear ? String(firstYear + index) : calendar.standaloneMonthSymbols[index]) {
                             if let target { month = target; page = isYear ? .months : .days }
                         }.buttonStyle(DashboardButton()).disabled(target.map(allowed) != true)
                     }

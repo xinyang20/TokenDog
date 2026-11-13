@@ -9,27 +9,27 @@ public enum CursorQuotaIssue: String, Error, LocalizedError, Sendable, CaseItera
 
   public var label: String {
     switch self {
-    case .notSignedIn: "Cursor 未登录"
-    case .expired: "Cursor 登录已过期"
-    case .encryptedDesktop: "Cursor 桌面凭据已加密"
-    case .expiredKeychain: "Cursor 钥匙串登录已失效"
-    case .accessDenied: "无法读取 Cursor 登录状态"
-    case .credentialStorage: "无法访问 TokenDog 凭据库"
-    case .network: "Cursor 额度服务暂时无法连接"
-    case .forbidden: "此账户无权读取这项额度"
-    case .rateLimited: "Cursor 额度服务已限流"
-    case .incompatible: "未识别 Cursor 返回的额度字段"
-    case .unavailable: "Cursor 未提供可用的额度字段"
-    case .noPlan: "当前账户无此订阅额度"
+    case .notSignedIn: String(localized: "Cursor 未登录", bundle: .module)
+    case .expired: String(localized: "Cursor 登录已过期", bundle: .module)
+    case .encryptedDesktop: String(localized: "Cursor 桌面凭据已加密", bundle: .module)
+    case .expiredKeychain: String(localized: "Cursor 钥匙串登录已失效", bundle: .module)
+    case .accessDenied: String(localized: "无法读取 Cursor 登录状态", bundle: .module)
+    case .credentialStorage: String(localized: "无法访问 TokenDog 凭据库", bundle: .module)
+    case .network: String(localized: "Cursor 额度服务暂时无法连接", bundle: .module)
+    case .forbidden: String(localized: "此账户无权读取这项额度", bundle: .module)
+    case .rateLimited: String(localized: "Cursor 额度服务已限流", bundle: .module)
+    case .incompatible: String(localized: "未识别 Cursor 返回的额度字段", bundle: .module)
+    case .unavailable: String(localized: "Cursor 未提供可用的额度字段", bundle: .module)
+    case .noPlan: String(localized: "当前账户无此订阅额度", bundle: .module)
     }
   }
   public var guidance: String {
     switch self {
-    case .notSignedIn, .expired: "请打开 Cursor 完成登录，然后重新读取。"
-    case .encryptedDesktop, .expiredKeychain: "在终端运行 cursor-agent login，用要查看额度的 Cursor 账号完成浏览器登录，再点「立即刷新」。"
-    case .accessDenied: "请检查 Cursor 桌面端，或点「立即刷新」授权读取钥匙串。未能确认当前账户。"
-    case .credentialStorage: "请检查本机加密凭据库后重新读取。"
-    case .network, .rateLimited: "请稍后重新读取。"
+    case .notSignedIn, .expired: String(localized: "请打开 Cursor 完成登录，然后重新读取。", bundle: .module)
+    case .encryptedDesktop, .expiredKeychain: String(localized: "在终端运行 cursor-agent login，用要查看额度的 Cursor 账号完成浏览器登录，再点「立即刷新」。", bundle: .module)
+    case .accessDenied: String(localized: "请检查 Cursor 桌面端，或点「立即刷新」授权读取钥匙串。未能确认当前账户。", bundle: .module)
+    case .credentialStorage: String(localized: "请检查本机加密凭据库后重新读取。", bundle: .module)
+    case .network, .rateLimited: String(localized: "请稍后重新读取。", bundle: .module)
     default: "可打开账户页面核对，或手动录入可见额度。"
     }
   }
@@ -61,9 +61,9 @@ enum CursorQuotaEndpoint: String, CaseIterable, Sendable {
 
   var label: String {
     switch self {
-    case .usage: "IDE 当期用量"
-    case .plan: "套餐信息"
-    case .sand: "Grok Bot 额度"
+    case .usage: String(localized: "IDE 当期用量", bundle: .module)
+    case .plan: String(localized: "套餐信息", bundle: .module)
+    case .sand: String(localized: "Grok Bot 额度", bundle: .module)
     }
   }
 

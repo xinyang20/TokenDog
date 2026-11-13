@@ -1,7 +1,14 @@
 import Foundation
 
 public enum MoneyMode: String, CaseIterable, Sendable {
-    case automatic = "默认", usd = "强制美元", cny = "强制人民币"
+    case automatic, usd, cny
+    public var title: String {
+        switch self {
+        case .automatic: String(localized: "默认", bundle: .module)
+        case .usd: String(localized: "强制美元", bundle: .module)
+        case .cny: String(localized: "强制人民币", bundle: .module)
+        }
+    }
 }
 
 public struct MonthlyRate: Codable, Equatable, Sendable {
@@ -52,6 +59,9 @@ public struct DisplayMoney: Sendable {
     public var cny: Double?
     public var notes: [String] = []
     public var converted = false
+    public private(set) var fallbackMonths: Set<String> = []
+    public private(set) var missingRate = false
+    public private(set) var unknownChannel = false
 
     public init(_ buckets: [MoneyBucket], mode: MoneyMode, rates: [MonthlyRate], total: Bool = false) {
         let channels = Set(buckets.map(\.channel))
@@ -64,7 +74,10 @@ public struct DisplayMoney: Sendable {
             case .cny: target = "CNY"
             case .automatic: target = total || channels.count > 1 ? "USD" : bucket.preferred
             }
-            if bucket.preferred == nil { notes.insert("渠道未知") }
+            if bucket.preferred == nil {
+                unknownChannel = true
+                notes.insert(String(localized: "渠道未知", bundle: .module))
+            }
             let rate = sorted.first { $0.month <= bucket.month }
             for (currency, native) in [("USD", bucket.usd), ("CNY", bucket.cny)] {
                 guard let native else { continue }
@@ -75,9 +88,18 @@ public struct DisplayMoney: Sendable {
                         value = target == "CNY" ? native * rate.rate : native / rate.rate
                         display = target
                         converted = true
-                        let prefix = rate.month == bucket.month ? "按 " : "暂用 "
-                        notes.insert(prefix + rate.month + " 汇率 " + rate.rate.formatted(.number.precision(.fractionLength(4))) + " 换算 · 原币 " + currency + " " + native.formatted(.number.precision(.significantDigits(1...10))))
-                    } else { notes.insert("缺少月汇率，请开启汇率读取") }
+                        let value = rate.rate.formatted(.number.precision(.fractionLength(4)))
+                        let original = native.formatted(.number.precision(.significantDigits(1...10)))
+                        if rate.month == bucket.month {
+                            notes.insert(String(localized: "按 \(rate.month) 汇率 \(value) 换算 · 原币 \(currency) \(original)", bundle: .module))
+                        } else {
+                            fallbackMonths.insert(rate.month)
+                            notes.insert(String(localized: "暂用 \(rate.month) 汇率 \(value) 换算 · 原币 \(currency) \(original)", bundle: .module))
+                        }
+                    } else {
+                        missingRate = true
+                        notes.insert(String(localized: "缺少月汇率，请开启汇率读取", bundle: .module))
+                    }
                 }
                 if display == "USD" { usd = (usd ?? 0) + value } else { cny = (cny ?? 0) + value }
             }

@@ -31,8 +31,8 @@ struct MenuBarSettings: View {
                 }
                 Divider()
                 HStack(alignment: .top, spacing: 20) {
-                    slot("第一项", choice: $store.menuConfiguration.first, options: options)
-                    slot("第二项", choice: $store.menuConfiguration.second, options: options)
+                    slot(String(localized: "第一项"), choice: $store.menuConfiguration.first, options: options)
+                    slot(String(localized: "第二项"), choice: $store.menuConfiguration.second, options: options)
                 }
                 Divider()
                 HStack {
@@ -85,7 +85,7 @@ private struct MenuMetricSettings: View {
     let options: [MenuQuotaOption]
 
     var body: some View {
-        LabeledContent("指标") {
+        LabeledContent(String(localized: "指标")) {
             Menu {
                 Button("无") { choice = nil }
                 Divider()
@@ -124,19 +124,19 @@ private struct MenuMetricSettings: View {
 
     private var title: String {
         switch choice {
-        case .tokens: return "Token 用量"
-        case .dollars: return "API 等价值"
-        case .speed: return "输出速度"
-        case .percent(let id): return quotaTitle("额度百分比", id)
-        case .reset(let id): return quotaTitle("重置倒计时", id)
-        case .balance(let id): return quotaTitle("余额", id)
-        case nil: return "无"
+        case .tokens: return String(localized: "Token 用量")
+        case .dollars: return String(localized: "API 等价值")
+        case .speed: return String(localized: "输出速度")
+        case .percent(let id): return quotaTitle(String(localized: "额度百分比"), id)
+        case .reset(let id): return quotaTitle(String(localized: "重置倒计时"), id)
+        case .balance(let id): return quotaTitle(String(localized: "余额"), id)
+        case nil: return String(localized: "无")
         }
     }
 
     private func quotaTitle(_ metric: String, _ id: MenuQuotaID) -> String {
         let option = options.first { $0.id == id }
-        return metric + " · " + (option?.title ?? "\(id.tool?.label ?? id.provider)（暂不可用）")
+        return metric + " · " + (option?.title ?? String(localized: "\(id.tool?.label ?? id.provider)（暂不可用）"))
     }
 
     private func quotaMenu(_ title: String, field: KeyPath<MenuQuotaOption, String?>,

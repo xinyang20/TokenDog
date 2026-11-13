@@ -17,9 +17,9 @@ struct DashboardView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Theme.spacing) {
                 HStack(alignment: .center) {
-                    PageHeading(title: "用量总览", subtitle: "按所选时段归集的 token 与 API 等价值")
+                    PageHeading(title: String(localized: "用量总览"), subtitle: String(localized: "按所选时段归集的 token 与 API 等价值"))
                     Spacer()
-                    Label(store.filter.preset.rawValue, systemImage: "calendar")
+                    Label(store.filter.preset.title, systemImage: "calendar")
                         .font(Theme.label).foregroundStyle(Theme.muted)
                 }
                 FilterChips(store: store)
@@ -32,10 +32,10 @@ struct DashboardView: View {
                     Card {
                         VStack(alignment: .leading, spacing: 13) {
                             HStack {
-                                SectionHeading(title: "用量墙", detail: "过去 365 天 · \(query.daily.count.formatted()) 天有用量记录")
+                                SectionHeading(title: String(localized: "用量墙"), detail: String(localized: "过去 365 天 · \(query.daily.count.formatted(.number.locale(AppLanguage.locale))) 天有用量记录"))
                                 Spacer()
                                 SegmentStrip(options: [false,true], value: $threeD) { $0 ? "3D" : "2D" }
-                                SegmentStrip(options: [false, true], value: $dollars) { $0 ? (MoneyDisplay.shared.usesYuan ? "人民币" : "美元") : "Token" }
+                                SegmentStrip(options: [false, true], value: $dollars) { $0 ? (MoneyDisplay.shared.usesYuan ? String(localized: "人民币") : String(localized: "美元")) : "Token" }
                             }
                             ActivityWall(
                                 data: query.daily, dollars: dollars, threeD: threeD, service: store.queryService,
@@ -55,24 +55,24 @@ struct DashboardView: View {
                         columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 2), spacing: 12
                     ) {
                         DistributionCard(
-                            title: "项目分布", groups: data.projects, dimension: .project, total: data.totals.tokens
+                            title: String(localized: "项目分布"), groups: data.projects, dimension: .project, total: data.totals.tokens
                         ) { row in
                             store.openSessions(from: .dashboard, group: .project, project: row.key)
                         }
                         DistributionCard(
-                            title: "模型分布", groups: data.models, dimension: .model, total: data.totals.tokens
+                            title: String(localized: "模型分布"), groups: data.models, dimension: .model, total: data.totals.tokens
                         ) { row in
                             store.filter.model = row.key
                             store.page = .models
                         }
                         DistributionCard(
-                            title: "工具占比", groups: data.sources, dimension: .source, total: data.totals.tokens
+                            title: String(localized: "工具占比"), groups: data.sources, dimension: .source, total: data.totals.tokens
                         ) { row in
                             store.filter.source = SourceKind(rawValue: row.key)
                         }
                         Card {
                             VStack(alignment: .leading, spacing: 14) {
-                                SectionHeading(title: "Token 构成", detail: "缓存命中率仅基于已知输入")
+                                SectionHeading(title: String(localized: "Token 构成"), detail: String(localized: "缓存命中率仅基于已知输入"))
                                 Text(data.totals.cacheHitRate).font(Theme.bigNumber).foregroundStyle(Theme.ink)
                                 TokenComposition(totals: data.totals, showLegend: true)
                             }
@@ -81,7 +81,7 @@ struct DashboardView: View {
                     Card {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
-                                SectionHeading(title: "最近会话")
+                                SectionHeading(title: String(localized: "最近会话"))
                                 Spacer()
                                 Button("查看全部") { store.openSessions(from: .dashboard, group: .time) }.buttonStyle(.link)
                             }
@@ -108,8 +108,8 @@ struct TokenComposition: View {
     var showLegend: Bool
     private var parts: [(String, Int, Color)] {
         [
-            ("输入", totals.input, Theme.colors[0]), ("输出", totals.output, Theme.colors[3]),
-            ("缓存读取", totals.cacheRead, Theme.colors[1]), ("缓存写入", totals.cacheWrite, Theme.colors[4]),
+            (String(localized: "输入"), totals.input, Theme.colors[0]), (String(localized: "输出"), totals.output, Theme.colors[3]),
+            (String(localized: "缓存读取"), totals.cacheRead, Theme.colors[1]), (String(localized: "缓存写入"), totals.cacheWrite, Theme.colors[4]),
         ]
     }
     var body: some View {
@@ -129,8 +129,8 @@ struct TokenComposition: View {
                         Circle().fill(parts[i].2).frame(width: 7, height: 7)
                         Text(parts[i].0)
                         Spacer()
-                        Text(ShortFormat.tokens(parts[i].1)).help(parts[i].1.formatted())
-                        Text(sum > 0 ? (Double(parts[i].1) / sum).formatted(.percent.precision(.fractionLength(0...1))) : "—")
+                        Text(ShortFormat.tokens(parts[i].1)).help(parts[i].1.formatted(.number.locale(AppLanguage.locale)))
+                        Text(sum > 0 ? (Double(parts[i].1) / sum).formatted(.percent.locale(AppLanguage.locale).precision(.fractionLength(0...1))) : "—")
                             .monospacedDigit().frame(minWidth: 48, alignment: .trailing)
                             .help("占四个已知分项合计的比例")
                     }
@@ -160,7 +160,7 @@ private struct DistributionCard: View {
                             HStack {
                                 Text(titleForGroup(group)).lineLimit(1)
                                 Spacer()
-                                Text(ratio.formatted(.percent.precision(.fractionLength(0...1)))).foregroundStyle(
+                                Text(ratio.formatted(.percent.locale(AppLanguage.locale).precision(.fractionLength(0...1)))).foregroundStyle(
                                     Theme.muted)
                             }.font(Theme.label)
                             GeometryReader { box in
@@ -169,7 +169,7 @@ private struct DistributionCard: View {
                                 }
                             }.frame(height: 4)
                         }.contentShape(Rectangle())
-                    }.buttonStyle(.plain).help(group.totals.tokens.formatted() + " token")
+                    }.buttonStyle(.plain).help(group.totals.tokens.formatted(.number.locale(AppLanguage.locale)) + " token")
                 }
             }.frame(maxHeight: .infinity, alignment: .top)
         }
@@ -178,7 +178,7 @@ private struct DistributionCard: View {
         switch dimension {
         case .source: SourceKind(rawValue: row.key)?.label ?? row.displayName
         case .project: ShortFormat.project(row.displayName)
-        case .model: ShortFormat.model(row.displayName)
+        case .model: ShortFormat.model(row.key)
         case .provider: row.displayName
         }
     }
@@ -195,10 +195,10 @@ struct UsageSummaryBanner: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Label("总 Token", systemImage: "waveform.path.ecg").font(Theme.label.weight(.semibold)).foregroundStyle(Theme.heroAccent)
                     Button { showsExactTokens.toggle() } label: {
-                        Text(showsExactTokens && data.totals.known > 0 ? data.totals.tokens.formatted() : data.totals.tokenText)
+                        Text(showsExactTokens && data.totals.known > 0 ? data.totals.tokens.formatted(.number.locale(AppLanguage.locale)) : data.totals.tokenText)
                             .font(.system(size: 43, weight: .bold, design: .rounded))
                             .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5).foregroundStyle(Theme.onHero)
-                    }.buttonStyle(.plain).help(showsExactTokens ? "切回自动单位" : "查看完整 Token 数")
+                    }.buttonStyle(.plain).help(showsExactTokens ? String(localized: "切回自动单位") : String(localized: "查看完整 Token 数"))
                 }
                 Spacer(minLength: 8)
                 if data.series.contains(where: { $0.totals.known > 0 }) {
@@ -206,31 +206,31 @@ struct UsageSummaryBanner: View {
                         Chart(data.series.indices, id: \.self) { index in
                             let p = data.series[index]
                             if p.totals.known > 0 {
-                                LineMark(x: .value("时间", p.date), y: .value("Token", p.totals.tokens))
+                                LineMark(x: .value(String(localized: "时间"), p.date), y: .value("Token", p.totals.tokens))
                                     .interpolationMethod(.monotone)
                                     .foregroundStyle(Theme.heroAccent).lineStyle(.init(lineWidth: 2))
                             }
                         }.chartXAxis(.hidden).chartYAxis(.hidden).frame(maxWidth: 230).frame(height: 42)
-                        Text("\(data.totals.events.formatted()) 条用量记录").font(Theme.small).foregroundStyle(Theme.onHero.opacity(0.82))
+                        Text("\(data.totals.events.formatted(.number.locale(AppLanguage.locale))) 条用量记录").font(Theme.small).foregroundStyle(Theme.onHero.opacity(0.82))
                     }
                 }
             }
             Rectangle().fill(Theme.onHero.opacity(0.17)).frame(height: 1)
             HStack(spacing: 14) {
-                fact("API 等价值", data.totals.totalCostText(compact: true), detail: "已定价覆盖 " + data.totals.coverage,
+                fact(String(localized: "API 等价值"), data.totals.totalCostText(compact: true), detail: String(localized: "已定价覆盖 \(data.totals.coverage)"),
                      help: data.totals.totalMoney.notes.joined(separator: " · "))
-                fact("会话", ShortFormat.tokens(data.sessionCount), detail: "\(data.projectCount.formatted()) 个活跃项目", help: data.sessionCount.formatted())
+                fact(String(localized: "会话"), ShortFormat.tokens(data.sessionCount), detail: String(localized: "\(data.projectCount.formatted(.number.locale(AppLanguage.locale))) 个活跃项目"), help: data.sessionCount.formatted(.number.locale(AppLanguage.locale)))
                 Button { showsSpeed.toggle() } label: {
-                    fact("输出速度中位数 ›", ShortFormat.speed(data.medianSpeed), detail: "首 token " + ShortFormat.latency(data.medianFirstTokenMS))
+                    fact(String(localized: "输出速度中位数 ›"), ShortFormat.speed(data.medianSpeed), detail: String(localized: "首 token \(ShortFormat.latency(data.medianFirstTokenMS))"))
                 }.buttonStyle(.plain)
                     .accessibilityIdentifier("dashboard.speed")
                     .help("查看所选时段的加权速度、TPM 和计时覆盖")
                     .popover(isPresented: $showsSpeed) {
                         VStack(alignment: .leading, spacing: 10) {
-                            SectionHeading(title: "所选时段速度", detail: "按当前日期、工具、项目、模型与渠道筛选")
-                            speedMetric("加权输出速度", value: ShortFormat.speed(data.totals.speed))
-                            speedMetric("总消耗 · 按请求时长", value: data.totals.tpm.map { $0.formatted(.number.precision(.fractionLength(0))) + " TPM" } ?? "—")
-                            speedMetric("首 token 中位数", value: ShortFormat.latency(data.medianFirstTokenMS))
+                            SectionHeading(title: String(localized: "所选时段速度"), detail: String(localized: "按当前日期、工具、项目、模型与渠道筛选"))
+                            speedMetric(String(localized: "加权输出速度"), value: ShortFormat.speed(data.totals.speed))
+                            speedMetric(String(localized: "总消耗 · 按请求时长"), value: data.totals.tpm.map { $0.formatted(.number.locale(AppLanguage.locale).precision(.fractionLength(0))) + " TPM" } ?? "—")
+                            speedMetric(String(localized: "首 token 中位数"), value: ShortFormat.latency(data.medianFirstTokenMS))
                             Text("可计算输出速度的记录 \(data.totals.speedSamples) / \(data.totals.events)")
                                 .font(Theme.small).foregroundStyle(Theme.muted)
                         }.padding(Theme.padding).frame(minWidth: 315).background(Theme.surface)

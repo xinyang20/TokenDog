@@ -13,6 +13,7 @@ struct FilterDropdown: View {
     }
 
     let title: String
+    let labelWidth: CGFloat
     let value: String
     let all: String
     let selected: String?
@@ -26,7 +27,8 @@ struct FilterDropdown: View {
     var body: some View {
         HStack(spacing: 8) {
             Text(title).font(Theme.label).foregroundStyle(Theme.muted)
-                .frame(width: 52, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: labelWidth, alignment: .leading)
             Button { open.toggle() } label: {
                 HStack(spacing: 8) {
                     Text(value).lineLimit(nil).multilineTextAlignment(.leading)

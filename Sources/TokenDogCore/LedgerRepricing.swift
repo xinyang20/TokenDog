@@ -85,7 +85,9 @@ extension UsageLedger {
             for model in matching.intersection(models) {
                 var predicates = ["f.model_key=?", "h.model_key=?"]
                 var params: [SQLiteValue] = [.text(model), .text(model)]
-                if scoped {
+                // An explicit model ID such as "route/sample" can itself match a
+                // tariff. The provider is needed when matching its bare alias.
+                if scoped && (model != change.key || ["cursor", "devin", "opencode-go"].contains(components[0])) {
                     predicates.append("f.provider=? COLLATE NOCASE")
                     params.append(.text(components[0]))
                 }

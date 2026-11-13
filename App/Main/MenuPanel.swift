@@ -77,7 +77,7 @@ struct StatusPanel: View {
 
         Spacer(minLength: 2)
         if let updated = store.query.compact.updated {
-          Text("更新于 \(updated.formatted(date: .omitted, time: .shortened))")
+          Text("更新于 \(updated.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: AppLanguage.locale)))")
             .font(Theme.small).foregroundStyle(Theme.muted).lineLimit(1)
         }
         Button {

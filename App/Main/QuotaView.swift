@@ -38,7 +38,7 @@ extension QuotaCenter {
             return codexWindows.map { window in
                 let percent = window.currentPercent(at: now)
                 return QuotaDisplayLine(id: "\(window.limitID)/\(window.slot)", label: window.displayName,
-                    usedPercent: percent, value: window.hasReset(at: now) ? "已重置，等待新数据" : percent.map(Self.percentText) ?? "未知",
+                    usedPercent: percent, value: window.hasReset(at: now) ? String(localized: "已重置，等待新数据") : percent.map(Self.percentText) ?? String(localized: "未知"),
                     reset: window.resetsAt, observedAt: window.observedAt, reading: forMenu ? .codex(window) : nil,
                     forecastSample: scope.flatMap { SubscriptionWindowSample.codex(window, scope: $0) })
             }
@@ -52,7 +52,7 @@ extension QuotaCenter {
             let index = occurrences[series, default: 0]
             occurrences[series] = index + 1
             return QuotaDisplayLine(id: "\(series)/\(index)", label: item.label, usedPercent: item.unit == "%" ? item.value : nil,
-                value: item.unit == "%" ? Self.percentText(item.value) : "\(item.value.formatted(.number.precision(.fractionLength(2)))) \(item.unit)",
+                value: item.unit == "%" ? Self.percentText(item.value) : "\(item.value.formatted(.number.locale(AppLanguage.locale).precision(.fractionLength(2)))) \(item.unit)",
                 reset: item.reset, observedAt: snap.observedAt, reading: forMenu ? .metric(item) : nil,
                 forecastSample: windowRows.first { item.unit == "%" && $0.label == item.label && $0.resetsAt == item.reset && $0.percentUsed == item.value })
         }
@@ -60,18 +60,18 @@ extension QuotaCenter {
         let matches = Self.matchingMetrics(in: snap, windows: samples, allowMissingReset: forMenu)
         for (sampleIndex, sample) in samples.enumerated() {
             let metric: (String, SubscriptionAmount)?
-            if let cap = sample.resolvedCap, !cap.isDerived { metric = ("上限", cap) }
-            else if let used = sample.resolvedUsed, !used.isDerived { metric = ("已用", used) }
-            else if let left = sample.resolvedRemaining, !left.isDerived { metric = ("剩余", left) }
+            if let cap = sample.resolvedCap, !cap.isDerived { metric = (String(localized: "上限"), cap) }
+            else if let used = sample.resolvedUsed, !used.isDerived { metric = (String(localized: "已用"), used) }
+            else if let left = sample.resolvedRemaining, !left.isDerived { metric = (String(localized: "剩余"), left) }
             else { metric = nil }
-            let quantity = metric.map { $0.0 + " " + $0.1.value.formatted() + " " + $0.1.unit }
+            let quantity = metric.map { $0.0 + " " + $0.1.value.formatted(.number.locale(AppLanguage.locale)) + " " + $0.1.unit }
             let match = matches[sampleIndex]
             let matched = match.map { lines[$0] }
             let reset = forMenu ? sample.resetsAt ?? matched?.reset : sample.resetsAt
             let percent = forMenu ? sample.percentUsed.map(Self.percentText) : matched?.value
             guard sample.plan == .factory || percent != nil || quantity != nil || (forMenu && reset != nil) else { continue }
             let parts = [percent, quantity].compactMap { $0 }
-            let value = parts.isEmpty ? "未知" : parts.joined(separator: " · ")
+            let value = parts.isEmpty ? String(localized: "未知") : parts.joined(separator: " · ")
             let line = QuotaDisplayLine(id: "\(sample.plan.rawValue)/\(sample.pool.rawValue)/\(sample.windowKey)", label: sample.label,
                 usedPercent: sample.percentUsed, value: value, reset: reset, observedAt: sample.observedAt,
                 reading: forMenu ? .window(sample) : nil,
@@ -85,7 +85,7 @@ extension QuotaCenter {
             guard let reset = line.reset, reset <= now else { return line }
             var expired = line
             expired.usedPercent = nil
-            expired.value = "已重置，等待新数据"
+            expired.value = String(localized: "已重置，等待新数据")
             return expired
         }
     }
@@ -119,7 +119,7 @@ extension QuotaCenter {
     }
 
     static func percentText(_ value: Double) -> String {
-        NumberDisplay.shared.quotaPercent(value).formatted(.number.precision(.fractionLength(0...2))) + "%"
+        NumberDisplay.shared.quotaPercent(value).formatted(.number.locale(AppLanguage.locale).precision(.fractionLength(0...2))) + "%"
     }
     func visibleLines(for key: String, now: Date = .now) -> [QuotaDisplayLine] {
         guard isVisible(key) else { return [] }
@@ -160,7 +160,7 @@ extension QuotaCenter {
     }
 
     func favoriteLine(_ line: QuotaDisplayLine, key: String, scope: String?, retained: Bool) -> QuotaDisplayLine {
-        let name = (QuotaProvider(rawValue: key)?.label ?? key.capitalized) + " · " + line.label
+        let name = (QuotaProvider(rawValue: key)?.label ?? key.capitalized) + " · " + QuotaLabel.display(line.label)
         var favorite = line
         if let scope {
             favorite.menuReadingSource = menuReadingSource(for: line, provider: key)
@@ -172,18 +172,18 @@ extension QuotaCenter {
                 }
             }
         }
-        favorite.label = retained ? name + " · 保留旧值" : name
+        favorite.label = retained ? String(localized: "\(name) · 保留旧值") : name
         favorite.retained = retained
         return favorite
     }
 
     private func menuReadingSource(for line: QuotaDisplayLine, provider key: String) -> String? {
-        if demoState == .ready { return "演示数据" }
+        if demoState == .ready { return String(localized: "演示数据") }
         if case .window(let window) = line.reading, window.origin != .provider {
             return window.origin.label
         }
         if let source = currentSource(key) { return source }
-        return QuotaProvider(rawValue: key).map { $0.label + " 官方接口" }
+        return QuotaProvider(rawValue: key).map { String(localized: "\($0.label) 官方接口") }
     }
 
     func displayedIssue(_ key: String) -> QuotaProblem? {
@@ -205,20 +205,20 @@ struct MeterLine: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack { Text(item.label); Spacer(); Text(item.value).monospacedDigit().fontWeight(.semibold) }.font(Theme.label)
+            HStack { Text(QuotaLabel.display(item.label)); Spacer(); Text(item.value).monospacedDigit().fontWeight(.semibold) }.font(Theme.label)
             if let used = item.usedPercent ?? item.forecastSample?.forecastPercent {
                 ForecastBar(percent: used, color: level, forecast: center.forecast(item, now: now, retained: retained))
             }
             if let reset = item.reset {
                 Text(QuotaClock.resetDescription(reset, now: now))
-                    .font(Theme.small).foregroundStyle(.secondary).help(reset.formatted())
+                    .font(Theme.small).foregroundStyle(.secondary).help(reset.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: AppLanguage.locale)))
             } else if item.usedPercent != nil {
                 Text("重置时间未知").font(Theme.small).foregroundStyle(.secondary)
             }
             ForecastSummary(line: item, center: center, now: now, retained: retained)
             if showsObservation {
-                Text("本窗口读取于 " + QuotaClock.time(item.observedAt))
-                    .font(Theme.small).foregroundStyle(.secondary).help(item.observedAt.formatted())
+                Text(String(localized: "本窗口读取于 \(QuotaClock.time(item.observedAt))"))
+                    .font(Theme.small).foregroundStyle(.secondary).help(item.observedAt.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: AppLanguage.locale)))
             }
         }
     }
@@ -233,23 +233,23 @@ struct QuotaCardPresentation {
     init(key: String, lines: [QuotaDisplayLine], snapshot: QuotaSnapshot?, refreshing: Bool,
          failed: QuotaProblem?, connected: Bool, configured: Bool, minutes: Int, now: Date, origin: String? = nil, notices: [String] = []) {
         stale = failed != nil && (!lines.isEmpty || snapshot != nil)
-        let incomplete = lines.contains { $0.value == "未知" }
-        partial = notices.isEmpty ? (incomplete ? "本次观测中有未提供的计量字段。" : nil) : notices.joined(separator: " · ")
+        let incomplete = lines.contains { $0.value == String(localized: "未知") }
+        partial = notices.isEmpty ? (incomplete ? String(localized: "本次观测中有未提供的计量字段。") : nil) : notices.joined(separator: " · ")
 
-        if refreshing { label = "正在刷新"; guidance = nil }
-        else if let failed { label = stale ? "保留的旧值" : failed.label; guidance = stale ? failed.label + "。" + failed.action : failed.action }
-        else if let provider = QuotaProvider(rawValue:key), !connected, !(key == "factory" && origin == "手动记录") {
-            label = configured ? "读取已停用" : "未连接"
-            guidance = configured ? "可在管理连接中重新启用读取。" : "连接\(provider.label)后可读取账户额度。"
+        if refreshing { label = String(localized: "正在刷新"); guidance = nil }
+        else if let failed { label = stale ? String(localized: "保留的旧值") : failed.label; guidance = stale ? failed.label + "。" + failed.action : failed.action }
+        else if let provider = QuotaProvider(rawValue:key), !connected, !(key == "factory" && origin == String(localized: "手动记录")) {
+            label = configured ? String(localized: "读取已停用") : String(localized: "未连接")
+            guidance = configured ? String(localized: "可在管理连接中重新启用读取。") : String(localized: "连接\(provider.label)后可读取账户额度。")
         } else if snapshot?.available == false {
-            label = "账户不可用"; guidance = "服务商报告账户当前不可用。请在官方账务页面核对余额与账户状态。"
+            label = String(localized: "账户不可用"); guidance = String(localized: "服务商报告账户当前不可用。请在官方账务页面核对余额与账户状态。")
         } else if lines.isEmpty {
-            label = snapshot != nil || origin != nil ? "暂无额度窗口" : "等待观测"
-            guidance = snapshot == nil && origin == nil ? "请检查数据来源，或点击立即刷新。" : nil
+            label = snapshot != nil || origin != nil ? String(localized: "暂无额度窗口") : String(localized: "等待观测")
+            guidance = snapshot == nil && origin == nil ? String(localized: "请检查数据来源，或点击立即刷新。") : nil
         } else if lines.allSatisfy({ ($0.reset ?? .distantFuture) <= now }) {
-            label = "已重置"; guidance = "正在等待下一次观测。"
-        } else if partial != nil { label = "部分可用"; guidance = nil }
-        else { label = origin ?? "正常"; guidance = nil }
+            label = String(localized: "已重置"); guidance = String(localized: "正在等待下一次观测。")
+        } else if partial != nil { label = String(localized: "部分可用"); guidance = nil }
+        else { label = origin ?? String(localized: "正常"); guidance = nil }
     }
 }
 
@@ -284,12 +284,12 @@ struct QuotaView: View {
                 VStack(alignment: .leading) {
                     HStack {
                         Button("返回额度") { showsWindows = false }.buttonStyle(DashboardButton())
-                        Text((planForWindow(windowKey)?.windowTitle ?? "") + " · 订阅窗口").font(Theme.title)
+                        Text(String(localized: "\((planForWindow(windowKey)?.windowTitle ?? "")) · 订阅窗口")).font(Theme.title)
                         Spacer()
                         if ["cursor", "factory"].contains(windowKey) {
                             Button("录入窗口") { if windowKey == "factory" { factoryEntry = true } else { cursor = true } }
                         }
-                        Button("重新读取账本") { reload += 1 }
+                        Button(String(localized: "重新读取账本")) { reload += 1 }
                     }
                     if let error = center.historyError ?? historyReadError { Text(error).foregroundStyle(Theme.warning) }
                     windows(windowKey, detail: true)
@@ -338,12 +338,12 @@ struct QuotaView: View {
     private var overview: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.spacing) {
-                HStack { PageHeading(title: "额度", subtitle: "按账户的服务窗口查看\(NumberDisplay.shared.quotaLabel)、余额和下次重置时间。"); Spacer()
+                HStack { PageHeading(title: String(localized: "额度"), subtitle: String(localized: "按账户的服务窗口查看\(NumberDisplay.shared.quotaLabel)、余额和下次重置时间。")); Spacer()
                     Button { showsVisibility = true } label: { Label("管理显示", systemImage: "slider.horizontal.3") }
                     Button { center.refreshAll() } label: { Label("立即刷新", systemImage: "arrow.clockwise") }.disabled(center.enabled.isEmpty && center.desktopEnabled.isEmpty)
                 }
                 if let next = center.nextRefreshAt, !center.enabled.isEmpty || !center.desktopEnabled.isEmpty {
-                    Text([center.lastRefreshAttempt.map { "上次发起刷新 " + QuotaClock.time($0) }, "下次自动刷新 " + QuotaClock.time(next)].compactMap { $0 }.joined(separator: " · ")).font(Theme.small).foregroundStyle(Theme.muted)
+                    Text([center.lastRefreshAttempt.map { String(localized: "上次发起刷新 \(QuotaClock.time($0))") }, String(localized: "下次自动刷新 \(QuotaClock.time(next))")].compactMap { $0 }.joined(separator: " · ")).font(Theme.small).foregroundStyle(Theme.muted)
                 }
                 if center.demoState == .loading {
                     ProgressView("正在读取额度快照…")
@@ -353,7 +353,7 @@ struct QuotaView: View {
                     } actions: { Button("打开设置") { openSettings() } }
                 } else {
                     if center.snapshots.isEmpty && center.liveCodex == nil && center.localCodex == nil && center.cursorReading == nil {
-                        SectionHeading(title: "还没有额度快照", detail: "可立即读取已登录的 Codex 和 Cursor，或连接下方的服务。")
+                        SectionHeading(title: String(localized: "还没有额度快照"), detail: String(localized: "可立即读取已登录的 Codex 和 Cursor，或连接下方的服务。"))
                     }
                     TimelineView(.periodic(from: .now, by: 60)) { timeline in
                         let providers = center.cardOrder.filter { center.isVisible($0) }
@@ -382,13 +382,13 @@ struct QuotaView: View {
                             DisclosureGroup(isExpanded: $showsDisconnected) {
                                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), alignment: .leading)], alignment: .leading) {
                                     ForEach(disconnected) { provider in
-                                        Button("连接" + provider.label) { connect = provider }
+                                        Button(String(localized: "连接\(provider.label)")) { connect = provider }
                                             .buttonStyle(DashboardButton())
                                     }
                                     if disconnected.contains(.factory) { Button("手动记录 Factory") { factoryEntry = true } }
                                 }.padding(.top, 8)
                             } label: {
-                                Text("未连接 · " + disconnected.map(\.label).joined(separator: "、"))
+                                Text(String(localized: "未连接 · \(disconnected.map(\.label).joined(separator: "、"))"))
                                     .font(Theme.label).foregroundStyle(Theme.muted)
                             }.tint(Theme.accent)
                         }
@@ -438,7 +438,7 @@ struct QuotaView: View {
         let manual = key == "cursor" && center.showsManualCursor
         let issue = center.displayedIssue(key)
         let presentation = QuotaCardPresentation(key:key,lines:lines,snapshot:center.displayedSnapshot(key),
-            refreshing:center.desktopRefreshing.contains(key) || (provider.map { center.status[$0] == "正在刷新" } ?? false), failed:issue,
+            refreshing:center.desktopRefreshing.contains(key) || (provider.map { center.status[$0] == String(localized: "正在刷新") } ?? false), failed:issue,
             connected:provider.map(center.enabled.contains) ?? false, configured:provider.map(center.hasStoredConfiguration) ?? false,
             minutes:center.minutes, now:now, origin:center.currentSource(key), notices:key == "cursor" && !manual ? (center.cursorReading?.notices ?? []) : [])
         return Card {
@@ -447,13 +447,13 @@ struct QuotaView: View {
                     ProviderTile(key: key)
                     Text(provider?.label ?? (key == "cursor" ? "Cursor" : "Codex")).font(Theme.heading); Spacer()
                     Text(presentation.label).font(Theme.small)
-                        .foregroundStyle(issue != nil ? Theme.danger : presentation.label == "正常" ? Theme.good : Theme.muted)
+                        .foregroundStyle(issue != nil ? Theme.danger : presentation.label == String(localized: "正常") ? Theme.good : Theme.muted)
                         .padding(.horizontal, 7).padding(.vertical, 3).background(Theme.layer, in: Capsule())
                 }
                 if let help = presentation.guidance { Text(help).font(Theme.small).foregroundStyle(Theme.muted) }
-                if let plan = center.displayedSnapshot(key)?.plan { Text(plan).font(Theme.label).foregroundStyle(Theme.muted) }
+                if let plan = center.displayedSnapshot(key)?.plan { Text(LocalizedStringKey(plan)).font(Theme.label).foregroundStyle(Theme.muted) }
                 if key == "cursor", center.snapshots[key] != nil, center.desktopEnabled.contains(key), center.demoState == nil {
-                    Button(center.showsManualCursor ? "查看官方读数" : "查看独立的手动快照") { center.showsManualCursor.toggle() }
+                    Button(center.showsManualCursor ? String(localized: "查看官方读数") : String(localized: "查看独立的手动快照")) { center.showsManualCursor.toggle() }
                         .buttonStyle(DashboardButton())
                 }
                 let visible = lines.filter { center.isVisible(key, line: $0.id) }
@@ -466,13 +466,13 @@ struct QuotaView: View {
                 if key != "deepSeek" { windows(key, detail: false) }
                 if let observed {
                     let source = center.currentSource(key) ?? provider?.label
-                    Text([source, "最近读取 " + QuotaClock.time(observed)].compactMap { $0 }.joined(separator: " · "))
-                        .font(Theme.small).foregroundStyle(Theme.muted).help(observed.formatted())
+                    Text([source, String(localized: "最近读取 \(QuotaClock.time(observed))")].compactMap { $0 }.joined(separator: " · "))
+                        .font(Theme.small).foregroundStyle(Theme.muted).help(observed.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: AppLanguage.locale)))
                 }
                 HStack {
                     let hasWindows = center.menuQuotaScope(for: key).map { !center.visibleWindowSamples(for: key, scope: $0).isEmpty } ?? false
                     if key != "cursor" || !hasWindows {
-                        Button(key == "cursor" ? "录入快照" : key == "codex" ? "数据来源" : provider.map(center.hasStoredConfiguration) == true ? "管理连接" : "连接") {
+                        Button(key == "cursor" ? String(localized: "录入快照") : key == "codex" ? String(localized: "数据来源") : provider.map(center.hasStoredConfiguration) == true ? String(localized: "管理连接") : String(localized: "连接")) {
                             if key == "cursor" { cursor = true }
                             else if let provider { connect = provider }
                             else { openSettings() }
@@ -482,7 +482,7 @@ struct QuotaView: View {
                     if key == "factory" {
                         if !hasWindows { Button("手动记录") { factoryEntry = true }.buttonStyle(DashboardButton()) }
                         if center.snapshots["factory.manual"] != nil && center.snapshots["factory"] != nil {
-                            Button(center.displaysManualFactory ? "查看 API" : "查看手动") { center.selectManualFactory(!center.displaysManualFactory) }
+                            Button(center.displaysManualFactory ? String(localized: "查看 API") : String(localized: "查看手动")) { center.selectManualFactory(!center.displaysManualFactory) }
                         }
                     } else {
                         Button("额度换算") { calculator = key }.buttonStyle(DashboardButton())
@@ -541,7 +541,7 @@ private struct CursorQuotaForm: View {
             }.pickerStyle(.segmented)
             Toggle("录入另一账户，开启独立历史", isOn: $newAccount).font(Theme.small)
             Text("从 Usage / Spending 复制数字；百分比填写已用比例，未知项留空。").foregroundStyle(.secondary)
-            CalendarField("页面观测时间", selection: $observed, latest: .now)
+            CalendarField(String(localized: "页面观测时间"), selection: $observed, latest: .now)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     Toggle("展开绝对上限和窗口起始时间字段", isOn: $showBounds).font(Theme.label)
@@ -550,7 +550,7 @@ private struct CursorQuotaForm: View {
             }.frame(maxHeight: 385)
             if let preview {
                 Divider()
-                Text(([preview.plan ?? "Cursor"] + preview.metrics.map { "\($0.label) \($0.value.formatted()) \($0.unit)" })
+                Text(([QuotaLabel.display(preview.plan ?? "Cursor")] + preview.metrics.map { "\(QuotaLabel.display($0.label)) \($0.value.formatted(.number.locale(AppLanguage.locale))) \($0.unit)" })
                     .joined(separator: " · ")).font(Theme.small)
                 ForEach(previewWindows, id: \.windowKey) { sample in
                     Text(CursorWindowDraft.summary(sample)).font(Theme.small)
@@ -560,7 +560,7 @@ private struct CursorQuotaForm: View {
             HStack {
                 Button("取消") { dismiss() }; Spacer()
                 Button("预览") { inspect() }
-                Button(saving ? "正在保存…" : "确认保存", action: save).disabled(preview == nil)
+                Button(saving ? String(localized: "正在保存…") : String(localized: "确认保存"), action: save).disabled(preview == nil)
             }
         }.frame(width: 625).padding(24).textFieldStyle(.roundedBorder)
         .disabled(saving).interactiveDismissDisabled(saving)
@@ -575,14 +575,14 @@ private struct CursorQuotaForm: View {
         GroupBox {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text(label).font(Theme.label.weight(.semibold))
+                    Text(QuotaLabel.display(label)).font(Theme.label.weight(.semibold))
                     Spacer()
-                    TextField(unit == "%" ? "已用 %" : unit, text: binding(label)).frame(width: 110)
+                    TextField(unit == "%" ? String(localized: "已用 %") : unit, text: binding(label)).frame(width: 110)
                 }
                 if unit == "%" {
-                    dateField("重置时间", for: label, dates: $resets)
+                    dateField(String(localized: "重置时间"), for: label, dates: $resets)
                     if showBounds {
-                        dateField("起始时间", for: label, dates: $starts)
+                        dateField(String(localized: "起始时间"), for: label, dates: $starts)
                         HStack {
                             Text("绝对上限").font(Theme.small)
                             TextField("页面数值", text: Binding(get: { limits[label] ?? "" }, set: { limits[label] = $0 })).frame(width: 110)
@@ -626,7 +626,7 @@ private struct CursorQuotaForm: View {
                 try await center.keepCursor(snapshot, windowSamples: windows, newScope: separateAccount)
                 dismiss()
             } catch {
-                self.error = "未能保存手动快照。请检查本机存储空间和数据目录权限，再点击「确认保存」。"
+                self.error = String(localized: "未能保存手动快照。请检查本机存储空间和数据目录权限，再点击「确认保存」。")
             }
         }
     }
@@ -644,13 +644,13 @@ private struct CursorQuotaForm: View {
                         windows.append(window)
                         if let value = window.percentUsed { metrics.append(QuotaMetric(label, value, unit, resets[label])) }
                     }
-                } catch { self.error = "\(label) · " + error.localizedDescription; return }
+                } catch { self.error = String(localized: "\(label) · ") + error.localizedDescription; return }
             } else if !text.isEmpty {
-                guard let value = Double(text), value.isFinite, value >= 0 else { error = "\(label) 数值无效"; return }
+                guard let value = Double(text), value.isFinite, value >= 0 else { error = String(localized: "\(label) 数值无效"); return }
                 metrics.append(QuotaMetric(label, value, unit))
             }
         }
-        guard !metrics.isEmpty || !windows.isEmpty else { error = "请填写至少一项官方页面可见字段"; return }
+        guard !metrics.isEmpty || !windows.isEmpty else { error = String(localized: "请填写至少一项官方页面可见字段"); return }
         previewWindows = windows
         preview = QuotaSnapshot(observedAt: observed, metrics: metrics, plan: unified ? "The X Subscription" : "旧版 Cursor")
     }
@@ -669,20 +669,20 @@ enum CursorWindowDraft {
         let unit = unit.trimmingCharacters(in: .whitespacesAndNewlines)
         if raw.isEmpty && rawCap.isEmpty && unit.isEmpty && start == nil && end == nil { return nil }
         guard !raw.isEmpty || !rawCap.isEmpty else {
-            throw InvalidField(message: "请提供已用比例或绝对上限，单独的日期无法构成额度观测。")
+            throw InvalidField(message: String(localized: "请提供已用比例或绝对上限，单独的日期无法构成额度观测。"))
         }
         let number = raw.hasSuffix("%") ? String(raw.dropLast()) : raw
         let fraction = Double(number)
         if !raw.isEmpty && !(fraction.map { $0.isFinite && (0...100).contains($0) } ?? false) {
-            throw InvalidField(message: "已用比例须在 0–100% 之间。")
+            throw InvalidField(message: String(localized: "已用比例须在 0–100% 之间。"))
         }
         let limit = Double(rawCap)
         if !rawCap.isEmpty || !unit.isEmpty {
             guard let limit, limit.isFinite && limit >= 0, !unit.isEmpty, unit != "%", unit != "％" else {
-                throw InvalidField(message: "请同时填写非负的绝对上限和页面标明的原始单位。")
+                throw InvalidField(message: String(localized: "请同时填写非负的绝对上限和页面标明的原始单位。"))
             }
         }
-        if let start, let end, start >= end { throw InvalidField(message: "起始时间须早于重置时间。") }
+        if let start, let end, start >= end { throw InvalidField(message: String(localized: "起始时间须早于重置时间。")) }
         let pool: SubscriptionPool
         let cycle: SubscriptionCycle
         switch (unified, label) {
@@ -690,7 +690,7 @@ enum CursorWindowDraft {
         case (false, "Cursor Models（月）"): (pool, cycle) = (.cursorModels, .monthly)
         case (false, "Other Models（月）"): (pool, cycle) = (.otherModels, .monthly)
         case (false, "Grok Bot（周）"): (pool, cycle) = (.grokBot, .weekly)
-        default: throw InvalidField(message: "无法确定当前套餐的额度池。")
+        default: throw InvalidField(message: String(localized: "无法确定当前套餐的额度池。"))
         }
         return SubscriptionWindowSample(plan: unified ? .xSubscription : .cursorLegacy, pool: pool,
             scope: "", windowKey: pool.rawValue, label: label, cycle: cycle, observedAt: observed,
@@ -698,10 +698,10 @@ enum CursorWindowDraft {
     }
 
     static func summary(_ sample: SubscriptionWindowSample) -> String {
-        var fields = [sample.label]
-        if let cap = sample.cap, let unit = sample.unit { fields.append("上限 \(cap.formatted()) \(unit)") }
-        if let start = sample.startsAt { fields.append("起始 " + start.formatted(date: .numeric, time: .shortened)) }
-        if let end = sample.resetsAt { fields.append("重置 " + end.formatted(date: .numeric, time: .shortened)) }
+        var fields = [QuotaLabel.display(sample.label)]
+        if let cap = sample.cap, let unit = sample.unit { fields.append(String(localized: "上限 \(cap.formatted(.number.locale(AppLanguage.locale))) \(unit)")) }
+        if let start = sample.startsAt { fields.append(String(localized: "起始 \(start.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: AppLanguage.locale)))")) }
+        if let end = sample.resetsAt { fields.append(String(localized: "重置 \(end.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: AppLanguage.locale)))")) }
         return fields.joined(separator: " · ")
     }
 }

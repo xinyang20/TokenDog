@@ -62,7 +62,7 @@ enum QuotaClock {
 
     static func remaining(until reset: Date, now: Date) -> String {
         let seconds = reset.timeIntervalSince(now)
-        guard seconds > 0 else { return "已重置" }
+        guard seconds > 0 else { return String(localized: "已重置") }
         let minutes = Int(seconds / 60)
         let hours = minutes / 60
         if minutes == 0 { return String(localized: "不足1分钟") }
@@ -75,11 +75,11 @@ enum QuotaClock {
 
     static func time(_ date: Date) -> String {
         date.formatted(.dateTime.month(.twoDigits).day(.twoDigits).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)
-            .locale(Locale(identifier: "zh_CN")))
+            .locale(AppLanguage.locale))
     }
 
     static func resetDescription(_ reset: Date, now: Date, calendar: Calendar = .current) -> String {
-        let clock = Date.FormatStyle(locale: Locale(identifier: Bundle.main.preferredLocalizations.first ?? "zh-Hans"), calendar: calendar, timeZone: calendar.timeZone)
+        let clock = Date.FormatStyle(locale: AppLanguage.locale, calendar: calendar, timeZone: calendar.timeZone)
             .hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)
         let localTime = reset.formatted(clock)
         let stamp: String
@@ -144,7 +144,7 @@ struct QuotaVisibilitySheet: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.spacing) {
-            PageHeading(title: "显示方案与窗口", subtitle: "选择额度页、菜单栏与灵动岛中可见的项目。历史观测仍可在窗口账本查看。")
+            PageHeading(title: String(localized: "显示方案与窗口"), subtitle: String(localized: "选择额度页、菜单栏与灵动岛中可见的项目。历史观测仍可在窗口账本查看。"))
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.spacing) {
                     ForEach(center.cardOrder, id: \.self) { key in

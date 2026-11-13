@@ -50,7 +50,7 @@ import TokenDogCore
             if let kind = SourceKind(rawValue: key) { lastSuccessful[kind] = value }
         }
         for key in defaults.stringArray(forKey: "emptyDetectedSources") ?? [] {
-            if let kind = SourceKind(rawValue: key), !enabled.contains(kind) { statuses[kind] = "未找到数据，已关闭" }
+            if let kind = SourceKind(rawValue: key), !enabled.contains(kind) { statuses[kind] = String(localized: "未找到数据，已关闭") }
         }
     }
 
@@ -85,7 +85,7 @@ import TokenDogCore
         if enabled.contains(kind) { run([kind], changes: nil) }
     }
     func cleared(_ kind: SourceKind) {
-        enable(kind, false); statuses[kind] = "已清除本地历史"
+        enable(kind, false); statuses[kind] = String(localized: "已清除本地历史")
     }
     func cancel() { scan?.cancel() }
     func note(_ text: String, for kind: SourceKind) { statuses[kind] = text }
@@ -123,7 +123,7 @@ import TokenDogCore
     }
     private func persist() {
         defaults.set(enabled.map(\.rawValue).sorted(), forKey: "enabledSources")
-        defaults.set(statuses.filter { $0.value == "未找到数据，已关闭" }.keys.map(\.rawValue), forKey: "emptyDetectedSources")
+        defaults.set(statuses.filter { $0.value == String(localized: "未找到数据，已关闭") }.keys.map(\.rawValue), forKey: "emptyDetectedSources")
     }
     private func run(_ kinds: [SourceKind], changes: Set<URL>?, discovering: Bool = false) {
         guard !busy, !kinds.isEmpty, let scanner else { return }
@@ -156,12 +156,12 @@ import TokenDogCore
                        !(try await scanner.sourceStats().contains(where: { $0.source == kind && $0.events > 0 })) {
                         markAbsent(kind)
                     } else if report.counterConflicts > 0 {
-                        statuses[kind] = "\(report.counterConflicts) 份累计读数回退或副本冲突，已保留上一份可信读数。"
+                        statuses[kind] = String(localized: "\(report.counterConflicts) 份累计读数回退或副本冲突，已保留上一份可信读数。")
                     } else if report.filesFailed > 0 {
-                        statuses[kind] = "\(report.filesFailed) 份文件未完成。请检查来源格式和读取权限后重试。"
+                        statuses[kind] = String(localized: "\(report.filesFailed) 份文件未完成。请检查来源格式和读取权限后重试。")
                     } else {
-                        statuses[kind] = "读取 \(report.filesRead) 份，沿用 \(report.filesSkipped) 份" +
-                            (report.missingPreviouslySeen > 0 ? " · 已保留移除文件的历史" : "")
+                        statuses[kind] = String(localized: "读取 \(report.filesRead) 份，沿用 \(report.filesSkipped) 份") +
+                            (report.missingPreviouslySeen > 0 ? String(localized: " · 已保留移除文件的历史") : "")
                         lastSuccessful[kind] = .now
                         defaults.set(Dictionary(uniqueKeysWithValues: lastSuccessful.map { ($0.key.rawValue, $0.value) }), forKey: "sourceLastRead")
                     }
@@ -172,8 +172,8 @@ import TokenDogCore
                     if discovering, (error as? ImportError == .noSource || (e.domain == NSCocoaErrorDomain && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(e.code))) {
                         // Missing source files do not erase already imported history.
                         if (try? await scanner.sourceStats().contains(where: { $0.source == kind && $0.events > 0 })) == false { markAbsent(kind) }
-                        else { statuses[kind] = "来源已移除，保留历史" }
-                    } else { statuses[kind] = "读取失败。请检查路径、权限或文件格式后重试。" }
+                        else { statuses[kind] = String(localized: "来源已移除，保留历史") }
+                    } else { statuses[kind] = String(localized: "读取失败。请检查路径、权限或文件格式后重试。") }
                 }
                 finished += 1
             }
@@ -181,6 +181,6 @@ import TokenDogCore
         }
     }
     private func markAbsent(_ kind: SourceKind) {
-        enabled.remove(kind); statuses[kind] = "未找到数据，已关闭"
+        enabled.remove(kind); statuses[kind] = String(localized: "未找到数据，已关闭")
     }
 }

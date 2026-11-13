@@ -32,11 +32,10 @@ extension DisplayMoney {
     }
     var marked: String { marked(compact: false) }
     func marked(compact: Bool) -> String {
-        var labels = converted && !compact ? ["已换算"] : []
-        let fallback = Set(notes.filter { $0.hasPrefix("暂用 ") }.map { String($0.prefix(10)) + " 汇率" })
-        labels.append(contentsOf: fallback.sorted())
-        if notes.contains("缺少月汇率，请开启汇率读取") { labels.append("缺月汇率") }
-        if !compact && notes.contains("渠道未知") { labels.append("渠道未知") }
+        var labels = converted && !compact ? [String(localized: "已换算")] : []
+        labels += fallbackMonths.sorted().map { String(localized: "暂用 \($0) 汇率") }
+        if missingRate { labels.append(String(localized: "缺月汇率")) }
+        if !compact && unknownChannel { labels.append(String(localized: "渠道未知")) }
         return ([formatted] + labels).joined(separator: " · ")
     }
 }

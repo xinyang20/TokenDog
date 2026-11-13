@@ -20,25 +20,25 @@ struct MenuUsageSection: View {
     }
 
     private var status: String {
-        if queryFailed || (service == nil && phase == .failed) || (DemoMode.isEnabled && DemoMode.state == .failed) { return "用量读取失败" }
-        if summary == nil { return "正在读取用量…" }
-        return summary?.events == 0 ? "暂无用量记录" : "暂无可用 Token 读数"
+        if queryFailed || (service == nil && phase == .failed) || (DemoMode.isEnabled && DemoMode.state == .failed) { return String(localized: "用量读取失败") }
+        if summary == nil { return String(localized: "正在读取用量…") }
+        return summary?.events == 0 ? String(localized: "暂无用量记录") : String(localized: "暂无可用 Token 读数")
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
-                    metric("Token 用量", value: ShortFormat.tokens(summary?.tokens))
+                    metric(String(localized: "Token 用量"), value: ShortFormat.tokens(summary?.tokens))
                     Rectangle().fill(Theme.onHero.opacity(0.22)).frame(width: 1, height: 32)
-                    metric("API 等价值", value: summary.map { MoneyDisplay.shared.value($0.money, total: true).formatted } ?? "—")
+                    metric(String(localized: "API 等价值"), value: summary.map { MoneyDisplay.shared.value($0.money, total: true).formatted } ?? "—")
                 }
-                Text(window.period == .today ? "分时用量" : "每日用量")
+                Text(window.period == .today ? String(localized: "分时用量") : String(localized: "每日用量"))
                     .font(Theme.small.weight(.semibold)).foregroundStyle(Theme.onHero)
                 if let summary, !summary.observedSegments.isEmpty {
                     trend(summary)
                 } else {
-                    Text(summary?.tokens == nil ? status : (window.period == .today ? "暂无可归入单个小时的读数" : "暂无可归入单日的读数"))
+                    Text(summary?.tokens == nil ? status : (window.period == .today ? String(localized: "暂无可归入单个小时的读数") : String(localized: "暂无可归入单日的读数")))
                         .font(Theme.small).foregroundStyle(Theme.onHero.opacity(0.87))
                         .frame(maxWidth: .infinity, minHeight: 46, alignment: .center)
                 }
@@ -56,7 +56,7 @@ struct MenuUsageSection: View {
                             Text(tool.source?.label ?? tool.id).lineLimit(1).truncationMode(.tail)
                             Spacer(minLength: 4)
                             Text(ShortFormat.tokens(tool.tokens)).monospacedDigit()
-                            Text(tool.share?.formatted(.percent.precision(.fractionLength(0...1))) ?? "—")
+                            Text(tool.share?.formatted(.percent.locale(AppLanguage.locale).precision(.fractionLength(0...1))) ?? "—")
                                 .foregroundStyle(Theme.muted).monospacedDigit()
                                 .frame(minWidth: 42, alignment: .trailing)
                         }
@@ -99,26 +99,26 @@ struct MenuUsageSection: View {
 
     private func tick(_ date: Date) -> String {
         if window.period == .today {
-            return date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+            return date.formatted(.dateTime.locale(AppLanguage.locale).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
         }
-        return date.formatted(.dateTime.month(.twoDigits).day(.twoDigits))
+        return date.formatted(.dateTime.locale(AppLanguage.locale).month(.twoDigits).day(.twoDigits))
     }
 
     private func trend(_ summary: MenuUsageSummary) -> some View {
         let bins = summary.trend
         return VStack(spacing: 3) {
             Chart {
-                RuleMark(y: .value("基线", 0)).foregroundStyle(Theme.onHero.opacity(0.25))
+                RuleMark(y: .value(String(localized: "基线"), 0)).foregroundStyle(Theme.onHero.opacity(0.25))
                 ForEach(summary.observedSegments, id: \.startIndex) { segment in
                     ForEach(segment.indices, id: \.self) { index in
                         if let tokens = bins[index].tokens {
-                            let x = PlottableValue.value("时段", index)
+                            let x = PlottableValue.value(String(localized: "时段"), index)
                             let y = PlottableValue.value("Token", tokens)
                             if segment.count == 1 {
                                 PointMark(x: x, y: y).symbolSize(18).foregroundStyle(Theme.heroAccent)
                                     .accessibilityLabel(tick(bins[index].date)).accessibilityValue("\(tokens) Token")
                             } else {
-                                let series = PlottableValue.value("连续观测", segment.startIndex)
+                                let series = PlottableValue.value(String(localized: "连续观测"), segment.startIndex)
                                 AreaMark(x: x, y: y, series: series, stacking: .unstacked)
                                     .foregroundStyle(LinearGradient(colors: [Theme.heroAccent.opacity(0.36), .clear],
                                                                     startPoint: .top, endPoint: .bottom))

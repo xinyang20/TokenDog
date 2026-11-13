@@ -74,11 +74,14 @@ final class DashboardTests: XCTestCase {
         XCTAssertEqual(try ledger.totals(filter).tokens, 10)
     }
     @MainActor func testDisplayFormatting() {
+        XCTAssertEqual(TokenUnits.preferred(for: "zh-Hans"), .chinese)
+        XCTAssertEqual(TokenUnits.preferred(for: "zh-Hant"), .chinese)
+        XCTAssertEqual(TokenUnits.preferred(for: "en"), .international)
         XCTAssertEqual(ShortFormat.tokens(12_345_678, units: .chinese), "1,230万")
         XCTAssertEqual(ShortFormat.tokens(1_210_000_000, units: .chinese), "12.1亿")
         XCTAssertEqual(ShortFormat.tokens(3_240, units: .chinese), "3.24千")
-        XCTAssertEqual(ShortFormat.tokens(23_999_554_417), "24.0B")
-        XCTAssertEqual(ShortFormat.tokens(12_345_678), "12.3M")
+        XCTAssertEqual(ShortFormat.tokens(23_999_554_417, units: .international), "24.0B")
+        XCTAssertEqual(ShortFormat.tokens(12_345_678, units: .international), "12.3M")
         XCTAssertEqual(ShortFormat.money(0.001), "<$0.01")
         XCTAssertEqual(ShortFormat.tokens(nil), "—")
         XCTAssertEqual(ShortFormat.project("/synthetic/Example"), "Example")

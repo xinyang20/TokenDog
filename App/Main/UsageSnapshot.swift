@@ -2,14 +2,19 @@ import Foundation
 import TokenDogCore
 
 enum DatePreset: String, CaseIterable {
-    case today = "今日"
-    case week = "近 7 天"
-    case month = "近 30 天"
-    case thisWeek = "本周"
-    case thisMonth = "本月"
-    case year = "今年"
-    case all = "全部"
-    case custom = "自定义"
+    case today, week, month, thisWeek, thisMonth, year, all, custom
+    var title: String {
+        switch self {
+        case .today: String(localized: "今日")
+        case .week: String(localized: "近 7 天")
+        case .month: String(localized: "近 30 天")
+        case .thisWeek: String(localized: "本周")
+        case .thisMonth: String(localized: "本月")
+        case .year: String(localized: "今年")
+        case .all: String(localized: "全部")
+        case .custom: String(localized: "自定义")
+        }
+    }
 
     var toolbarSlot: Self {
         switch self {
@@ -27,9 +32,14 @@ enum DatePreset: String, CaseIterable {
 }
 
 enum Bucket: String, CaseIterable {
-    case hour = "小时"
-    case day = "日"
-    case month = "月"
+    case hour, day, month
+    var title: String {
+        switch self {
+        case .hour: String(localized: "小时")
+        case .day: String(localized: "日")
+        case .month: String(localized: "月")
+        }
+    }
     var component: Calendar.Component {
         switch self {
         case .hour: .hour

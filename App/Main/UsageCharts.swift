@@ -15,7 +15,7 @@ struct ActivityWall: View {
     let choose: (Date) -> Void
     @State private var hover: Date?
     @State private var viewportWidth: CGFloat = 0
-    private let calendar = Calendar.current
+    private let calendar = AppLanguage.calendar
     private let minimumSide: CGFloat = 11, gap: CGFloat = 3, monthHeader: CGFloat = 18
     private func amount(_ row: LedgerTotals?) -> Double? {
         guard let row else { return nil }
@@ -29,7 +29,7 @@ struct ActivityWall: View {
     var body: some View {
         let today = calendar.startOfDay(for: .now)
         let dates = (-364...0).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
-        let leading = ((calendar.component(.weekday, from: dates.first ?? today) + 5) % 7)
+        let leading = ((calendar.component(.weekday, from: dates.first ?? today) - calendar.firstWeekday + 7) % 7)
         let columns = (leading + dates.count + 6) / 7
         let pitch = max(minimumSide + gap, viewportWidth / CGFloat(columns))
         let side = pitch - gap
@@ -46,7 +46,7 @@ struct ActivityWall: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Color.clear.frame(height: monthHeader)
                     ForEach(0..<7, id: \.self) { i in
-                        Text(["一", "", "三", "", "五", "", ""][i]).frame(height: side).padding(.bottom, gap)
+                        Text(i < 5 && i.isMultiple(of: 2) ? calendar.veryShortStandaloneWeekdaySymbols[(calendar.firstWeekday - 1 + i) % 7] : "").frame(height: side).padding(.bottom, gap)
                     }
                 }.frame(width: 15, alignment: .leading).font(Theme.small).foregroundStyle(Theme.muted)
                 ScrollViewReader { scroll in
@@ -62,7 +62,7 @@ struct ActivityWall: View {
                             let month = calendar.component(.month, from: date)
                             if month != previousMonth, col < columns - 1 {
                                 ctx.draw(
-                                    Text("\(month)月").font(Theme.small).foregroundStyle(Theme.muted),
+                                    Text(calendar.shortStandaloneMonthSymbols[month - 1]).font(Theme.small).foregroundStyle(Theme.muted),
                                     at: CGPoint(x: x, y: 0), anchor: .topLeading)
                             }
                             previousMonth = month
@@ -110,9 +110,9 @@ struct ActivityWall: View {
             HStack {
                 if let hover {
                     Text(
-                        "\(hover.formatted(date: .abbreviated,time: .omitted)) · \(data[hover]?.tokenText ?? "无观测") token · \(data[hover]?.costText ?? "—")"
+                        String(localized: "\(hover.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: AppLanguage.locale))) · \(data[hover]?.tokenText ?? "无观测") token · \(data[hover]?.costText ?? "—")")
                     )
-                    if dollars, let t = data[hover] { Text("覆盖 " + t.coverage) }
+                    if dollars, let t = data[hover] { Text(String(localized: "覆盖 \(t.coverage)")) }
                 } else {
                     Text("空心表示没有观测，斜线表示指标缺失")
                 }
@@ -138,8 +138,8 @@ struct ActivityWall: View {
     private func breakdown(_ models: [LedgerGroup]) -> String {
         let ranked = models.map { ($0.displayName, dollars ? $0.totals.comparableAmount ?? 0 : Double($0.totals.tokens)) }.sorted { $0.1 > $1.1 }
         let sum = ranked.reduce(0.0) { $0 + $1.1 }
-        let parts = Array(ranked.prefix(5)) + (ranked.count > 5 ? [("其他",ranked.dropFirst(5).reduce(0.0) { $0 + $1.1 })] : [])
-        return sum > 0 ? parts.map { $0.0 + " " + ($0.1 / sum).formatted(.percent.precision(.fractionLength(0...1))) }.joined(separator: " · ") : "暂无可拆分用量"
+        let parts = Array(ranked.prefix(5)) + (ranked.count > 5 ? [(String(localized: "其他"),ranked.dropFirst(5).reduce(0.0) { $0 + $1.1 })] : [])
+        return sum > 0 ? parts.map { $0.0 + " " + ($0.1 / sum).formatted(.percent.locale(AppLanguage.locale).precision(.fractionLength(0...1))) }.joined(separator: " · ") : String(localized: "暂无可拆分用量")
     }
     private struct HoverRequest: Equatable {
         let date: Date?
@@ -181,9 +181,9 @@ struct StackedTrend: View {
 
     private func tick(_ date: Date) -> String {
         switch bucket {
-        case .hour: date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
-        case .day: date.formatted(.dateTime.month(.twoDigits).day(.twoDigits))
-        case .month: date.formatted(.dateTime.month(.abbreviated))
+        case .hour: date.formatted(.dateTime.locale(AppLanguage.locale).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+        case .day: date.formatted(.dateTime.locale(AppLanguage.locale).month(.twoDigits).day(.twoDigits))
+        case .month: date.formatted(.dateTime.locale(AppLanguage.locale).month(.abbreviated))
         }
     }
 
@@ -205,14 +205,14 @@ struct StackedTrend: View {
             Chart {
                 ForEach(Array(points.enumerated()), id: \.offset) { _, point in
                     if let amount = value(point) {
-                        BarMark(x: .value("时段", String(Int(point.date.timeIntervalSince1970))),
-                                y: .value("用量", amount), width: bucket == .month ? .fixed(24) : .ratio(0.72))
-                            .foregroundStyle(by: .value("系列", point.key))
+                        BarMark(x: .value(String(localized: "时段"), String(Int(point.date.timeIntervalSince1970))),
+                                y: .value(String(localized: "用量"), amount), width: bucket == .month ? .fixed(24) : .ratio(0.72))
+                            .foregroundStyle(by: .value(String(localized: "系列"), point.key))
                             .accessibilityLabel(label(point.key) + " · " + tick(point.date))
                     }
                 }
                 if selected != nil, let selection {
-                    RuleMark(x: .value("时段", selection))
+                    RuleMark(x: .value(String(localized: "时段"), selection))
                         .foregroundStyle(Theme.ink).lineStyle(StrokeStyle(lineWidth: 1, dash: [3]))
                 }
             }
@@ -259,7 +259,7 @@ struct StackedTrend: View {
             .frame(height: 152)
             .overlay {
                 if !points.contains(where: { value($0) != nil }) {
-                    Text(dollars ? "此时段没有可核对的估值" : "此时段没有可按时间归属的记录")
+                    Text(dollars ? String(localized: "此时段没有可核对的估值") : String(localized: "此时段没有可按时间归属的记录"))
                         .font(Theme.label).foregroundStyle(Theme.muted).allowsHitTesting(false)
                 }
             }
@@ -267,7 +267,7 @@ struct StackedTrend: View {
                 let amounts = points.filter { $0.date == selected.start }.compactMap { p in
                     value(p).map { label(p.key) + " " + (dollars ? ShortFormat.money($0, currency: MoneyDisplay.shared.usesYuan ? "CNY" : "USD") : ShortFormat.tokens(Int($0))) }
                 }
-                Text(tick(selected.start) + "  ·  " + (amounts.isEmpty ? "无可用观测" : amounts.joined(separator: "   ·   ")))
+                Text(tick(selected.start) + "  ·  " + (amounts.isEmpty ? String(localized: "无可用观测") : amounts.joined(separator: "   ·   ")))
                     .lineLimit(2).font(Theme.small).foregroundStyle(Theme.muted)
             } else {
                 ScrollView(.horizontal) {

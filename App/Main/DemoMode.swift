@@ -11,8 +11,10 @@ enum DemoMode {
     }
     static let folder = FileManager.default.temporaryDirectory.appending(path: "TokenDogDemo-\(ProcessInfo.processInfo.processIdentifier)")
     @MainActor static let defaults: UserDefaults = {
-        isEnabled || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        let defaults: UserDefaults = isEnabled || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
             ? UserDefaults(suiteName: "TokenDog.demonstration.\(ProcessInfo.processInfo.processIdentifier)")! : .standard
+        AppLanguage.migrateSettings(in: defaults)
+        return defaults
     }()
 
     static func populate(at url: URL, now: Date = .now) throws {
@@ -29,13 +31,13 @@ enum DemoMode {
                                fetched: now, backfilled: index > 0)
         }
         try ledger.saveRates(demoRates)
-        let projects = ["TokenDog", "Atlas", "星图实验室", "设计系统", "Northwind"]
+        let projects = ["TokenDog", "Atlas", String(localized: "星图实验室"), String(localized: "设计系统"), "Northwind"]
         let topics = [
-            ["复核新增会话的计数", "查看本周模型费用", "给价目更新添加历史记录"],
-            ["为索引增加回归样例", "排查查询变慢的原因", "验证并发读取"],
-            ["整理观测数据的单位", "标出缺失的采样时段", "比较两次实验记录"],
-            ["检查深色模式下的文字", "调整表格的列宽", "核对按钮的键盘操作"],
-            ["汇总本周订单", "分析退货记录", "校验月度报表"],
+            [String(localized: "复核新增会话的计数"), String(localized: "查看本周模型费用"), String(localized: "给价目更新添加历史记录")],
+            [String(localized: "为索引增加回归样例"), String(localized: "排查查询变慢的原因"), String(localized: "验证并发读取")],
+            [String(localized: "整理观测数据的单位"), String(localized: "标出缺失的采样时段"), String(localized: "比较两次实验记录")],
+            [String(localized: "检查深色模式下的文字"), String(localized: "调整表格的列宽"), String(localized: "核对按钮的键盘操作")],
+            [String(localized: "汇总本周订单"), String(localized: "分析退货记录"), String(localized: "校验月度报表")],
         ]
         let tools: [(source: SourceKind, model: String, provider: String)] = [
             (.codex, "gpt-5.6-sol", "openai"), (.dsh, "deepseek-flash", "deepseek"),
@@ -59,7 +61,7 @@ enum DemoMode {
                     model: model, gitBranch: "main"))
                 if source == .codex && n.isMultiple(of: 5) {
                     let child = id + "/review", stamp = time.addingTimeInterval(-15)
-                    sessions.append(SessionMetadata(source: source, id: child, title: "核对修改与测试结果",
+                    sessions.append(SessionMetadata(source: source, id: child, title: String(localized: "核对修改与测试结果"),
                         project: project, projectName: project, directory: "/demo/\(project)", startedAt: stamp,
                         updatedAt: stamp, parentID: id, role: "guardian_review", model: "codex-auto-review"))
                     events.append(UsageEvent(id: child + "/1", source: source, sessionID: child, project: project,
@@ -81,7 +83,7 @@ enum DemoMode {
         }
         let observed = now.addingTimeInterval(-600)
         let started = observed.addingTimeInterval(-240)
-        sessions.append(SessionMetadata(source: .droid, id: "demo-factory", title: "核对 Factory 会话累计用量",
+        sessions.append(SessionMetadata(source: .droid, id: "demo-factory", title: String(localized: "核对 Factory 会话累计用量"),
             project: "TokenDog", projectName: "TokenDog", startedAt: started, updatedAt: observed))
         events.append(UsageEvent(id: "demo-factory/snapshot/1", source: .droid, sessionID: "demo-factory", project: "TokenDog",
             timestamp: observed, input: 1100, output: 400, cacheRead: 0, cacheWrite: 0, reasoning: 0, reportedTotal: 1500,

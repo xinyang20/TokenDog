@@ -15,13 +15,13 @@ struct MenuQuotaDetail {
             quantities = nil
             return
         }
-        quantities = "\(used.formatted()) / \(cap.formatted()) \(unit)"
+        quantities = "\(used.formatted(.number.locale(AppLanguage.locale))) / \(cap.formatted(.number.locale(AppLanguage.locale))) \(unit)"
     }
 
     static func timestamp(_ date: Date) -> String {
         date.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits)
             .hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).second(.twoDigits)
-            .locale(Locale(identifier: "zh_CN")))
+            .locale(AppLanguage.locale))
     }
 }
 
@@ -29,8 +29,8 @@ extension QuotaDisplayLine {
     func menuResetText(at now: Date, calendar: Calendar = .current) -> String? {
         guard let reset else {
             switch reading {
-            case .window, .codex: return "重置时间未知"
-            case .metric(let metric) where metric.unit == "%": return "重置时间未知"
+            case .window, .codex: return String(localized: "重置时间未知")
+            case .metric(let metric) where metric.unit == "%": return String(localized: "重置时间未知")
             default: return nil
             }
         }
@@ -45,7 +45,7 @@ extension QuotaCenter {
         let options = menuQuotaOptions(at: now)
         return trackedMenuQuotas.compactMap { id in
             guard let option = options.first(where: { $0.id == id }), var line = option.detailLine else { return nil }
-            line.label = option.title + (line.retained ? " · 保留旧值" : "")
+            line.label = option.title + (line.retained ? String(localized: " · 保留旧值") : "")
             line.menuRowKey = [id.provider, id.scope, id.kind.rawValue] + id.key
             return line
         }
@@ -95,9 +95,9 @@ private struct MenuFavoriteQuotaRow: View {
         Button { showingDetail.toggle() } label: {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(line.label).lineLimit(1).truncationMode(.middle)
+                    Text(line.label).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
-                    Text(compactValue).lineLimit(1).monospacedDigit().fontWeight(.semibold)
+                    Text(compactValue).fixedSize().monospacedDigit().fontWeight(.semibold)
                     Image(systemName: "info.circle").font(Theme.small).foregroundStyle(Theme.muted)
                         .accessibilityHidden(true)
                 }
@@ -124,9 +124,9 @@ private struct MenuFavoriteQuotaRow: View {
             let detail = MenuQuotaDetail(line: line, now: now)
             VStack(alignment: .leading, spacing: 8) {
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 6) {
-                if let quantity = detail.quantities { detailRow("已用／上限", quantity) }
-                detailRow("上次成功读取", detail.observation)
-                if let source = line.menuReadingSource { detailRow("读数来源", source) }
+                if let quantity = detail.quantities { detailRow(String(localized: "已用／上限"), quantity) }
+                detailRow(String(localized: "上次成功读取"), detail.observation)
+                if let source = line.menuReadingSource { detailRow(String(localized: "读数来源"), source) }
             }
             ForecastDetails(line: line, center: center, now: now, retained: line.retained)
             }

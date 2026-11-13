@@ -10,7 +10,7 @@ extension QuotaCenter {
 }
 
 private func number(_ value: Double) -> String {
-    value.formatted(.number.precision(.fractionLength(0...1)))
+    value.formatted(.number.locale(AppLanguage.locale).precision(.fractionLength(0...1)))
 }
 
 extension QuotaForecast {

@@ -9,8 +9,8 @@ public enum QuotaProvider: String, CaseIterable, Codable, Sendable {
         case .deepSeek: "DeepSeek"
         case .go: "OpenCode Go"
         case .devin: "Devin"
-        case .glmCN: "GLM 国内"
-        case .glmGlobal: "GLM 国际"
+        case .glmCN: String(localized: "GLM 国内", bundle: .module)
+        case .glmGlobal: String(localized: "GLM 国际", bundle: .module)
         }
     }
 }

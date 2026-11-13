@@ -24,9 +24,9 @@ struct IslandLedgerDetail: View {
       else if failed { Text("暂时无法读取本地账本") }
       else {
         HStack(alignment: .top, spacing: 18) {
-          ranking("今日工具", rows: tools, source: true)
+          ranking(String(localized: "今日工具"), rows: tools, source: true)
           Divider()
-          ranking("今日模型", rows: models, source: false)
+          ranking(String(localized: "今日模型"), rows: models, source: false)
         }
       }
     }.font(.caption)
@@ -54,7 +54,7 @@ struct IslandLedgerDetail: View {
       if rows.isEmpty { Text("暂无记录") }
       ForEach(rows, id: \.key) { row in
         let kind = SourceKind(rawValue: row.key)
-        let name = source ? kind?.label ?? row.displayName : ShortFormat.model(row.displayName)
+        let name = source ? kind?.label ?? row.displayName : ShortFormat.model(row.key)
         HStack(spacing: 5) {
           Circle().fill(source ? Theme.toolColor(kind) : Theme.modelColor(row.key)).frame(width: 6, height: 6)
           Text(name).lineLimit(1).help(name)

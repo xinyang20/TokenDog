@@ -23,7 +23,7 @@ struct MenuQuotaID: Codable, Hashable {
     var unavailableTitle: String {
         let providerName = QuotaProvider(rawValue: provider)?.label ?? provider.capitalized
         // The selection may outlive the reading. Never expose the private account scope.
-        return ([providerName] + key.filter { !$0.isEmpty }).joined(separator: " · ") + "（暂不可用）"
+        return String(localized: "\(([providerName] + key.filter { !$0.isEmpty }).joined(separator: " · "))（暂不可用）")
     }
 }
 
@@ -72,14 +72,14 @@ extension QuotaCenter {
                 let values = Set(keys.map { $0.indices.contains(index) ? $0[index] : "" })
                 guard values.count > 1 else { return nil }
                 let value = option.id.key.indices.contains(index) ? option.id.key[index] : ""
-                guard !value.isEmpty else { return "未提供" }
+                guard !value.isEmpty else { return String(localized: "未提供") }
                 if option.id.provider == "codex" {
-                    return index == 3 ? value + " 分钟" : value
+                    return index == 3 ? String(localized: "\(value) 分钟") : value
                 }
                 switch index {
                 case 0: return SubscriptionPlan(rawValue: value)?.windowTitle ?? value
                 case 3: return SubscriptionCycle(rawValue: value)?.windowTitle ?? value
-                case 4: return value + " 分钟"
+                case 4: return String(localized: "\(value) 分钟")
                 default: return value
                 }
             }
@@ -91,8 +91,8 @@ extension QuotaCenter {
     private func menuOption(for line: QuotaDisplayLine, provider: String, scope: String,
                             legacy: [SubscriptionWindowSample], retained: Bool, now: Date) -> MenuQuotaOption? {
         let name = QuotaProvider(rawValue: provider)?.label ?? provider.capitalized
-        let title = name + " · " + line.label
-        let prefix = retained ? "旧 " : ""
+        let title = name + " · " + QuotaLabel.display(line.label)
+        let prefix = retained ? String(localized: "旧 ") : ""
         let key: [String]
         let reportedPercent: Double?
         switch line.reading {
@@ -105,11 +105,11 @@ extension QuotaCenter {
             reportedPercent = window.percentUsed
         case .metric(let metric):
             if let balanceField = Self.menuBalanceField(provider: provider, metric: metric) {
-                let amount = metric.value.formatted(.number.precision(.fractionLength(2...8)))
+                let amount = metric.value.formatted(.number.locale(AppLanguage.locale).precision(.fractionLength(2...8)))
                 return MenuQuotaOption(id: .init(provider: provider, scope: scope, kind: .balance,
                                                  key: [balanceField, metric.unit]), title: title + "（" + metric.unit + "）",
                                        percentText: nil, countdownText: nil,
-                                       balanceText: prefix + "余额 " + amount + " " + metric.unit)
+                                       balanceText: String(localized: "\(prefix)余额 \(amount) \(metric.unit)"))
             }
             guard metric.unit == "%",
                   let window = legacy.first(where: { $0.label == metric.label && $0.resetsAt == metric.reset
@@ -122,14 +122,14 @@ extension QuotaCenter {
         let expired = line.reset.map { $0 <= now } ?? false
         let display = NumberDisplay.shared
         let percent = reportedPercent.map {
-            guard !expired else { return "已重置" }
-            let value = display.quotaPercent($0).formatted(.number.precision(.fractionLength(0...2)))
-            return prefix + (display.showsRemaining ? "余 " : "用 ") + value + "%"
+            guard !expired else { return String(localized: "已重置") }
+            let value = display.quotaPercent($0).formatted(.number.locale(AppLanguage.locale).precision(.fractionLength(0...2)))
+            return prefix + (display.showsRemaining ? String(localized: "余 ") : String(localized: "用 ")) + value + "%"
         }
-        let countdown = line.reset.map { prefix + "重置 " + QuotaClock.remaining(until: $0, now: now) }
+        let countdown = line.reset.map { String(localized: "\(prefix)重置 \(QuotaClock.remaining(until: $0, now: now))") }
         return MenuQuotaOption(id: .init(provider: provider, scope: scope, kind: .window, key: key),
                                title: title, percentText: percent,
-                               countdownText: expired ? "已重置" : countdown, balanceText: nil, resetsAt: line.reset)
+                               countdownText: expired ? String(localized: "已重置") : countdown, balanceText: nil, resetsAt: line.reset)
     }
 
     private static func menuWindowKey(_ sample: SubscriptionWindowSample) -> [String] {

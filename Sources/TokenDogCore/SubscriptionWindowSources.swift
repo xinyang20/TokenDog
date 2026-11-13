@@ -24,6 +24,11 @@ public extension SubscriptionWindowSample {
         case "glmCN": basePlan = .glm(provider: .glmCN, reportedPlan: snapshot.plan)
         case "glmGlobal": basePlan = .glmInternational
         case "cursor":
+            if let windows = snapshot.windowSamples {
+                return windows.filter { [.cursorLegacy, .xSubscription].contains($0.plan) }
+                    .map { $0.scopedForHistory(scope, origin: .manual) }
+            }
+            // Pre-window snapshots only store the original plan and metric labels.
             if snapshot.plan == "The X Subscription" { basePlan = .xSubscription }
             else if snapshot.plan == "旧版 Cursor" { basePlan = .cursorLegacy }
             else { return [] }

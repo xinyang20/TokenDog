@@ -1,24 +1,39 @@
 import SwiftUI
 import TokenDogCore
 
-enum ThemePack: String, CaseIterable { case standard = "默认", absolutely = "Absolutely" }
+enum ThemePack: String, CaseIterable {
+    case standard, absolutely
+    var title: String {
+        switch self {
+        case .standard: String(localized: "默认")
+        case .absolutely: String(localized: "Absolutely")
+        }
+    }
+}
 enum AccentChoice: String, CaseIterable {
     case automatic, blue, terracotta, teal, violet, rose, amber
     var label: String {
         switch self {
-        case .automatic: "随主题"
-        case .blue: "海蓝"
-        case .terracotta: "陶橙"
-        case .teal: "青碧"
-        case .violet: "紫罗兰"
-        case .rose: "玫瑰"
-        case .amber: "琥珀"
+        case .automatic: String(localized: "随主题")
+        case .blue: String(localized: "海蓝")
+        case .terracotta: String(localized: "陶橙")
+        case .teal: String(localized: "青碧")
+        case .violet: String(localized: "紫罗兰")
+        case .rose: String(localized: "玫瑰")
+        case .amber: String(localized: "琥珀")
         }
     }
 }
 
 enum DisplayAppearance: String, CaseIterable {
-    case light = "浅色", dark = "深色", system = "跟随系统"
+    case light, dark, system
+    var title: String {
+        switch self {
+        case .light: String(localized: "浅色")
+        case .dark: String(localized: "深色")
+        case .system: String(localized: "跟随系统")
+        }
+    }
     var native: NSAppearance? {
         switch self {
         case .light: NSAppearance(named: .aqua)
@@ -179,8 +194,17 @@ enum Theme {
 }
 
 enum TokenUnits: String, CaseIterable {
-    case international = "K/M/B"
-    case chinese = "千/万/亿"
+    case international, chinese
+
+    static func preferred(for language: String) -> Self {
+        language == "zh-Hans" || language == "zh-Hant" ? .chinese : .international
+    }
+    var title: String {
+        switch self {
+        case .international: String(localized: "K/M/B")
+        case .chinese: String(localized: "千/万/亿")
+        }
+    }
 }
 
 @MainActor @Observable final class NumberDisplay {
@@ -188,13 +212,13 @@ enum TokenUnits: String, CaseIterable {
     var showsRemaining = DemoMode.defaults.bool(forKey: "quotaShowsRemaining") {
         didSet { DemoMode.defaults.set(showsRemaining, forKey: "quotaShowsRemaining") }
     }
-    var quotaLabel: String { showsRemaining ? "剩余比例" : "已用比例" }
+    var quotaLabel: String { showsRemaining ? String(localized: "剩余比例") : String(localized: "已用比例") }
     func quotaPercent(_ used: Double) -> Double { showsRemaining ? max(0, 100 - used) : used }
     var units: TokenUnits {
         didSet { DemoMode.defaults.set(units.rawValue, forKey: "tokenUnits") }
     }
     private init() {
-        units = DemoMode.defaults.string(forKey: "tokenUnits").flatMap(TokenUnits.init(rawValue:)) ?? .international
+        units = DemoMode.defaults.string(forKey: "tokenUnits").flatMap(TokenUnits.init(rawValue:)) ?? .preferred(for: AppLanguage.current)
     }
 }
 
@@ -205,37 +229,36 @@ enum ShortFormat {
     static func tokens(_ value: Int?, units: TokenUnits) -> String {
         guard let value else { return "—" }
         let n = Double(value)
-        let scales = units == .chinese ? [(1e8, "亿"), (1e4, "万"), (1e3, "千")] : [(1e9, "B"), (1e6, "M"), (1e3, "K")]
+        let scales = units == .chinese ? [(1e8, String(localized: "亿")), (1e4, String(localized: "万")), (1e3, String(localized: "千"))] : [(1e9, "B"), (1e6, "M"), (1e3, "K")]
         for (divisor, suffix) in scales where n >= divisor {
             let d = n / divisor
             return d.formatted(
-                .number.locale(Locale(identifier: "en_US")).precision(.significantDigits(3))) + suffix
+                .number.locale(AppLanguage.locale).precision(.significantDigits(3))) + suffix
         }
         return String(value)
     }
 
     static func money(_ amount: Double?, currency: String = "USD") -> String {
         guard let amount else { return "—" }
-        let symbol = currency == "USD" ? "$" : (currency == "CNY" ? "¥" : currency + " ")
-        if amount > 0 && amount < 0.01 { return "<" + symbol + "0.01" }
-        return symbol + amount.formatted(.number.precision(.fractionLength(2)))
+        if amount > 0 && amount < 0.01 { return "<" + money(0.01, currency: currency) }
+        return amount.formatted(.currency(code: currency).presentation(.narrow).precision(.fractionLength(2)).locale(AppLanguage.locale))
     }
     static func speed(_ value: Double?) -> String {
-        value.map { $0.formatted(.number.precision(.fractionLength(0))) + " tok/s" } ?? "—"
+        value.map { $0.formatted(.number.locale(AppLanguage.locale).precision(.fractionLength(0))) + " tok/s" } ?? "—"
     }
     static func latency(_ value: Double?) -> String {
         guard let value else { return "—" }
         if value >= 1000 {
-            return (value / 1000).formatted(.number.precision(.fractionLength(1))) + " s"
+            return (value / 1000).formatted(.number.locale(AppLanguage.locale).precision(.fractionLength(1))) + " s"
         }
-        return value.formatted(.number.precision(.fractionLength(0))) + " ms"
+        return value.formatted(.number.locale(AppLanguage.locale).precision(.fractionLength(0))) + " ms"
     }
     static func project(_ name: String) -> String {
-        if name.isEmpty { return "未归属" }
+        if name.isEmpty { return String(localized: "未归属") }
         return name.contains("/") ? (name as NSString).lastPathComponent : name
     }
     static func model(_ name: String?) -> String {
-        guard let name, !name.isEmpty else { return "模型未知" }
+        guard let name, !name.isEmpty else { return String(localized: "模型未知") }
         return name
     }
 }

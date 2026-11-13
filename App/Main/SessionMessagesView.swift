@@ -17,7 +17,7 @@ struct SessionMessagesView: View {
                         ForEach(result.messages.indices, id: \.self) { i in
                             let message = result.messages[i]
                             VStack(alignment: .leading, spacing: 5) {
-                                Text(message.role == "user" ? "用户" : "助手")
+                                Text(message.role == "user" ? String(localized: "用户") : String(localized: "助手"))
                                     .font(Theme.small.weight(.semibold)).foregroundStyle(Theme.accent)
                                 Text(verbatim: message.text).textSelection(.enabled).font(Theme.label)
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -31,7 +31,7 @@ struct SessionMessagesView: View {
             } else if failed {
                 ContentUnavailableView {
                     Label("会话消息暂时无法读取", systemImage: "bubble.left")
-                } actions: { Button("重试") { retry += 1 } }
+                } actions: { Button(String(localized: "重试")) { retry += 1 } }
             } else if result != nil {
                 ContentUnavailableView("此来源没有可读取的对话文本", systemImage: "bubble.left")
             } else {

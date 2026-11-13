@@ -1,7 +1,14 @@
 import SwiftUI
 
 enum SelectorGlassMode: String, CaseIterable {
-    case system = "跟随系统", custom = "应用内设置", off = "关闭"
+    case system, custom, off
+    var title: String {
+        switch self {
+        case .system: String(localized: "跟随系统")
+        case .custom: String(localized: "应用内设置")
+        case .off: String(localized: "关闭")
+        }
+    }
 }
 
 struct GlassSelectorSurface: ViewModifier {

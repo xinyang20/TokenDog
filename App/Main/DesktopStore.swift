@@ -11,7 +11,16 @@ enum SessionGrouping: String, CaseIterable {
 }
 
 enum Page: String, CaseIterable {
-    case dashboard = "总览", sessions = "会话", requests = "请求分析", models = "模型", quota = "额度"
+    case dashboard, sessions, requests, models, quota
+    var title: String {
+        switch self {
+        case .dashboard: String(localized: "总览")
+        case .sessions: String(localized: "会话")
+        case .requests: String(localized: "请求分析")
+        case .models: String(localized: "模型")
+        case .quota: String(localized: "额度")
+        }
+    }
     var symbol: String {
         switch self {
         case .dashboard: "chart.bar.xaxis"
@@ -187,7 +196,7 @@ struct CursorPreference: Codable {
                 do { try await configureCursor() }
                 catch {
                     try? await service.configureCursor(userDirectory: nil, preferredCSV: cursorPreference?.file, coverage: cursorPreference?.interval)
-                    scans.note("Cursor 工作区索引不可读。其他来源继续工作，请在设置中重新选择目录。", for: .cursor)
+                    scans.note(String(localized: "Cursor 工作区索引不可读。其他来源继续工作，请在设置中重新选择目录。"), for: .cursor)
                 }
             }
             try await reload()
@@ -200,7 +209,7 @@ struct CursorPreference: Codable {
             queryService = nil
             booted = false
             query.failedToOpen()
-            self.error = "无法准备本地账本。请检查应用支持目录的访问权限，然后点击页面中的「重试」。"
+            self.error = String(localized: "无法准备本地账本。请检查应用支持目录的访问权限，然后点击页面中的「重试」。")
         }
     }
 
@@ -240,7 +249,7 @@ struct CursorPreference: Codable {
     func refresh(_ only: [SourceKind]? = nil) { scans.refresh(only) }
     func clockChanged() async {
         do { try await reload() }
-        catch { self.error = "时间范围已变化，但账本暂时不可读。请重试。" }
+        catch { self.error = String(localized: "时间范围已变化，但账本暂时不可读。请重试。") }
     }
     func enable(_ kind: SourceKind, _ value: Bool) { scans.enable(kind, value) }
     func setLocation(_ kind: SourceKind, url: URL) {
@@ -262,7 +271,7 @@ struct CursorPreference: Codable {
             }
             if kind == .cursor { cursorPreference = nil; DemoMode.defaults.removeObject(forKey: "cursorPreference"); try await configureCursor() }
             try await reload()
-        } catch { self.error = "未能清除该来源。请结束当前扫描后重试。" }
+        } catch { self.error = String(localized: "未能清除该来源。请结束当前扫描后重试。") }
     }
     func pendingCursorRows(page: Int, limit: Int) async throws -> CursorReviewPage {
         guard let service = queryService else { throw ImportError.noSource }
@@ -276,7 +285,7 @@ struct CursorPreference: Codable {
         let old = cursorUserDirectory
         cursorUserDirectory = url
         do { try await configureCursor(); DemoMode.defaults.set(url?.path, forKey: "cursorUserDirectory"); try await reload() }
-        catch { cursorUserDirectory = old; self.error = "无法读取工作区索引。请重新选择 Cursor 的 User 目录。" }
+        catch { cursorUserDirectory = old; self.error = String(localized: "无法读取工作区索引。请重新选择 Cursor 的 User 目录。") }
     }
     func saveCursorPreference(_ rule: CursorPreference?) async throws {
         guard !DemoMode.isEnabled, let service = queryService else { throw ImportError.unreadable }
@@ -290,9 +299,9 @@ struct CursorPreference: Codable {
         try await reload()
     }
     func renameProject(_ old: String, to name: String?) async {
-        guard old != "未归属", let service = queryService else { return }
+        guard old != String(localized: "未归属"), let service = queryService else { return }
         let target = name?.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard target == nil || (target != "" && target != "未归属") else { error = "请输入有效的项目名。"; return }
+        guard target == nil || (target != "" && target != String(localized: "未归属")) else { error = String(localized: "请输入有效的项目名。"); return }
         var aliases = DemoMode.defaults.dictionary(forKey: "projectAliases") as? [String:String] ?? [:]
         let selection = Self.editAliases(&aliases, project: old, name: target)
         do {
@@ -301,7 +310,7 @@ struct CursorPreference: Codable {
             if filter.project == old { filter.project = selection }
             selectedProject = selection
             try await reload()
-        } catch { self.error = "未能更改归属。请重试。" }
+        } catch { self.error = String(localized: "未能更改归属。请重试。") }
     }
     static func editAliases(_ aliases: inout [String:String], project: String, name: String?) -> String? {
         let originals: [String]
@@ -357,7 +366,7 @@ struct CursorPreference: Codable {
                     if Task.isCancelled { break }
                 }
                 if changed { await reprice() }
-                priceUpdateStatus = Date.now.formatted() + " · " + (problems.isEmpty ? "更新完成" : problems.joined(separator: " / "))
+                priceUpdateStatus = Date.now.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: AppLanguage.locale)) + " · " + (problems.isEmpty ? String(localized: "更新完成") : problems.joined(separator: " / "))
                 DemoMode.defaults.set(priceUpdateStatus, forKey: "prices.status")
             }
         }
@@ -372,7 +381,7 @@ struct CursorPreference: Codable {
                     MoneyDisplay.shared.configure(moneyMode, rates: monthlyRates)
                     fxStatus = ""
                 } catch {
-                    if !Task.isCancelled { fxStatus = Date.now.formatted() + " · " + error.localizedDescription }
+                    if !Task.isCancelled { fxStatus = Date.now.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: AppLanguage.locale)) + " · " + error.localizedDescription }
                 }
                 DemoMode.defaults.set(fxStatus, forKey: "rates.status")
             }

@@ -32,7 +32,7 @@ struct TokenDogApp: App {
     }
     var body: some Scene {
         Window("TokenDog", id: "dashboard") {
-            MainWindow(store: store).frame(minWidth: 880, minHeight: 590)
+            MainWindow(store: store).environment(\.locale, AppLanguage.locale).frame(minWidth: 880, minHeight: 590)
         }
             .defaultSize(width: 1170, height: 780)
             .onChange(of: true, initial: true) {
@@ -57,9 +57,9 @@ struct TokenDogApp: App {
                     NSApp.activate(ignoringOtherApps: true)
                 }
             }
-        MenuBarExtra(isInserted: menuBarInsertion) { StatusPanel(store: store) } label: { MenuLabel(store: store) }
+        MenuBarExtra(isInserted: menuBarInsertion) { StatusPanel(store: store).environment(\.locale, AppLanguage.locale) } label: { MenuLabel(store: store) }
             .menuBarExtraStyle(.window)
-        Settings { PreferencesWindow(store: store) }
+        Settings { PreferencesWindow(store: store).environment(\.locale, AppLanguage.locale) }
     }
 
     private var menuBarInsertion: Binding<Bool> {
@@ -81,18 +81,18 @@ struct MainWindow: View {
             VStack(alignment: .leading, spacing: 5) {
                 BrandLockup().padding(.horizontal, 8).padding(.top, 12).padding(.bottom, 21)
                 ForEach(Page.allCases, id: \.self) { page in
-                    NavigationItem(title: page.rawValue, icon: page.symbol, selected: store.page == page) { store.openSidebar(page) }
+                    NavigationItem(title: page.title, icon: page.symbol, selected: store.page == page) { store.openSidebar(page) }
                         .accessibilityIdentifier("workspace." + page.symbol)
                 }
                 Spacer()
                 if store.isScanning {
                     SignalBar(ratio: Double(store.scans.finished) / Double(max(1, store.scans.planned)))
-                    Text("正在扫描 · " + (store.activeSource?.label ?? "准备中")).font(Theme.small)
+                    Text(String(localized: "正在扫描 · ") + (store.activeSource?.label ?? String(localized: "准备中"))).font(Theme.small)
                 } else if let updated = store.query.compact.updated {
                     HStack(spacing: 6) {
                         Circle().fill(Theme.good).frame(width: 6, height: 6)
                         Text("本地账本已更新").font(Theme.small).foregroundStyle(Theme.muted)
-                    }.help(updated.formatted()).padding(.horizontal, 8)
+                    }.help(updated.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: AppLanguage.locale))).padding(.horizontal, 8)
                 }
                 SettingsLink { Label("设置", systemImage: "gearshape").frame(maxWidth: .infinity, alignment: .leading) }
                     .buttonStyle(DashboardButton()).padding(.top, 7)
@@ -134,18 +134,18 @@ struct WelcomeView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Image(systemName: "waveform.path.ecg").font(.largeTitle).foregroundStyle(Theme.accent)
-            Text(store.isScanning ? "正在读取本机用量" : store.scans.needsSetup ? "发现本机的用量记录" : "首次扫描完成").font(Theme.title)
+            Text(store.isScanning ? String(localized: "正在读取本机用量") : store.scans.needsSetup ? String(localized: "发现本机的用量记录") : String(localized: "首次扫描完成")).font(Theme.title)
             Text("TokenDog 只在本机整理项目、模型和会话。扫描完成后，没有用量记录的来源会自动关闭。").foregroundStyle(Theme.muted)
             ForEach(SourceKind.allCases, id: \.self) { kind in
                 HStack {
                     Label { Text(kind.label) } icon: { SourceBrandMark(source: kind) }; Spacer()
-                    Text(store.activeSource == kind ? "正在扫描" : store.statuses[kind] ?? "等待读取").font(Theme.label)
+                    Text(store.activeSource == kind ? String(localized: "正在扫描") : store.statuses[kind] ?? String(localized: "等待读取")).font(Theme.label)
                 }
             }
             if store.isScanning { ProgressView(value: Double(store.scans.finished), total: Double(store.scans.planned)) }
             HStack {
                 Spacer()
-                Button(store.isScanning ? "转到后台" : "关闭") { dismiss() }
+                Button(store.isScanning ? String(localized: "转到后台") : String(localized: "关闭")) { dismiss() }
                 if store.scans.needsSetup && !store.isScanning {
                     Button("开始扫描") { store.scans.discover() }.buttonStyle(.borderedProminent)
                 }

@@ -10,10 +10,10 @@ enum DatabaseError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .sqlite(let code): "数据库读取失败（SQLite \(code)）"
-        case .changingSource: "来源数据库正在变化，稍后重试"
-        case .incompatibleSource: "未识别此版本的数据库结构"
-        case .invalidLedger: "账本结构或记录不兼容"
+        case .sqlite(let code): String(localized: "数据库读取失败（SQLite \(code)）", bundle: .module)
+        case .changingSource: String(localized: "来源数据库正在变化，稍后重试", bundle: .module)
+        case .incompatibleSource: String(localized: "未识别此版本的数据库结构", bundle: .module)
+        case .invalidLedger: String(localized: "账本结构或记录不兼容", bundle: .module)
         }
     }
 }

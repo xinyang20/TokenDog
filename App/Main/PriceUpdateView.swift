@@ -18,7 +18,7 @@ struct PriceUpdateView: View {
             Picker("公开价目源", selection: $source) {
                 ForEach(PriceFeed.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.disabled(busy)
-            CalendarField("适用起始时间", selection: $since, latest: .now)
+            CalendarField(String(localized: "适用起始时间"), selection: $since, latest: .now)
                 .disabled(busy)
             if let preview {
                 Text("可更新 \(preview.changes.count) 项 · 内置价优先 \(preview.protectedCount) 项")
@@ -44,7 +44,7 @@ struct PriceUpdateView: View {
                 Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("预览差异") { Task { await fetch() } }.disabled(busy)
-                Button(busy && preview != nil ? "正在重算…" : "确认并重算") { Task { await apply() } }
+                Button(busy && preview != nil ? String(localized: "正在重算…") : String(localized: "确认并重算")) { Task { await apply() } }
                     .disabled(busy || preview?.changes.isEmpty != false)
             }
         }
@@ -74,16 +74,16 @@ struct PriceUpdateView: View {
             dismiss()
         } catch {
             self.preview = nil
-            self.error = "补充价目未保存。请检查本机存储空间和数据目录的写入权限，重新预览后再确认。"
+            self.error = String(localized: "补充价目未保存。请检查本机存储空间和数据目录的写入权限，重新预览后再确认。")
         }
     }
 
     static func previewError(_ error: Error) -> String {
         if let network = error as? URLError {
-            if network.code == .notConnectedToInternet { return "当前没有网络。连接网络后点击「预览差异」重试。" }
-            if network.code == .timedOut { return "公开价目源响应超时。请稍后重试或选择另一个来源。" }
-            return "无法连接所选价目源。请检查网络或选择另一个公开来源。"
+            if network.code == .notConnectedToInternet { return String(localized: "当前没有网络。连接网络后点击「预览差异」重试。") }
+            if network.code == .timedOut { return String(localized: "公开价目源响应超时。请稍后重试或选择另一个来源。") }
+            return String(localized: "无法连接所选价目源。请检查网络或选择另一个公开来源。")
         }
-        return "未取得可识别的价目差异。请更换公开来源或稍后重新预览；现有估值仍可使用。"
+        return String(localized: "未取得可识别的价目差异。请更换公开来源或稍后重新预览；现有估值仍可使用。")
     }
 }

@@ -20,32 +20,32 @@ struct QuotaProblem: Equatable {
 
     init(_ error: Error) {
         if error as? CredentialRecoveryError == .cannotDecrypt {
-            (label, action) = ("凭据库无法解密", "打开「管理连接」重置本机凭据库，然后重新填写凭据。")
+            (label, action) = (String(localized: "凭据库无法解密"), String(localized: "打开「管理连接」重置本机凭据库，然后重新填写凭据。"))
         } else if error is LegacyCredentialMigration {
-            (label, action) = ("凭据待迁移", "点「立即刷新」一次，将旧凭据转入本机加密数据库。")
+            (label, action) = (String(localized: "凭据待迁移"), String(localized: "点「立即刷新」一次，将旧凭据转入本机加密数据库。"))
         } else if let failure = error as? QuotaFailure {
             switch failure {
-            case .credential: (label, action) = ("凭据失效", "请打开「管理连接」重新填写凭据，再刷新。")
-            case .forbidden: (label, action) = ("未授权", "服务未授权当前账户读取用量。请核对账户权限，再重新连接。")
-            case .organization: (label, action) = ("组织不匹配", "请从所选 Devin 组织的用量页核对内部组织 ID，再重新连接。")
-            case .noPlan: (label, action) = ("无订阅", "请在服务商页面确认此账户的套餐，再重新连接。")
-            case .invalidFormat: (label, action) = ("接口改版", "返回字段与当前版本不兼容，请检查客户端更新或稍后重试。")
-            case .unavailable: (label, action) = ("未提供额度", "服务未返回可用字段。请在官方用量页核对后重试。")
+            case .credential: (label, action) = (String(localized: "凭据失效"), String(localized: "请打开「管理连接」重新填写凭据，再刷新。"))
+            case .forbidden: (label, action) = (String(localized: "未授权"), String(localized: "服务未授权当前账户读取用量。请核对账户权限，再重新连接。"))
+            case .organization: (label, action) = (String(localized: "组织不匹配"), String(localized: "请从所选 Devin 组织的用量页核对内部组织 ID，再重新连接。"))
+            case .noPlan: (label, action) = (String(localized: "无订阅"), String(localized: "请在服务商页面确认此账户的套餐，再重新连接。"))
+            case .invalidFormat: (label, action) = (String(localized: "接口改版"), String(localized: "返回字段与当前版本不兼容，请检查客户端更新或稍后重试。"))
+            case .unavailable: (label, action) = (String(localized: "未提供额度"), String(localized: "服务未返回可用字段。请在官方用量页核对后重试。"))
             case .rateLimited(let until):
-                label = "请求受限"
-                action = until.map { "请在 \($0.formatted(date:.abbreviated,time:.shortened)) 后刷新。" } ?? "请稍后刷新。"
-            case .badStatus(let code): (label, action) = ("服务异常", "服务返回 HTTP \(code)。请稍后重试。")
+                label = String(localized: "请求受限")
+                action = until.map { String(localized: "请在 \($0.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: AppLanguage.locale))) 后刷新。") } ?? String(localized: "请稍后刷新。")
+            case .badStatus(let code): (label, action) = (String(localized: "服务异常"), String(localized: "服务返回 HTTP \(code)。请稍后重试。"))
             }
         } else if error is URLError {
-            (label, action) = ("网络不可用", "请检查网络连接，然后点击「立即刷新」。")
+            (label, action) = (String(localized: "网络不可用"), String(localized: "请检查网络连接，然后点击「立即刷新」。"))
         } else if (error as NSError).domain == NSOSStatusErrorDomain {
             if (error as NSError).code == Int(errSecInteractionNotAllowed) {
-                (label, action) = ("钥匙串需要授权", "解锁钥匙串后，点「立即刷新」以允许本次读取。")
+                (label, action) = (String(localized: "钥匙串需要授权"), String(localized: "解锁钥匙串后，点「立即刷新」以允许本次读取。"))
             } else {
-                (label, action) = ("钥匙串不可读", "请解锁钥匙串并允许 TokenDog 读取此凭据，再重试。")
+                (label, action) = (String(localized: "钥匙串不可读"), String(localized: "请解锁钥匙串并允许 TokenDog 读取此凭据，再重试。"))
             }
         } else {
-            (label, action) = ("快照不可用", "未能读取或保存本次快照。请检查本机存储空间和数据目录权限，再刷新。")
+            (label, action) = (String(localized: "快照不可用"), String(localized: "未能读取或保存本次快照。请检查本机存储空间和数据目录权限，再刷新。"))
         }
     }
 }
@@ -262,7 +262,7 @@ final class QuotaCenter: ObservableObject {
                 let glmRead = now.addingTimeInterval(-4300), glmReset = now.addingTimeInterval(2900)
                 let glmWindow = SubscriptionWindowSample(plan: .glmDomestic, pool: .plan, scope: "demo",
                     windowKey: "fiveHours", label: "5 小时", cycle: .fiveHours, observedAt: glmRead,
-                    resetsAt: glmReset, durationMinutes: 300, percentUsed: 94, cap: 500, used: 470, unit: "积分")
+                    resetsAt: glmReset, durationMinutes: 300, percentUsed: 94, cap: 500, used: 470, unit: String(localized: "积分"))
                 snapshots["glmCN"] = .init(observedAt: glmRead, metrics: [QuotaMetric("5 小时", 94, "%", glmReset)],
                                            plan: "Coding Plan", windowSamples: [glmWindow])
                 let factory = Data(#"{"usesTokenRateLimitsBilling":true,"limits":{"standard":{"fiveHour":{"usedPercent":18,"secondsRemaining":7200},"weekly":{"usedPercent":31,"secondsRemaining":345600}},"core":{"monthly":{"usedPercent":0,"secondsRemaining":1728000}}},"extraUsageBalanceCents":250}"#.utf8)
@@ -310,7 +310,7 @@ final class QuotaCenter: ObservableObject {
     }
 
     var summary: String {
-        guard let first = favorites.first else { return "尚无额度快照" }
+        guard let first = favorites.first else { return String(localized: "尚无额度快照") }
         return first.label + " · " + first.value
     }
 
@@ -408,7 +408,7 @@ final class QuotaCenter: ObservableObject {
                 do { try await self.historyArchive.add(batch) }
                 catch {
                     self.pendingHistory.insert(contentsOf:batch, at:0)
-                    problem = "部分新观测尚未保存。请检查本机数据目录后刷新，待保存观测会重新尝试。"
+                    problem = String(localized: "部分新观测尚未保存。请检查本机数据目录后刷新，待保存观测会重新尝试。")
                 }
                 guard self.historyRequested else { self.historyError = problem; continue }
                 self.historyLoading = true
@@ -422,8 +422,8 @@ final class QuotaCenter: ObservableObject {
                 do {
                     let records = try await self.historyArchive.records(scopes: scopes, codexLocal: self.lastImportedCodex, codexScope: self.activeCodexScope, legacyRPCScope: self.legacyRPCScope)
                     if !self.historyDirty { self.archivedRecords = records; self.publishHistory() }
-                } catch { problem = "窗口历史未能读取。请检查本机数据目录后刷新，已显示的记录仍保留。" }
-                if partial, problem == nil { problem = "部分旧快照无法导入。已保存的观测仍可查看，请检查本机快照文件后刷新。" }
+                } catch { problem = String(localized: "窗口历史未能读取。请检查本机数据目录后刷新，已显示的记录仍保留。") }
+                if partial, problem == nil { problem = String(localized: "部分旧快照无法导入。已保存的观测仍可查看，请检查本机快照文件后刷新。") }
                 if !self.historyDirty { self.historyError = problem }
             }
         }
@@ -478,7 +478,7 @@ final class QuotaCenter: ObservableObject {
         for provider in QuotaProvider.allCases where hasStoredConfiguration(provider) || enabled.contains(provider) {
             setEnabled(false, provider)
             if let scope = scopes[provider.rawValue] { menuReadFailures[provider] = .invalid(scope: scope) }
-            let problem = QuotaProblem("需要重新填写凭据", "本机凭据库已重置。请打开连接设置重新填写凭据。")
+            let problem = QuotaProblem(String(localized: "需要重新填写凭据"), String(localized: "本机凭据库已重置。请打开连接设置重新填写凭据。"))
             problems[provider] = problem
             status[provider] = problem.label
         }
@@ -516,7 +516,7 @@ final class QuotaCenter: ObservableObject {
             tasks[provider]?.cancel()
             generations[provider] = UUID()
             tasks[provider] = nil
-            status[provider] = "联网读取已停用"
+            status[provider] = String(localized: "联网读取已停用")
         }
     }
 
@@ -528,7 +528,7 @@ final class QuotaCenter: ObservableObject {
         defaults.set(scopes, forKey: "quota.scopes")
         snapshots[provider.rawValue] = nil
         if historyRequested { queueHistory([]) }
-        status[provider] = "凭据已移除"
+        status[provider] = String(localized: "凭据已移除")
     }
 
     func refreshAll(allowCredentialPrompt: Bool = true) {
@@ -562,7 +562,7 @@ final class QuotaCenter: ObservableObject {
         generations[provider] = version
         lastProviderAttempt[provider.rawValue] = .now
         problems.removeValue(forKey: provider)
-        status[provider] = "正在刷新"
+        status[provider] = String(localized: "正在刷新")
         return version
     }
 
@@ -571,7 +571,7 @@ final class QuotaCenter: ObservableObject {
         try keep(snapshot, key: key)
         if snapshots[key]?.observedAt == snapshot.observedAt { menuReadFailures.removeValue(forKey: provider) }
         problems.removeValue(forKey: provider)
-        status[provider] = "已更新"
+        status[provider] = String(localized: "已更新")
     }
 
     func rejectProvider(_ provider: QuotaProvider, error: Error) {
@@ -780,7 +780,7 @@ extension QuotaCenter {
                 liveCodex = nil
 
             }
-            desktopProblems[key] = QuotaProblem("Codex 读取失败", failed.errorDescription ?? "请重新读取。")
+            desktopProblems[key] = QuotaProblem(String(localized: "Codex 读取失败"), failed.errorDescription ?? String(localized: "请重新读取。"))
         } else {
             desktopProblems[key] = QuotaProblem(error)
         }
@@ -841,14 +841,14 @@ extension QuotaCenter {
     }
 
     func currentSource(_ key: String) -> String? {
-        if key == "factory" { return displaysManualFactory ? "手动记录" : snapshots[key] == nil ? nil : "Factory API" }
+        if key == "factory" { return displaysManualFactory ? String(localized: "手动记录") : snapshots[key] == nil ? nil : "Factory API" }
         if key == "codex" {
             if liveCodex != nil { return "Codex app-server" }
-            return localCodex == nil ? nil : "本地会话日志"
+            return localCodex == nil ? nil : String(localized: "本地会话日志")
         }
         if key == "cursor" {
-            if !showsManualCursor, desktopEnabled.contains(key), cursorReading != nil { return "Cursor 官方读数" }
-            return displayedSnapshot(key) == nil ? nil : "手动录入"
+            if !showsManualCursor, desktopEnabled.contains(key), cursorReading != nil { return String(localized: "Cursor 官方读数") }
+            return displayedSnapshot(key) == nil ? nil : String(localized: "手动录入")
         }
         return nil
     }

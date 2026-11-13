@@ -9,7 +9,7 @@
       attributes = { BuildIndependentTargetsInParallel = YES; LastSwiftUpdateCheck = 1600; };
       buildConfigurationList = A00000000000000000000022;
       developmentRegion = "zh-Hans";
-      knownRegions = ("zh-Hans", en, Base);
+      knownRegions = ("zh-Hans", "zh-Hant", en, ja, ko, de, Base);
       mainGroup = A00000000000000000000002;
       packageReferences = (A00000000000000000000014);
       preferredProjectObjectVersion = 77;

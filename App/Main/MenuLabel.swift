@@ -11,7 +11,7 @@ struct MenuStatusReading {
         let values = readings.map(\.short)
         guard metrics.count == 2, readings.count == 2, metrics[0] != metrics[1] else { return values }
         guard metrics[0].menuFamily == metrics[1].menuFamily else {
-            return values == ["—", "—"] ? metrics.map { $0.menuFamily.rawValue + " —" } : values
+            return values == ["—", "—"] ? metrics.map { Bundle.main.localizedString(forKey: $0.menuFamily.rawValue, value: nil, table: nil) + " —" } : values
         }
         let names = readings.map { $0.scope.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
         if names[0] == names[1] {
@@ -123,7 +123,7 @@ struct MenuLabel: View {
     }
 
     private func reading(_ metric: MenuMetricChoice, options: [MenuQuotaOption], at now: Date) -> MenuStatusReading {
-        let source = metric.tool?.label ?? "全部工具"
+        let source = metric.tool?.label ?? String(localized: "全部工具")
         switch metric {
         case let .tokens(period, tool), let .dollars(period, tool):
             let key = MenuStatusTotals.Key(period, source: tool, now: now, calendar: .current)
@@ -136,14 +136,14 @@ struct MenuLabel: View {
             } else {
                 text = totals?.tokenText ?? "—"
             }
-            let periodLabel = period == .week ? "7日 " : (store.menuConfiguration.metrics.count > 1 ? "今 " : "")
-            let full = source + " " + period.title + (isDollars ? " API 等价值 " : " Token 用量 ") + text
+            let periodLabel = period == .week ? String(localized: "7日 ") : (store.menuConfiguration.metrics.count > 1 ? String(localized: "今 ") : "")
+            let full = source + " " + period.title + (isDollars ? String(localized: " API 等价值 ") : String(localized: " Token 用量 ")) + text
             return .init(short: text == "—" ? text : periodLabel + text, description: full, scope: source)
         case .speed(let tool):
             let rates = store.scans.harnessMonitor.menuRates
             let active = tool.map { rates[$0] } ?? rates.values.max { $0.date < $1.date }
             let value = ShortFormat.speed(active?.value)
-            return .init(short: value, description: source + " 当前输出速度 " + value, scope: source)
+            return .init(short: value, description: String(localized: "\(source) 当前输出速度 \(value)"), scope: source)
         case let .percent(id), let .reset(id), let .balance(id):
             let option = options.first { $0.id == id }
             let name: String
@@ -153,10 +153,10 @@ struct MenuLabel: View {
                 name = NumberDisplay.shared.quotaLabel
                 value = option?.percentText ?? "—"
             case .reset:
-                name = "重置倒计时"
+                name = String(localized: "重置倒计时")
                 value = option?.countdownText ?? "—"
             default:
-                name = "账户余额"
+                name = String(localized: "账户余额")
                 value = option?.balanceText ?? "—"
             }
             let title = option?.title ?? id.unavailableTitle

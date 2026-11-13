@@ -3,10 +3,12 @@ import Foundation
 public enum CacheWriteDefault: Int, Codable, CaseIterable, Sendable {
     case fiveMinutes = 5, thirtyMinutes = 30
 
-    public var label: String { "缓存写入按默认 \(rawValue) 分钟估算" }
+    fileprivate var tierCode: String { "official_cache_\(rawValue)m" }
+    public var label: String { String(localized: "缓存写入按默认 \(rawValue) 分钟估算", bundle: .module) }
 
     public static func notes(in money: [MoneyBucket]) -> [String] {
-        allCases.filter { ttl in money.contains { $0.tier.hasSuffix(ttl.label) } }.map { String(localized: "缓存写入按默认 \($0.rawValue) 分钟估算", bundle: .module) }
+        let tiers = Set(money.map { LedgerVocabulary.tierCodes[$0.tier] ?? $0.tier })
+        return allCases.filter { tiers.contains($0.tierCode) }.map(\.label)
     }
 }
 
@@ -18,7 +20,7 @@ public struct MoneyEstimate: Equatable, Sendable {
         case .liteLLM: return "public_litellm"
         case .modelsDev: return "public_modelsdev"
         case .openRouter: return "public_openrouter"
-        case nil: return cacheWriteDefault.map { "official_cache_\($0.rawValue)m" } ?? "official"
+        case nil: return cacheWriteDefault?.tierCode ?? "official"
         }
     }
     public let amount: Decimal

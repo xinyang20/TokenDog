@@ -8,12 +8,12 @@ public enum SubscriptionBoundarySource: String, Codable, Sendable {
     case reported, duration, calendar, previousReset, firstObservation, unknown
     public var label: String {
         switch self {
-        case .reported: "来源给出起止"
-        case .duration: "按重置时间和时长推算"
-        case .calendar: "按来源时区和日历推算"
-        case .previousReset: "按相邻观测重置推算"
-        case .firstObservation: "部分周期 · 从首次读数起"
-        case .unknown: "窗口边界不完整"
+        case .reported: String(localized: "来源给出起止", bundle: .module)
+        case .duration: String(localized: "按重置时间和时长推算", bundle: .module)
+        case .calendar: String(localized: "按来源时区和日历推算", bundle: .module)
+        case .previousReset: String(localized: "按相邻观测重置推算", bundle: .module)
+        case .firstObservation: String(localized: "部分周期 · 从首次读数起", bundle: .module)
+        case .unknown: String(localized: "窗口边界不完整", bundle: .module)
         }
     }
 }
@@ -22,10 +22,10 @@ public enum SubscriptionObservationOrigin: String, Codable, Sendable {
     case provider, manual, localLog, codexRPC
     public var label: String {
         switch self {
-        case .provider: "服务商快照"
-        case .manual: "手动录入"
-        case .localLog: "本地日志"
-        case .codexRPC: "Codex 官方观测 · 账户身份未提供"
+        case .provider: String(localized: "服务商快照", bundle: .module)
+        case .manual: String(localized: "手动录入", bundle: .module)
+        case .localLog: String(localized: "本地日志", bundle: .module)
+        case .codexRPC: String(localized: "Codex 官方观测 · 账户身份未提供", bundle: .module)
         }
     }
 }

@@ -3,6 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "TokenDogCore",
+    defaultLocalization: "zh-Hans",
     platforms: [.macOS(.v14)],
     products: [.library(name: "TokenDogCore", targets: ["TokenDogCore"])],
     targets: [

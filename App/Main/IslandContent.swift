@@ -21,9 +21,9 @@ struct IslandContent: View {
       let left = reading(leftMetric), right = reading(rightMetric)
       VStack(spacing: 0) {
         HStack(spacing: 0) {
-          metric(left, width: layout.leftWing, label: leftMetric.rawValue)
+          metric(left, width: layout.leftWing, label: leftMetric.title)
           Color.clear.frame(width: layout.gap)
-          metric(right, width: layout.rightWing, label: rightMetric.rawValue)
+          metric(right, width: layout.rightWing, label: rightMetric.title)
         }
         .frame(height: layout.barHeight).contentShape(Rectangle())
         .onTapGesture { controller.openMain() }
@@ -65,10 +65,10 @@ struct IslandContent: View {
           Button { selected = page } label: {
             HStack(spacing: 4) {
               Image(systemName: page.symbol)
-              Text(page.rawValue)
+              Text(LocalizedStringKey(page.rawValue))
             }.font(.caption.weight(.semibold)).frame(width: 56, height: 24)
               .background(selected == page ? foreground.opacity(0.15) : .clear, in: Capsule())
-          }.help(page.rawValue).accessibilityLabel(page.rawValue).accessibilityIdentifier("island.tab." + page.rawValue)
+          }.help(LocalizedStringKey(page.rawValue)).accessibilityLabel(LocalizedStringKey(page.rawValue)).accessibilityIdentifier("island.tab." + page.rawValue)
             .accessibilityAddTraits(selected == page ? .isSelected : [])
         }
         Spacer()
@@ -108,14 +108,14 @@ struct IslandContent: View {
           if let updated = snap.updated, !snap.trend.isEmpty,
              let hour = Calendar.current.dateInterval(of: .hour, for: updated) {
             Chart(snap.trend) { point in
-              BarMark(x: .value("小时", point.date, unit: .hour), y: .value("Token", point.tokens), width: .ratio(0.7))
+              BarMark(x: .value(String(localized: "小时"), point.date, unit: .hour), y: .value("Token", point.tokens), width: .ratio(0.7))
                 .foregroundStyle(highlight).cornerRadius(2)
             }.chartXScale(domain: hour.end.addingTimeInterval(-86400)...hour.end)
               .chartXAxis(.hidden).chartYAxis(.hidden).frame(width: 136, height: 36)
           } else { Text("暂无记录").font(.caption) }
         }
       }
-      HStack(spacing: 9) { period("近 7 天", snap.week); period("近 30 天", snap.month); period("累计", snap.all) }
+      HStack(spacing: 9) { period(String(localized: "近 7 天"), snap.week); period(String(localized: "近 30 天"), snap.month); period(String(localized: "累计"), snap.all) }
       let groups = visibleQuotaProviders(at: .now)
       if !groups.isEmpty {
         ScrollView(.horizontal) {
@@ -128,9 +128,9 @@ struct IslandContent: View {
                 } label: {
                   HStack(spacing: 4) {
                     Text(QuotaProvider(rawValue: key)?.label ?? (key == "codex" ? "Codex" : "Cursor")).foregroundStyle(.secondary)
-                    Text((quotas.displayedIssue(key) == nil ? "" : "旧 ") + line.value).monospacedDigit()
+                    Text((quotas.displayedIssue(key) == nil ? "" : String(localized: "旧 ")) + line.value).monospacedDigit()
                   }.font(.caption2.weight(.medium))
-                }.buttonStyle(.plain).help(line.label)
+                }.buttonStyle(.plain).help(QuotaLabel.display(line.label))
               }
             }
           }
@@ -160,18 +160,18 @@ struct IslandContent: View {
                     ProviderTile(key: key)
                     VStack(alignment: .leading, spacing: 2) {
                       Text(QuotaProvider(rawValue: key)?.label ?? (key == "codex" ? "Codex" : "Cursor")).font(.headline)
-                      Text(quotas.displayedIssue(key) == nil ? NumberDisplay.shared.quotaLabel : "保留的旧值")
+                      Text(quotas.displayedIssue(key) == nil ? NumberDisplay.shared.quotaLabel : String(localized: "保留的旧值"))
                         .font(.caption2).foregroundStyle(.secondary)
                     }
                   }
                   ForEach(quotas.visibleLines(for: key, now: now)) { line in
                     VStack(alignment: .leading, spacing: 2) {
-                      Text(line.label).font(.caption2).foregroundStyle(.secondary)
+                      Text(QuotaLabel.display(line.label)).font(.caption2).foregroundStyle(.secondary)
                       Text(line.value).font(.system(size: 18, weight: .semibold, design: .rounded)).monospacedDigit()
                       if let end = line.reset {
                         Text(QuotaClock.resetDescription(end, now: now)).font(.system(size: 9)).foregroundStyle(.secondary)
                       }
-                    }.help("最近观测 " + QuotaClock.time(line.observedAt))
+                    }.help(String(localized: "最近观测 \(QuotaClock.time(line.observedAt))"))
                   }
                 }.padding(10)
                   .frame(width: 180, alignment: .topLeading)
@@ -221,7 +221,7 @@ struct IslandContent: View {
       let totals = store.query.compact.today
       symbol = "dollarsign.circle"; value = totals.totalMoney.formatted
       func money(_ n: Double, _ symbol: String) -> String {
-        n >= 1000 ? symbol + n.formatted(.number.locale(Locale(identifier: "en_US")).notation(.compactName)
+        n >= 1000 ? symbol + n.formatted(.number.locale(AppLanguage.locale).notation(.compactName)
           .precision(.significantDigits(1...3))) : ShortFormat.money(n, currency: symbol == "$" ? "USD" : "CNY")
       }
       let amounts = [totals.totalMoney.usd.map { money($0, "$") }, totals.totalMoney.cny.map { money($0, "¥") }].compactMap { $0 }
@@ -233,16 +233,16 @@ struct IslandContent: View {
         return Reading(symbol: symbol, value: value, compact: value, detail: store.scans.live.detail)
       }
       if let (date, rate, source) = store.query.compact.latestTimed {
-        value = "上次 " + ShortFormat.speed(rate)
-        return Reading(symbol: symbol, value: value, compact: value, detail: source.label + " · " + date.formatted())
+        value = String(localized: "上次 ") + ShortFormat.speed(rate)
+        return Reading(symbol: symbol, value: value, compact: value, detail: source.label + " · " + date.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: AppLanguage.locale)))
       }
-      value = "暂无测速"; compact = value
+      value = String(localized: "暂无测速"); compact = value
     case .quota:
       symbol = "chart.bar.xaxis"
       if let item = quotas.favorites.first {
-        let prefix = item.retained ? "旧 " : ""
+        let prefix = item.retained ? String(localized: "旧 ") : ""
         value = prefix + item.value
-        compact = prefix + (item.usedPercent.map { NumberDisplay.shared.quotaPercent($0).formatted() + "%" } ?? item.value)
+        compact = prefix + (item.usedPercent.map { NumberDisplay.shared.quotaPercent($0).formatted(.number.locale(AppLanguage.locale)) + "%" } ?? item.value)
       } else { value = "—"; compact = value }
     }
     return Reading(symbol: symbol, value: value, compact: compact)

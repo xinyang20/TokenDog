@@ -11,7 +11,7 @@ struct SourcesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.spacing) {
             HStack {
-                PageHeading(title: "数据来源", subtitle: "扫描本机已有记录。停用后保留历史。")
+                PageHeading(title: String(localized: "数据来源"), subtitle: String(localized: "扫描本机已有记录。停用后保留历史。"))
                 Spacer()
                 if store.isScanning {
                     ProgressView().controlSize(.small)
@@ -27,11 +27,11 @@ struct SourcesView: View {
                     HStack(alignment: .top) {
                         VStack(alignment: .leading, spacing: 5) {
                             Label { Text(kind.label) } icon: { SourceBrandMark(source: kind) }.font(Theme.heading)
-                            Text(store.statuses[kind] ?? (store.enabled.contains(kind) ? "已启用" : "未启用"))
+                            Text(store.statuses[kind] ?? (store.enabled.contains(kind) ? String(localized: "已启用") : String(localized: "未启用")))
                                 .font(Theme.label).foregroundStyle(Theme.muted)
-                            Text(store.paths[kind]?.path ?? "演示来源").font(Theme.mono).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
+                            Text(store.paths[kind]?.path ?? String(localized: "演示来源")).font(Theme.mono).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
                             if let s = store.sourceStats[kind] {
-                                Text("已入账 " + ShortFormat.tokens(s.events) + " 条" + (store.scans.lastSuccessful[kind].map { " · 上次读取 " + $0.formatted() } ?? "")).font(Theme.small)
+                                Text(String(localized: "已入账 ") + ShortFormat.tokens(s.events) + String(localized: " 条") + (store.scans.lastSuccessful[kind].map { String(localized: " · 上次读取 \($0.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: AppLanguage.locale)))") } ?? "")).font(Theme.small)
                             }
                         }
                         Spacer()
@@ -39,7 +39,7 @@ struct SourcesView: View {
                         Menu { Button("清除本地历史…", role: .destructive) { clearCandidate = kind } } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).fixedSize().disabled(store.isScanning || DemoMode.isEnabled)
                         Toggle("启用", isOn: Binding(get: { store.enabled.contains(kind) }, set: { store.enable(kind, $0) }))
                             .labelsHidden().toggleStyle(.switch).disabled(store.isScanning || DemoMode.isEnabled)
-                            .help(store.isScanning ? "正在扫描，结束后可更改" : "启用或停用此来源")
+                            .help(store.isScanning ? String(localized: "正在扫描，结束后可更改") : String(localized: "启用或停用此来源"))
                     }
                 }
             }
@@ -57,10 +57,10 @@ struct SourcesView: View {
         .sheet(item: $codexAuditSelection) { selection in
             if let service = store.queryService { CodexAuditSheet(database: selection.file, service: service) }
         }
-        .alert("清除所选来源的历史？", isPresented: Binding(get: { clearCandidate != nil }, set: { if !$0 { clearCandidate = nil } }), presenting: clearCandidate) { kind in
+        .alert(String(localized: "清除所选来源的历史？"), isPresented: Binding(get: { clearCandidate != nil }, set: { if !$0 { clearCandidate = nil } }), presenting: clearCandidate) { kind in
             Button("取消", role: .cancel) {}
             Button("清除", role: .destructive) { Task { await store.clear(kind) } }
-        } message: { kind in Text("将清除 TokenDog 保存的 " + kind.label + " 索引。") }
+        } message: { kind in Text(String(localized: "将清除 TokenDog 保存的 \(kind.label) 索引。")) }
     }
 
     private func choose(_ kind: SourceKind) {
@@ -69,7 +69,7 @@ struct SourcesView: View {
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.showsHiddenFiles = true
-        panel.title = "选择 \(kind.label) 的数据来源"
+        panel.title = String(localized: "选择 \(kind.label) 的数据来源")
         panel.begin { result in
             if result == .OK, let url = panel.url { store.setLocation(kind, url: url) }
         }
@@ -80,7 +80,7 @@ struct SourcesView: View {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.showsHiddenFiles = true
-        panel.title = "选择 Cursor 的 User 目录以关联本地项目"
+        panel.title = String(localized: "选择 Cursor 的 User 目录以关联本地项目")
         panel.begin { result in
             if result == .OK, let url = panel.url {
                 Task { await store.setCursorUserDirectory(url) }
@@ -93,7 +93,7 @@ struct SourcesView: View {
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.showsHiddenFiles = true
-        panel.title = "选择 Codex 的 state_*.sqlite（仅本次对账）"
+        panel.title = String(localized: "选择 Codex 的 state_*.sqlite（仅本次对账）")
         panel.begin { result in
             if result == .OK, let file = panel.url { codexAuditSelection = AuditSelection(file: file) }
         }
@@ -136,9 +136,9 @@ private struct CodexAuditSheet: View {
                             Spacer()
                             Text(row.status.rawValue).font(.caption.weight(.medium))
                         }
-                        Text("状态库 \(row.stateTokens?.formatted() ?? "—") · 明细已知合计 \(row.detailTokens?.formatted() ?? "—") · 差额 \(row.difference?.formatted() ?? "—")")
+                        Text("状态库 \(row.stateTokens?.formatted(.number.locale(AppLanguage.locale)) ?? "—") · 明细已知合计 \(row.detailTokens?.formatted(.number.locale(AppLanguage.locale)) ?? "—") · 差额 \(row.difference?.formatted(.number.locale(AppLanguage.locale)) ?? "—")")
                             .font(.callout).monospacedDigit()
-                        Text("\(row.detailEvents) 条明细，\(row.unknownEvents) 条计数未知\(row.directory.map { " · " + $0 } ?? "")")
+                        Text(String(localized: "\(row.detailEvents) 条明细，\(row.unknownEvents) 条计数未知\(row.directory.map { " · " + $0 } ?? "")"))
                             .font(.caption).foregroundStyle(.secondary)
                     }.padding(.vertical, 3)
                 }
@@ -152,7 +152,7 @@ private struct CodexAuditSheet: View {
         }
         .padding(20).frame(minWidth: 680, minHeight: 460)
         .task(id: database) {
-            do { rows = try await service.auditCodexState(database) } catch is CancellationError {} catch { self.error = "状态库不可读。请选择正确的文件，或稍后重试。" }
+            do { rows = try await service.auditCodexState(database) } catch is CancellationError {} catch { self.error = String(localized: "状态库不可读。请选择正确的文件，或稍后重试。") }
         }
     }
 }

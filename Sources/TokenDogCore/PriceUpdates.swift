@@ -21,12 +21,12 @@ public struct PriceChange: Identifiable, Sendable {
 
     public var summary: String {
         func label(_ price: PriceRow) -> String {
-            let read = price.read.map { "\($0)" } ?? "未知"
-            let write = price.write.map { "\($0)" } ?? "未知"
-            return "\(price.currency) 输入 \(price.input)，输出 \(price.output)，缓存读 \(read)，写 \(write)"
+            let read = price.read?.formatted() ?? String(localized: "未知", bundle: .module)
+            let write = price.write?.formatted() ?? String(localized: "未知", bundle: .module)
+            return String(localized: "\(price.currency) 输入 \(price.input.formatted())，输出 \(price.output.formatted())，缓存读 \(read)，写 \(write)", bundle: .module)
         }
-        let from = old.map(label) ?? "无价目"
-        return "\(from) → \(label(row))（每百万 token）"
+        let from = old.map(label) ?? String(localized: "无价目", bundle: .module)
+        return String(localized: "\(from) → \(label(row))（每百万 token）", bundle: .module)
     }
 }
 
@@ -40,10 +40,10 @@ private enum PriceUpdateError: LocalizedError {
     case noPrices, unavailable, stalePreview, damagedStore
     var errorDescription: String? {
         switch self {
-        case .noPrices: "来源未提供可识别的文本模型价目。"
-        case .unavailable: "公开价目源不可用或返回数据超出限制。"
-        case .stalePreview: "价目已变更，请重新预览后确认。"
-        case .damagedStore: "已保存的补充价目无法读取。为保留原有历史，本次更新已停止。"
+        case .noPrices: String(localized: "来源未提供可识别的文本模型价目。", bundle: .module)
+        case .unavailable: String(localized: "公开价目源不可用或返回数据超出限制。", bundle: .module)
+        case .stalePreview: String(localized: "价目已变更，请重新预览后确认。", bundle: .module)
+        case .damagedStore: String(localized: "已保存的补充价目无法读取。为保留原有历史，本次更新已停止。", bundle: .module)
         }
     }
 }

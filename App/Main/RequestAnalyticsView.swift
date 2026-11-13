@@ -11,10 +11,10 @@ private enum RequestFormat {
         }
     }
     static func ratio(_ value: Double?) -> String {
-        value?.formatted(.percent.precision(.fractionLength(0...2))) ?? "—"
+        value?.formatted(.percent.locale(AppLanguage.locale).precision(.fractionLength(0...2))) ?? "—"
     }
     static func speed(_ value: Double?) -> String {
-        value.map { $0.formatted(.number.precision(.fractionLength(0...1))) + " tok/s" } ?? "—"
+        value.map { $0.formatted(.number.locale(AppLanguage.locale).precision(.fractionLength(0...1))) + " tok/s" } ?? "—"
     }
     static func cost(_ detail: LedgerDetail) -> String {
         guard let cost = detail.estimate else { return detail.unpricedReason.map(CoreLanguage.display) ?? String(localized: "未估值") }
@@ -33,8 +33,8 @@ struct RequestMeasurementDetails: View {
         VStack(alignment: .leading, spacing: 7) {
             SectionHeading(title: event.isDroidAggregate ? String(localized: "会话用量观测") : String(localized: "请求计量"))
             if event.isDroidAggregate {
-                field(String(localized: "Factory 点数"), event.factoryCredits.map { $0.formatted(.number.precision(.significantDigits(1...15))) + " FSC" } ?? String(localized: "未报告"))
-                field(String(localized: "用量归属区间"), event.observationStart.map { $0.formatted() + " — " + (event.observationEnd?.formatted() ?? String(localized: "未知")) } ?? String(localized: "时间未分配"))
+                field(String(localized: "Factory 点数"), event.factoryCredits.map { $0.formatted(.number.locale(AppLanguage.locale).precision(.significantDigits(1...15))) + " FSC" } ?? String(localized: "未报告"))
+                field(String(localized: "用量归属区间"), event.observationStart.map { $0.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: AppLanguage.locale)) + " — " + (event.observationEnd?.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: AppLanguage.locale)) ?? String(localized: "未知")) } ?? String(localized: "时间未分配"))
                 field(String(localized: "原始输入"), count(event.input))
             }
             field(String(localized: "总 token"), count(event.total))
@@ -63,7 +63,7 @@ struct RequestMeasurementDetails: View {
         }.textSelection(.enabled)
     }
 
-    private func count(_ value: Int?) -> String { value?.formatted() ?? "—" }
+    private func count(_ value: Int?) -> String { value?.formatted(.number.locale(AppLanguage.locale)) ?? "—" }
 
     private func field(_ label: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
@@ -141,8 +141,8 @@ struct RequestAnalyticsView: View {
             FilterChips(store: store)
             if let stats {
                 MetricRibbon(items: [
-                    .init(label: String(localized: "计量记录"), value: stats.records.formatted(), icon: "list.bullet.rectangle"),
-                    .init(label: String(localized: "平均上下文"), value: stats.averageContext.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—",
+                    .init(label: String(localized: "计量记录"), value: stats.records.formatted(.number.locale(AppLanguage.locale)), icon: "list.bullet.rectangle"),
+                    .init(label: String(localized: "平均上下文"), value: stats.averageContext.map { $0.formatted(.number.locale(AppLanguage.locale).precision(.fractionLength(0))) } ?? "—",
                           icon: "text.alignleft", help: String(localized: "按当前筛选中提供上下文长度的 \(stats.contextSamples) 条记录计算，单位为 token。")),
                     .init(label: String(localized: "最高窗口占用"), value: RequestFormat.ratio(stats.peakWindowRatio), icon: "gauge.with.dots.needle.67percent",
                           help: String(localized: "按同时提供上下文长度和窗口容量的 \(stats.windowSamples) 条记录计算。"))
@@ -189,9 +189,9 @@ struct RequestTable: View {
         Table(rows, selection: $selected) {
             TableColumn("时间 / 工具") { row in
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(row.event.timestamp?.formatted(date: .omitted, time: .standard) ?? String(localized: "时间未知"))
-                        .help(row.event.timestamp?.formatted() ?? String(localized: "时间未知"))
-                    Text([row.event.timestamp?.formatted(.dateTime.month(.twoDigits).day(.twoDigits)), row.event.source.label]
+                    Text(row.event.timestamp?.formatted(Date.FormatStyle(date: .omitted, time: .standard, locale: AppLanguage.locale)) ?? String(localized: "时间未知"))
+                        .help(row.event.timestamp?.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: AppLanguage.locale)) ?? String(localized: "时间未知"))
+                    Text([row.event.timestamp?.formatted(.dateTime.locale(AppLanguage.locale).month(.twoDigits).day(.twoDigits)), row.event.source.label]
                         .compactMap { $0 }.joined(separator: " · ")).font(Theme.small).foregroundStyle(Theme.muted)
                 }
             }.width(min: 82, ideal: 95)

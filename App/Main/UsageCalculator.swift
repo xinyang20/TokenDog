@@ -25,10 +25,10 @@ struct UsageCalculator: View {
                 Text("API 预算").tag(1)
             }.pickerStyle(.segmented).labelsHidden()
             if tab == 0 {
-                field("已用比例", "百分比", $percent)
+                field(String(localized: "已用比例"), String(localized: "百分比"), $percent)
                 Divider()
-                field("额度上限", "可选，与已用量同单位", $capacity)
-                field("已用额度", "可选，与上限同单位", $used)
+                field(String(localized: "额度上限"), String(localized: "可选，与已用量同单位"), $capacity)
+                field(String(localized: "已用额度"), String(localized: "可选，与上限同单位"), $used)
                 Text(quotaResult)
             } else {
                 HStack {
@@ -38,10 +38,10 @@ struct UsageCalculator: View {
                         Text("人民币").tag("CNY")
                     }.labelsHidden().frame(width: 90)
                 }
-                field("模型", "输入模型名", $model)
-                field("未缓存输入", "每次请求的 token 数", $input)
-                field("缓存读取", "每次请求的 token 数", $cached)
-                field("输出", "每次请求的 token 数", $output)
+                field(String(localized: "模型"), String(localized: "输入模型名"), $model)
+                field(String(localized: "未缓存输入"), String(localized: "每次请求的 token 数"), $input)
+                field(String(localized: "缓存读取"), String(localized: "每次请求的 token 数"), $cached)
+                field(String(localized: "输出"), String(localized: "每次请求的 token 数"), $output)
                 Text(budgetResult)
             }
         }.font(Theme.label).textFieldStyle(.roundedBorder)
@@ -58,28 +58,28 @@ struct UsageCalculator: View {
     private var quotaResult: String {
         if !capacity.isEmpty || !used.isEmpty {
             guard let cap = number(capacity), let spent = number(used),
-                  cap > 0, spent >= 0, spent <= cap else { return "请同时填写同单位的上限和已用额度，已用额度不能超过上限。" }
+                  cap > 0, spent >= 0, spent <= cap else { return String(localized: "请同时填写同单位的上限和已用额度，已用额度不能超过上限。") }
             let left = cap - spent
-            return "剩余 \(left.formatted())，占额度上限的 \((left / cap * 100).formatted())%。"
+            return String(localized: "剩余 \(left.formatted(.number.locale(AppLanguage.locale)))，占额度上限的 \((left / cap * 100).formatted(.number.locale(AppLanguage.locale)))%。")
         }
         if let p = number(percent), p >= 0, p <= 100 {
-            return "剩余 \((100 - p).formatted())%。填写额度上限与已用量可查看绝对值。"
+            return String(localized: "剩余 \((100 - p).formatted(.number.locale(AppLanguage.locale)))%。填写额度上限与已用量可查看绝对值。")
         }
-        return "输入 0–100 的已用百分比，或填写同一窗口的上限与已用额度。"
+        return String(localized: "输入 0–100 的已用百分比，或填写同一窗口的上限与已用额度。")
     }
 
     private var budgetResult: String {
         guard let spend = number(budget), spend > 0,
               let prompt = Int(input), let hits = Int(cached), let answer = Int(output),
               prompt >= 0, hits >= 0, answer >= 0 else {
-            return "按所选币种、模型和每次请求的 token 构成换算。"
+            return String(localized: "按所选币种、模型和每次请求的 token 构成换算。")
         }
         let event = UsageEvent(id: "budget", source: .codex, sessionID: "budget", model: model,
                                timestamp: .now, input: prompt, output: answer, cacheRead: hits, cacheWrite: 0)
         guard let tokens = event.total, tokens > 0, let rate = PriceBook.estimate(event),
-              rate.amount > 0, rate.currency == currency else { return "请核对模型和币种，并填写至少一种 token。当前组合没有可用单价。" }
+              rate.amount > 0, rate.currency == currency else { return String(localized: "请核对模型和币种，并填写至少一种 token。当前组合没有可用单价。") }
         let equivalent = Decimal(tokens) * spend / rate.amount
-        return "按此请求比例，预算约对应 \(equivalent.formatted(.number.precision(.fractionLength(0)))) token。"
+        return String(localized: "按此请求比例，预算约对应 \(equivalent.formatted(.number.locale(AppLanguage.locale).precision(.fractionLength(0)))) token。")
     }
 
     private func number(_ text: String) -> Decimal? {

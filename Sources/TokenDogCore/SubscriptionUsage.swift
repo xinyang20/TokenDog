@@ -235,16 +235,16 @@ struct SubscriptionAttribution {
       eligible = "source='cursor' AND (\(candidate))"
       switch pool {
       case .plan:
-        note = "Cursor 本地记录可显示同期活动，未标明套餐代际及扣款去向。"
+        note = String(localized: "Cursor 本地记录可显示同期活动，未标明套餐代际及扣款去向。", bundle: .module)
       case .grokBot:
-        note = "仅列有 Grok Bot 活动证据的会话。记录未区分周额度与额外消费。"
+        note = String(localized: "仅列有 Grok Bot 活动证据的会话。记录未区分周额度与额外消费。", bundle: .module)
       case .cursorModels, .otherModels:
-        note = "同期候选活动按已知模型类别筛选。Auto、未知路由可出现在两个池，无法确定是否消耗月额度或按量付费。"
+        note = String(localized: "同期候选活动按已知模型类别筛选。Auto、未知路由可出现在两个池，无法确定是否消耗月额度或按量付费。", bundle: .module)
       case .shared:
-        note = "仅列本地可见的 Grok Bot 和可能使用第一方模型的活动。账本未区分共享周额度与超额预付。"
+        note = String(localized: "仅列本地可见的 Grok Bot 和可能使用第一方模型的活动。账本未区分共享周额度与超额预付。", bundle: .module)
       case .factoryStandard, .factoryCore, .factoryPremium: throw ImportError.incompatibleFormat
       case .prepaid:
-        note = "第三方模型和超额的第一方活动都可能使用预付余额。账本未记录每次扣款或余额变化。"
+        note = String(localized: "第三方模型和超额的第一方活动都可能使用预付余额。账本未记录每次扣款或余额变化。", bundle: .module)
       }
       return
     }
@@ -253,7 +253,7 @@ struct SubscriptionAttribution {
       guard [.factoryStandard, .factoryCore, .factoryPremium, .plan].contains(pool) else { throw ImportError.incompatibleFormat }
       confirmed = "0"
       eligible = "source='droid' AND model_key != '' AND model_key NOT GLOB 'custom:*'"
-      note = "仅统计完整落入窗口、模型已知且非 custom: 的本地观测。自接 API 和无法区分模型的记录仅计入本地账本。具体扣款池以 Factory 为准。"
+      note = String(localized: "仅统计完整落入窗口、模型已知且非 custom: 的本地观测。自接 API 和无法区分模型的记录仅计入本地账本。具体扣款池以 Factory 为准。", bundle: .module)
       return
     }
     guard pool == .plan else { throw ImportError.incompatibleFormat }
@@ -268,7 +268,7 @@ struct SubscriptionAttribution {
     case .devin:
       confirmed = "0"
       eligible = "source IN ('devinCLI','devinDesktop')"
-      note = "Devin 本地活动未标明组织、订阅内额度或额外消费。同期用量以 CLI 优先，同一会话仅计一次。"
+      note = String(localized: "Devin 本地活动未标明组织、订阅内额度或额外消费。同期用量以 CLI 优先，同一会话仅计一次。", bundle: .module)
       return
     case .deepSeekAPI:
       (channel, tools) = ("deepseek_api", "'dsh','openCode'")

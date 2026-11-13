@@ -8,7 +8,7 @@ extension LedgerSession {
             return title.hasPrefix("/") ? ShortFormat.project(title) : title
         }
         let date =
-            (metadata.startedAt ?? metadata.updatedAt)?.formatted(date: .abbreviated, time: .shortened)
+            (metadata.startedAt ?? metadata.updatedAt)?.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: AppLanguage.locale))
             ?? String(localized: "时间未知")
         return String(localized: "\(metadata.source.label) · \(date)")
     }
@@ -28,12 +28,12 @@ struct SessionLine: View {
                     .foregroundStyle(Theme.muted)
             }
             Spacer()
-            Text(session.metadata.updatedAt?.formatted(date: .abbreviated, time: .shortened) ?? "—").font(
+            Text(session.metadata.updatedAt?.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: AppLanguage.locale)) ?? "—").font(
                 Theme.small
             ).foregroundStyle(Theme.muted)
             Text(session.totals.tokenText).font(Theme.label.monospacedDigit()).frame(
                 minWidth: 50, alignment: .trailing
-            ).help(session.totals.tokens.formatted())
+            ).help(session.totals.tokens.formatted(.number.locale(AppLanguage.locale)))
             Text(session.totals.costText + " · " + session.totals.priceComposition).font(Theme.small.monospacedDigit()).foregroundStyle(Theme.muted)
                 .frame(minWidth: 55, alignment: .trailing)
         }.padding(.vertical, 7).contentShape(Rectangle())
@@ -97,7 +97,7 @@ struct SessionsView: View {
             HStack {
                 if let label = backTitle { Button(label, action: goBack).buttonStyle(DashboardButton()) }
                 PageHeading(title: String(localized: "会话"), subtitle: store.sessionInterval.map {
-                    $0.start.formatted(date: .abbreviated, time: $0.duration <= 3600 ? .shortened : .omitted)
+                    $0.start.formatted(Date.FormatStyle(date: .abbreviated, time: $0.duration <= 3600 ? .shortened : .omitted, locale: AppLanguage.locale))
                 } ?? "")
                 Spacer()
             }
@@ -138,8 +138,8 @@ struct SessionsView: View {
                 let summary = store.sessionInterval == nil ? (data.totals, data.sessionCount, data.projectCount) : localSummary
                 if let (totals, sessions, projects) = summary {
                     MetricRibbon(items: [
-                        .init(label: String(localized: "会话数"), value: sessions.formatted(), icon: "bubble.left.and.bubble.right.fill"),
-                        .init(label: String(localized: "涉及项目"), value: projects.formatted(), icon: "folder"),
+                        .init(label: String(localized: "会话数"), value: sessions.formatted(.number.locale(AppLanguage.locale)), icon: "bubble.left.and.bubble.right.fill"),
+                        .init(label: String(localized: "涉及项目"), value: projects.formatted(.number.locale(AppLanguage.locale)), icon: "folder"),
                         .init(label: "Token", value: totals.tokenText, icon: "waveform"),
                         .init(label: String(localized: "API 等价值"), value: totals.totalCostText, icon: "banknote")
                     ])
@@ -173,7 +173,7 @@ struct SessionsView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 5) {
                     ForEach(days, id: \.self) { day in
-                        Text(day.map { calendar.isDateInToday($0) ? String(localized: "今天") : calendar.isDateInYesterday($0) ? String(localized: "昨天") : $0.formatted(date: .abbreviated, time: .omitted) } ?? String(localized: "时间未知"))
+                        Text(day.map { calendar.isDateInToday($0) ? String(localized: "今天") : calendar.isDateInYesterday($0) ? String(localized: "昨天") : $0.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: AppLanguage.locale)) } ?? String(localized: "时间未知"))
                             .font(Theme.heading).padding(.top, 6)
                         ForEach(byDay[day] ?? [], id: \.1.stableID) { entry in
                             sessionButton(entry.1)
@@ -277,7 +277,7 @@ private struct SessionProjectSection: View {
                         Text(row.group.totals.tokenText + " token")
                         Text(row.group.totals.costText)
                         Text("\(row.count) 个会话")
-                        Text(row.group.lastActive?.formatted(date: .abbreviated, time: .shortened) ?? "—")
+                        Text(row.group.lastActive?.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: AppLanguage.locale)) ?? "—")
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityIdentifier("sessions.project.header")
                 Button { information.toggle() } label: { Image(systemName: "info.circle") }
@@ -390,14 +390,14 @@ private struct SessionDetail: View {
                                 .help(s.displayTitle).accessibilityLabel(s.displayTitle)
                             Spacer()
                             Text(s.totals.tokenText + " token").font(Theme.heading).help(
-                                s.totals.tokens.formatted()).fixedSize()
+                                s.totals.tokens.formatted(.number.locale(AppLanguage.locale))).fixedSize()
                         }
                         Text(
                             [s.metadata.source.label, ShortFormat.model(s.metadata.model), s.projectLabel].compactMap { $0 }.joined(
                                 separator: "  ·  ")
                         ).font(Theme.label)
                         Text(
-                            [s.metadata.startedAt?.formatted(), s.metadata.updatedAt?.formatted()].compactMap {
+                            [s.metadata.startedAt?.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: AppLanguage.locale)), s.metadata.updatedAt?.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: AppLanguage.locale))].compactMap {
                                 $0
                             }.joined(separator: " — ")
                         ).font(Theme.small).foregroundStyle(Theme.muted)
@@ -414,20 +414,20 @@ private struct SessionDetail: View {
                         if selected.source == .droid {
                             HStack {
                                 Text("会话累计观测").foregroundStyle(Theme.muted)
-                                if let credits = s.totals.factoryCredits { Text(credits.formatted(.number.precision(.significantDigits(1...15))) + " FSC") }
+                                if let credits = s.totals.factoryCredits { Text(credits.formatted(.number.locale(AppLanguage.locale).precision(.significantDigits(1...15))) + " FSC") }
                             }.font(Theme.label)
                             if let reading = droidReading {
-                                Text(String(localized: "整场最近累计读数 · \(reading.observedAt.formatted())")).font(Theme.small)
+                                Text(String(localized: "整场最近累计读数 · \(reading.observedAt.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: AppLanguage.locale)))")).font(Theme.small)
                                 Text([(String(localized: "输入"), "inputTokens"), (String(localized: "输出"), "outputTokens"), (String(localized: "推理"), "thinkingTokens"),
                                       (String(localized: "缓存读"), "cacheReadTokens"), (String(localized: "缓存写"), "cacheCreationTokens")].map {
-                                    $0.0 + " " + (reading.counters[$0.1]?.formatted() ?? String(localized: "未报告"))
+                                    $0.0 + " " + (reading.counters[$0.1]?.formatted(.number.locale(AppLanguage.locale)) ?? String(localized: "未报告"))
                                 }.joined(separator: "  ·  ")).font(Theme.label)
                                 let labels = [(String(localized: "配置模型"), reading.configuredModel), (String(localized: "路由模型"), reading.routedModel),
                                               (String(localized: "渠道"), reading.provider), (String(localized: "推理强度"), reading.reasoningEffort)]
                                 Text(labels.compactMap { label, value in value.map { label + " " + $0 } }.joined(separator: "  ·  "))
                                     .font(Theme.small).foregroundStyle(Theme.muted)
                                 if let n = reading.unallocatedDayTokens, n > 0 {
-                                    Text(String(localized: "时间未分配到具体日期 · \(n.formatted()) token")).font(Theme.small)
+                                    Text(String(localized: "时间未分配到具体日期 · \(n.formatted(.number.locale(AppLanguage.locale))) token")).font(Theme.small)
                                 }
                                 if reading.conflict { Text("累计读数出现冲突，当前展示最近可信读数。").font(Theme.small) }
                             }
@@ -493,7 +493,7 @@ struct RequestInspector: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 PageHeading(title: ShortFormat.model(detail.event.model), subtitle: [
-                    detail.event.source.label, detail.event.timestamp?.formatted(), detail.event.billingChannelLabel
+                    detail.event.source.label, detail.event.timestamp?.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: AppLanguage.locale)), detail.event.billingChannelLabel
                 ].compactMap { $0 }.joined(separator: " · "))
                 RequestMeasurementDetails(event: detail.event)
                 if let c = detail.estimate {
@@ -501,15 +501,15 @@ struct RequestInspector: View {
                     SectionHeading(title: String(localized: "API 等价值"), detail: detail.money.marked + " · " + c.tier)
                     Text(detail.money.notes.joined(separator: " · ")).font(Theme.small)
                     Text(String(localized: "每百万 token · \(c.currency)")).font(Theme.small).foregroundStyle(Theme.muted)
-                    field(String(localized: "输入"), c.inputPerMillion.formatted())
-                    field(String(localized: "输出"), c.outputPerMillion.formatted())
-                    field(String(localized: "缓存读取"), c.cacheReadPerMillion?.formatted() ?? String(localized: "未提供"))
-                    field(String(localized: "缓存写入"), c.cacheWritePerMillion?.formatted() ?? String(localized: "未提供"))
+                    field(String(localized: "输入"), c.inputPerMillion.formatted(.number.locale(AppLanguage.locale)))
+                    field(String(localized: "输出"), c.outputPerMillion.formatted(.number.locale(AppLanguage.locale)))
+                    field(String(localized: "缓存读取"), c.cacheReadPerMillion?.formatted(.number.locale(AppLanguage.locale)) ?? String(localized: "未提供"))
+                    field(String(localized: "缓存写入"), c.cacheWritePerMillion?.formatted(.number.locale(AppLanguage.locale)) ?? String(localized: "未提供"))
                     Text(detail.priceStatus == .carried ? String(localized: "沿用最早价目") : String(localized: "按事件时间定价")).font(Theme.label)
                     if c.sourceURL.scheme == "https" {
-                        Link("价目来源 · \(c.effectiveFrom.formatted(date:.abbreviated,time:.omitted))", destination: c.sourceURL)
+                        Link("价目来源 · \(c.effectiveFrom.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: AppLanguage.locale)))", destination: c.sourceURL)
                     } else {
-                        Text("手动价目 · \(c.effectiveFrom.formatted(date:.abbreviated,time:.omitted))")
+                        Text("手动价目 · \(c.effectiveFrom.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: AppLanguage.locale)))")
                     }
                 } else {
                     Text(detail.unpricedReason ?? String(localized: "没有适用的模型价目或完整计量字段。")).foregroundStyle(Theme.muted)

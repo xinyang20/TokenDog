@@ -22,7 +22,16 @@ struct PreferencesWindow: View {
         _section = State(initialValue: section)
     }
     enum SettingSection: String, CaseIterable {
-        case sources = "数据来源", accounts = "联网额度", display = "显示", prices = "价目", general = "通用"
+        case sources, accounts, display, prices, general
+        var title: String {
+            switch self {
+            case .sources: String(localized: "数据来源")
+            case .accounts: String(localized: "联网额度")
+            case .display: String(localized: "显示")
+            case .prices: String(localized: "价目")
+            case .general: String(localized: "通用")
+            }
+        }
         var icon: String {
             switch self {
             case .sources: "externaldrive"
@@ -33,16 +42,21 @@ struct PreferencesWindow: View {
             }
         }
     }
+    private var sidebarWidth: CGFloat {
+        let font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        let label = SettingSection.allCases.map { ($0.title as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        return max(155, ceil(label) + 100)
+    }
     var body: some View {
 
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
                 BrandLockup(compact: true).padding(.bottom, 14).padding(.leading, 7)
                 ForEach(SettingSection.allCases, id: \.self) { item in
-                    NavigationItem(title: item.rawValue, icon: item.icon, selected: section == item) { section = item }
+                    NavigationItem(title: item.title, icon: item.icon, selected: section == item) { section = item }
                 }
                 Spacer()
-            }.padding(12).frame(width: 155).frame(maxHeight: .infinity).background(Theme.rail)
+            }.padding(12).frame(width: sidebarWidth).frame(maxHeight: .infinity).background(Theme.rail)
             Rectangle().fill(Theme.border).frame(width: 1)
             Group {
                 switch section {
@@ -50,13 +64,13 @@ struct PreferencesWindow: View {
             case .sources: pane { SourcesView(store: store) }
             case .accounts: pane { QuotaConnections(center: quotas) }
             case .display: pane {
-                PageHeading(title: "显示", subtitle: "主题、外观与桌面入口")
+                PageHeading(title: String(localized: "显示"), subtitle: String(localized: "主题、外观与桌面入口"))
                 MenuBarSettings(store: store, quotas: quotas)
                 Card {
                     @Bindable var appearance = AppearanceSettings.shared
                     VStack(alignment: .leading, spacing: 12) {
                         Picker("主题包", selection: $appearance.pack) {
-                            ForEach(ThemePack.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                            ForEach(ThemePack.allCases, id: \.self) { Text($0.title).tag($0) }
                         }.pickerStyle(.segmented)
                         HStack(spacing: 8) {
                             Text("主题色")
@@ -79,14 +93,14 @@ struct PreferencesWindow: View {
                             }
                         }
                         Picker("外观", selection: $appearance.mode) {
-                            ForEach(DisplayAppearance.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                            ForEach(DisplayAppearance.allCases, id: \.self) { Text($0.title).tag($0) }
                         }.pickerStyle(.segmented)
                     }
                 }
                 Card {
                     VStack(alignment: .leading, spacing: 8) {
                         Picker("选择器玻璃效果", selection: $glassMode) {
-                            ForEach(SelectorGlassMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                            ForEach(SelectorGlassMode.allCases, id: \.self) { Text($0.title).tag($0) }
                         }.pickerStyle(.segmented)
                         if glassMode == .custom {
                             HStack {
@@ -100,7 +114,7 @@ struct PreferencesWindow: View {
                 Card {
                     @Bindable var display = NumberDisplay.shared
                     Picker("数量单位", selection: $display.units) {
-                        ForEach(TokenUnits.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        ForEach(TokenUnits.allCases, id: \.self) { Text($0.title).tag($0) }
                     }.pickerStyle(.segmented)
                 }
                 Card {
@@ -110,9 +124,9 @@ struct PreferencesWindow: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Toggle("显示灵动岛", isOn: $store.islandEnabled)
                         if store.islandEnabled {
-                            Picker("形状", selection: $islandShape) { ForEach(IslandShape.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
-                            Picker("左侧", selection: $leftMetric) { ForEach(IslandMetric.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
-                            Picker("右侧", selection: $rightMetric) { ForEach(IslandMetric.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+                            Picker("形状", selection: $islandShape) { ForEach(IslandShape.allCases, id: \.self) { Text($0.title).tag($0) } }
+                            Picker("左侧", selection: $leftMetric) { ForEach(IslandMetric.allCases, id: \.self) { Text($0.title).tag($0) } }
+                            Picker("右侧", selection: $rightMetric) { ForEach(IslandMetric.allCases, id: \.self) { Text($0.title).tag($0) } }
                         }
                     }
                 }
@@ -129,20 +143,20 @@ struct PreferencesWindow: View {
                 }
             }
             case .prices: pane {
-                PageHeading(title: "模型价目", subtitle: "每百万 token 的标准价。先预览差异，再确认重算。")
+                PageHeading(title: String(localized: "模型价目"), subtitle: String(localized: "每百万 token 的标准价。先预览差异，再确认重算。"))
                 Toggle("每天自动更新公开价目", isOn: $store.automaticPrices)
                 if !store.priceUpdateStatus.isEmpty { Text(store.priceUpdateStatus).font(Theme.small) }
                 Toggle("读取汇率", isOn: $store.readsRates)
                 Picker("金额币种", selection: $store.moneyMode) {
                     ForEach(MoneyMode.allCases, id: \.self) { mode in
-                        Text(mode.rawValue).tag(mode).disabled(mode != .automatic && store.monthlyRates.isEmpty)
+                        Text(mode.title).tag(mode).disabled(mode != .automatic && store.monthlyRates.isEmpty)
                     }
                 }.pickerStyle(.segmented)
                 if !store.fxStatus.isEmpty { Text(store.fxStatus).foregroundStyle(Theme.warning) }
                 if let latest = store.monthlyRates.first {
-                    DisclosureGroup("月汇率 · " + latest.month + " · 最近读取 " + windowDate(store.monthlyRates.map(\.fetched).max()), isExpanded: $showsRates) {
+                    DisclosureGroup(String(localized: "月汇率 · \(latest.month) · 最近读取 \(windowDate(store.monthlyRates.map(\.fetched).max()))"), isExpanded: $showsRates) {
                         ForEach(store.monthlyRates, id: \.month) { item in
-                            Text(item.month + "　1 USD = " + item.rate.formatted(.number.precision(.fractionLength(4))) + " CNY　" + String(item.days) + " 个发布日")
+                            Text(String(localized: "\(item.month)　1 USD = \(item.rate.formatted(.number.locale(AppLanguage.locale).precision(.fractionLength(4)))) CNY　\(String(item.days)) 个发布日"))
                                 .help(item.first + " — " + item.last + " · " + item.source.absoluteString)
                         }
                     }
@@ -158,9 +172,9 @@ struct PreferencesWindow: View {
                         ForEach(PriceBook.catalogModels.filter { priceSearch.isEmpty || $0.localizedCaseInsensitiveContains(priceSearch) }.prefix(100), id: \.self) { model in
                             if let price = PriceBook.rates(model: model) {
                                 GridRow {
-                                    Text(model).lineLimit(1); Text(price.inputPerMillion.formatted())
-                                    Text(price.cacheReadPerMillion?.formatted() ?? "—"); Text(price.outputPerMillion.formatted())
-                                    if price.sourceURL.scheme == "https" { Link(price.currency, destination: price.sourceURL) } else { Text("手动 · " + price.currency) }
+                                    Text(model).lineLimit(1); Text(price.inputPerMillion.formatted(.number.locale(AppLanguage.locale)))
+                                    Text(price.cacheReadPerMillion?.formatted(.number.locale(AppLanguage.locale)) ?? "—"); Text(price.outputPerMillion.formatted(.number.locale(AppLanguage.locale)))
+                                    if price.sourceURL.scheme == "https" { Link(price.currency, destination: price.sourceURL) } else { Text(String(localized: "手动 · \(price.currency)")) }
                                 }.font(Theme.small).monospacedDigit()
                             }
                         }
@@ -168,7 +182,8 @@ struct PreferencesWindow: View {
                 }
             }
             case .general: pane {
-                PageHeading(title: "通用", subtitle: "账户额度的刷新独立于本地文件扫描。")
+                PageHeading(title: String(localized: "通用"), subtitle: String(localized: "账户额度的刷新独立于本地文件扫描。"))
+                Card { LanguagePreference() }
                 Card {
                     VStack(alignment: .leading, spacing: 4) {
                         Toggle("打开主窗口、菜单栏面板或灵动岛时刷新", isOn: $store.refreshOnOpen)
@@ -185,8 +200,8 @@ struct PreferencesWindow: View {
                             do {
                                 if value { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
                                 enabledLogin = SMAppService.mainApp.status == .enabled
-                                loginInfo = SMAppService.mainApp.status == .requiresApproval ? "请在系统设置的「登录项」中允许启动。" : nil
-                            } catch { loginInfo = "无法修改登录项。请在系统设置中检查 TokenDog 的权限。" }
+                                loginInfo = SMAppService.mainApp.status == .requiresApproval ? String(localized: "请在系统设置的「登录项」中允许启动。") : nil
+                            } catch { loginInfo = String(localized: "无法修改登录项。请在系统设置中检查 TokenDog 的权限。") }
                         })).disabled(DemoMode.isEnabled)
                         if let loginInfo { Text(loginInfo).font(Theme.label) }
                     }

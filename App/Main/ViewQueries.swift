@@ -29,9 +29,9 @@ extension LedgerTotals {
     }
     var priceComposition: String {
         var parts = Dictionary(grouping: money, by: \.tier).sorted { $0.key < $1.key }.map { tier, buckets in
-            tier + " " + MoneyDisplay.shared.value(buckets, total: Set(money.map(\.channel)).count > 1).formatted
+            CoreLanguage.display(tier) + " " + MoneyDisplay.shared.value(buckets, total: Set(money.map(\.channel)).count > 1).formatted
         }
-        if tokens > pricedTokens { parts.append("未估值 " + (tokens - pricedTokens).formatted() + " token") }
+        if tokens > pricedTokens { parts.append(String(localized: "未估值 \((tokens - pricedTokens).formatted(.number.locale(AppLanguage.locale))) token")) }
         return parts.joined(separator: " · ")
     }
     var comparableAmount: Double? {
@@ -47,7 +47,7 @@ extension LedgerTotals {
     var cacheHitRate: String {
         let prompt = input + cacheRead + cacheWrite
         guard prompt > 0 else { return "—" }
-        return (Double(cacheRead) / Double(prompt)).formatted(.percent.precision(.fractionLength(1)))
+        return (Double(cacheRead) / Double(prompt)).formatted(.percent.locale(AppLanguage.locale).precision(.fractionLength(1)))
     }
 }
 
@@ -168,5 +168,5 @@ extension Bucket {
 }
 
 func speedLabel(_ value: Double?, _ unit: String) -> String {
-    value.map { $0.formatted(.number.precision(.fractionLength(0))) + " " + unit } ?? "—"
+    value.map { $0.formatted(.number.locale(AppLanguage.locale).precision(.fractionLength(0))) + " " + unit } ?? "—"
 }

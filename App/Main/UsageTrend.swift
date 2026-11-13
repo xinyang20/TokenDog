@@ -74,16 +74,16 @@ struct UsageTrendCard: View {
         return Card {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    SectionHeading(title: "用量趋势", detail: detail(visible))
+                    SectionHeading(title: String(localized: "用量趋势"), detail: detail(visible))
                     Spacer()
                     if range.focus != nil {
                         Button("回到最近") { range.focus = nil }.buttonStyle(.link)
                     }
-                    SegmentStrip(options: [LedgerDimension.source, .model], value: $grouping) { $0 == .source ? "工具" : "模型" }
-                    SegmentStrip(options: Bucket.allCases, value: Binding(get: { range.bucket }, set: { range = TrendRange(bucket: $0) })) { $0.rawValue }
+                    SegmentStrip(options: [LedgerDimension.source, .model], value: $grouping) { $0 == .source ? String(localized: "工具") : String(localized: "模型") }
+                    SegmentStrip(options: Bucket.allCases, value: Binding(get: { range.bucket }, set: { range = TrendRange(bucket: $0) })) { $0.title }
                 }
                 if current && failed {
-                    QueryNotice(phase: .failed, noun: "用量趋势") { retry += 1 }
+                    QueryNotice(phase: .failed, noun: String(localized: "用量趋势")) { retry += 1 }
                 } else if current {
                     StackedTrend(points: points, periods: visible, bucket: range.bucket, by: grouping, dollars: dollars) { bin in
                         switch range.bucket {
@@ -114,13 +114,13 @@ struct UsageTrendCard: View {
     private func detail(_ periods: [DateInterval]) -> String {
         if let focus = range.focus {
             return range.bucket == .hour
-                ? focus.start.formatted(.dateTime.year().month().day()) + " · 逐小时"
-                : focus.start.formatted(.dateTime.year().month()) + " · 逐日"
+                ? String(localized: "\(focus.start.formatted(.dateTime.locale(AppLanguage.locale).year().month().day())) · 逐小时")
+                : focus.start.formatted(.dateTime.locale(AppLanguage.locale).year().month()) + String(localized: " · 逐日")
         }
         switch range.bucket {
-        case .hour: return "最近 24 小时"
-        case .day: return "最近 30 个自然日"
-        case .month: return "最近 \(periods.count) 个自然月"
+        case .hour: return String(localized: "最近 24 小时")
+        case .day: return String(localized: "最近 30 个自然日")
+        case .month: return String(localized: "最近 \(periods.count) 个自然月")
         }
     }
 }

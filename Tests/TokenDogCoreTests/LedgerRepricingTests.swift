@@ -36,6 +36,9 @@ import Testing
                     input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0))
             }
         }
+        events.append(UsageEvent(id: "scoped-name", source: .dsh, sessionID: "fixture",
+            model: "route/sample", timestamp: Date(timeIntervalSince1970: 20),
+            input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0))
         try ledger.upsert(events)
         let old = [rate(1,10),rate(3,30)]
         let new = old + [rate(2,20)]
@@ -43,18 +46,18 @@ import Testing
         let newCatalog = PriceCatalog(official: [:], additional: ["route/sample": new], version: "new")
         try ledger.db.transaction {
             let count = try ledger.applyCatalog(oldCatalog)
-            #expect(count == 6)
+            #expect(count == 7)
         }
         try ledger.db.transaction {
             let count = try ledger.applyCatalog(newCatalog)
-            #expect(count == 2)
+            #expect(count == 3)
         }
         let detail = try ledger.details()
         for row in detail {
             let fresh = PriceBook.codedValuation(row.event, catalog: newCatalog)
             #expect(row.estimate?.amount == fresh.estimate?.amount)
         }
-        #expect(try ledger.totals().usd == 12)
+        #expect(try ledger.totals().usd == 14)
         try ledger.db.transaction {
             let count = try ledger.applyCatalog(newCatalog)
             #expect(count == 0)

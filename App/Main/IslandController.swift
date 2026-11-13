@@ -2,7 +2,14 @@ import AppKit
 import SwiftUI
 
 enum IslandShape: String, CaseIterable {
-  case automatic = "自动", notch = "刘海", pill = "药丸"
+  case automatic, notch, pill
+    var title: String {
+        switch self {
+        case .automatic: String(localized: "自动")
+        case .notch: String(localized: "刘海")
+        case .pill: String(localized: "药丸")
+        }
+    }
 }
 
 struct IslandDisplaySelection {
@@ -26,10 +33,15 @@ struct IslandDisplaySelection {
 }
 
 enum IslandMetric: String, CaseIterable {
-  case today = "今日 token"
-  case cost = "API 估值"
-  case speed = "最近速度"
-  case quota = "订阅额度"
+  case today, cost, speed, quota
+    var title: String {
+        switch self {
+        case .today: String(localized: "今日 token")
+        case .cost: String(localized: "API 估值")
+        case .speed: String(localized: "最近速度")
+        case .quota: String(localized: "订阅额度")
+        }
+    }
 }
 
 struct IslandWings: Equatable {

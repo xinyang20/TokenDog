@@ -4,7 +4,7 @@ import TokenDogCore
 enum MenuPeriod: String, Codable, CaseIterable {
     case today, week
 
-    var title: String { self == .today ? "今日" : "近 7 天" }
+    var title: String { self == .today ? String(localized: "今日") : String(localized: "近 7 天") }
 
     func interval(at date: Date, calendar: Calendar) -> DateInterval? {
         var filter = UsageFilter()

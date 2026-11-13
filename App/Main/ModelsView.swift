@@ -14,40 +14,40 @@ private struct ModelRow: Identifiable, Equatable {
         for route in routes ?? [] {
             let lane = [route.source.label, route.provider].compactMap { $0 }.joined(separator: " · ")
             guard let quote = PriceBook.rates(model: group.key, asOf: route.lastActive ?? .now, provider: route.provider, source: route.source) else {
-                descriptions.append(lane + " · 无适用价目")
+                descriptions.append(String(localized: "\(lane) · 无适用价目"))
                 continue
             }
             quotes.append(quote)
-            let read = quote.cacheReadPerMillion.map { $0.formatted() } ?? "未知"
-            let write = quote.cacheWritePerMillion.map { $0.formatted() } ?? "未知"
-            descriptions.append("\(lane) · \(Self.price(quote)) · 缓存读 \(read) / 写 \(write)\n\(windowDate(quote.effectiveFrom)) · \(quote.sourceURL.absoluteString)")
+            let read = quote.cacheReadPerMillion.map { $0.formatted(.number.locale(AppLanguage.locale)) } ?? String(localized: "未知")
+            let write = quote.cacheWritePerMillion.map { $0.formatted(.number.locale(AppLanguage.locale)) } ?? String(localized: "未知")
+            descriptions.append(String(localized: "\(lane) · \(Self.price(quote)) · 缓存读 \(read) / 写 \(write)\n\(windowDate(quote.effectiveFrom)) · \(quote.sourceURL.absoluteString)"))
         }
         rates = quotes
         rateDetail = descriptions.joined(separator: "\n")
     }
     var id: String { group.key }
-    var name: String { ShortFormat.model(group.displayName) }
+    var name: String { ShortFormat.model(group.key) }
     var sources: String { group.sources.map(\.label).joined(separator: "、") }
     var token: Int { group.totals.tokens }
     var amount: Double { group.totals.comparableAmount ?? 0 }
     var missing: Int { max(0, token - group.totals.pricedTokens) }
     var cacheEstimateNotes: String { CacheWriteDefault.notes(in: group.totals.money).joined(separator: " · ") }
     var state: String {
-        if !pricesLoaded { return "正在读取单价" }
-        if group.totals.pricedEvents == 0 { return rates.isEmpty ? "缺适用价目" : "有单价 · 缺计量" }
+        if !pricesLoaded { return String(localized: "正在读取单价") }
+        if group.totals.pricedEvents == 0 { return rates.isEmpty ? String(localized: "缺适用价目") : String(localized: "有单价 · 缺计量") }
         let tiers = Set(group.totals.money.map { bucket in
-            CacheWriteDefault.allCases.contains { bucket.tier.hasSuffix($0.label) } ? "官方价目" : bucket.tier
+            CacheWriteDefault.allCases.contains { bucket.tier.hasSuffix($0.label) } ? String(localized: "官方价目") : CoreLanguage.display(bucket.tier)
         }).sorted().joined(separator: " / ")
-        if group.totals.pricedEvents < group.totals.events { return "部分可估 · " + tiers }
-        return tiers + (group.totals.carriedTokens > 0 ? " · 沿用" : "")
+        if group.totals.pricedEvents < group.totals.events { return String(localized: "部分可估 · \(tiers)") }
+        return tiers + (group.totals.carriedTokens > 0 ? String(localized: " · 沿用") : "")
     }
     static func price(_ rates: MoneyEstimate) -> String {
-        "\(rates.tier) · \(rates.currency) \(rates.inputPerMillion.formatted()) / \(rates.outputPerMillion.formatted())"
+        String(localized: "\(CoreLanguage.display(rates.tier)) · \(rates.currency) \(rates.inputPerMillion.formatted(.number.locale(AppLanguage.locale))) / \(rates.outputPerMillion.formatted(.number.locale(AppLanguage.locale)))")
     }
     var price: String {
         let values = Set(rates.map(Self.price)).sorted()
         guard let first = values.first else { return "—" }
-        return values.count == 1 ? first : first + " 等\(values.count)档"
+        return values.count == 1 ? first : first + String(localized: " 等\(values.count)档")
     }
 }
 
@@ -85,21 +85,21 @@ struct ModelsView: View {
     }
     private var content: some View {
         VStack(alignment: .leading, spacing: Theme.spacing) {
-            PageHeading(title: "模型", subtitle: "查看模型分布、计价覆盖以及事件发生时适用的单价")
+            PageHeading(title: String(localized: "模型"), subtitle: String(localized: "查看模型分布、计价覆盖以及事件发生时适用的单价"))
             FilterChips(store: store)
             if !matrix.isEmpty { sourceCards }
             if shownFilter != store.filter.ledger() || phase == .empty {
-                QueryNotice(phase: store.queryService == nil ? query.phase : phase == .ready ? .loading : phase, noun: "模型", retry: refresh)
+                QueryNotice(phase: store.queryService == nil ? query.phase : phase == .ready ? .loading : phase, noun: String(localized: "模型"), retry: refresh)
                 Spacer()
             } else {
                 let total = modelRows.reduce(0) { $0 + $1.token }
                 let priced = modelRows.reduce(0) { $0 + $1.group.totals.pricedTokens }
                 MetricRibbon(items: [
-                    .init(label: "模型数量", value: String(modelRows.count), icon: "cpu.fill"),
-                    .init(label: "已定价 Token 覆盖率", value: total > 0 ? (Double(priced) / Double(total)).formatted(.percent.precision(.fractionLength(0...1))) : "—", icon: "checkmark.circle.fill"),
-                    .init(label: "未估值 Token", value: ShortFormat.tokens(total - priced), icon: "tag", help: (total - priced).formatted())])
+                    .init(label: String(localized: "模型数量"), value: String(modelRows.count), icon: "cpu.fill"),
+                    .init(label: String(localized: "已定价 Token 覆盖率"), value: total > 0 ? (Double(priced) / Double(total)).formatted(.percent.locale(AppLanguage.locale).precision(.fractionLength(0...1))) : "—", icon: "checkmark.circle.fill"),
+                    .init(label: String(localized: "未估值 Token"), value: ShortFormat.tokens(total - priced), icon: "tag", help: (total - priced).formatted(.number.locale(AppLanguage.locale)))])
                 HStack {
-                    SearchBox(query: $search, prompt: "搜索模型")
+                    SearchBox(query: $search, prompt: String(localized: "搜索模型"))
                     if phase == .failed {
                         Button("读取失败 · 重试") {
                             refresh()
@@ -114,7 +114,7 @@ struct ModelsView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(breakdown) { row in
                             let t = row.totals
-                            Text(row.source.label + " · 输入 " + t.input.formatted() + " · 输出 " + t.output.formatted() + " · 缓存读 " + t.cacheRead.formatted() + " · 缓存写 " + t.cacheWrite.formatted() + " · 其中推理 " + t.reasoning.formatted())
+                            Text(String(localized: "\(row.source.label) · 输入 \(t.input.formatted(.number.locale(AppLanguage.locale))) · 输出 \(t.output.formatted(.number.locale(AppLanguage.locale))) · 缓存读 \(t.cacheRead.formatted(.number.locale(AppLanguage.locale))) · 缓存写 \(t.cacheWrite.formatted(.number.locale(AppLanguage.locale))) · 其中推理 \(t.reasoning.formatted(.number.locale(AppLanguage.locale)))"))
                                 .font(Theme.small)
                         }
                     }
@@ -172,10 +172,10 @@ struct ModelsView: View {
                         expanded = nil
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(source?.label ?? "全部工具").font(Theme.label.bold())
-                            Text(ShortFormat.tokens(sum) + " token · " + (Double(sum) / Double(max(1,total))).formatted(.percent.precision(.fractionLength(0...1))))
-                            Text((priced < sum && (amount.usd != nil || amount.cny != nil) ? "≥ " : "") + amount.marked(compact: true) + " · " + String(Set(rows.map(\.model)).count) + " 个模型")
-                            Text(sum > 0 ? "定价覆盖 " + (Double(priced) / Double(sum)).formatted(.percent.precision(.fractionLength(0...1))) : "仅有活动记录")
+                            Text(source?.label ?? String(localized: "全部工具")).font(Theme.label.bold())
+                            Text(String(localized: "\(ShortFormat.tokens(sum)) token · \((Double(sum) / Double(max(1,total))).formatted(.percent.locale(AppLanguage.locale).precision(.fractionLength(0...1))))"))
+                            Text(String(localized: "\((priced < sum && (amount.usd != nil || amount.cny != nil) ? "≥ " : ""))\(amount.marked(compact: true)) · \(String(Set(rows.map(\.model)).count)) 个模型"))
+                            Text(sum > 0 ? String(localized: "定价覆盖 \((Double(priced) / Double(sum)).formatted(.percent.locale(AppLanguage.locale).precision(.fractionLength(0...1))))") : String(localized: "仅有活动记录"))
                         }.font(Theme.small).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(7)
                             .background(store.filter.source == source ? Theme.accent.opacity(0.13) : Theme.layer, in: RoundedRectangle(cornerRadius: 8))
                             .contentShape(Rectangle())
@@ -219,7 +219,7 @@ private struct ModelPriceTable: View {
             }.width(min: 100, ideal: 175)
             TableColumn("工具", value: \.sources).width(min: 64, ideal: 105)
             TableColumn("Token", value: \.token) { r in
-                Text(r.group.totals.tokenText).monospacedDigit().help(r.token.formatted())
+                Text(r.group.totals.tokenText).monospacedDigit().help(r.token.formatted(.number.locale(AppLanguage.locale)))
             }.width(min: 48, ideal: 75)
             TableColumn("估值", value: \.amount) { r in Text(r.group.totals.costText(compact: true)).monospacedDigit()
             }.width(min: 48, ideal: 75)
@@ -250,8 +250,8 @@ private struct ModelPriceTable: View {
     private func reason(_ r: ModelRow) -> String {
         let known = knownTokens
         let pct = known > 0 ? Double(r.missing) / Double(known) : 0
-        let reason = r.group.unpricedReasons.max(by: { $0.value < $1.value })?.key ?? "缺计量字段"
-        return "\(reason) · 总 token 的 \(pct.formatted(.percent.precision(.fractionLength(1))))"
+        let reason = r.group.unpricedReasons.max(by: { $0.value < $1.value }).map { CoreLanguage.display($0.key) } ?? String(localized: "缺计量字段")
+        return String(localized: "\(reason) · 总 token 的 \(pct.formatted(.percent.locale(AppLanguage.locale).precision(.fractionLength(1))))")
     }
 }
 
@@ -269,7 +269,7 @@ private struct ManualPriceForm: View {
     @State private var busy = false
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.spacing) {
-            PageHeading(title: "填写模型价格", subtitle: ShortFormat.model(model))
+            PageHeading(title: String(localized: "填写模型价格"), subtitle: ShortFormat.model(model))
             Text("仅在官方价目不适用时使用。每百万 token 的价格。缓存单价未公开时留空，只有明确免费时才填 0。").font(Theme.label).foregroundStyle(Theme.muted)
             Grid(alignment: .leading) {
                 GridRow {
@@ -297,7 +297,7 @@ private struct ManualPriceForm: View {
                 }
                 GridRow {
                     Text("生效日期")
-                    CalendarField("生效日期", selection: $since, includesTime: false, latest: .now, showsLabel: false)
+                    CalendarField(String(localized: "生效日期"), selection: $since, includesTime: false, latest: .now, showsLabel: false)
                 }
             }
             if let error { Text(error).foregroundStyle(Theme.danger).font(Theme.small) }
@@ -319,7 +319,7 @@ private struct ManualPriceForm: View {
         guard let i = amount(input), let o = amount(output), read.isEmpty || amount(read) != nil,
             write.isEmpty || amount(write) != nil
         else {
-            error = "请填写非负的十进制价格。"
+            error = String(localized: "请填写非负的十进制价格。")
             return
         }
         guard let s = store.queryService else { return }
@@ -332,6 +332,6 @@ private struct ManualPriceForm: View {
             try await s.repriceChanged()
             try await store.reload()
             dismiss()
-        } catch { self.error = "价目未能保存。请核对模型和单价。" }
+        } catch { self.error = String(localized: "价目未能保存。请核对模型和单价。") }
     }
 }

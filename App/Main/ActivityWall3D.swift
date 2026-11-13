@@ -99,9 +99,9 @@ struct ActivityWall3D: View {
                 let active = dates.filter { (data[$0]?.events ?? 0) > 0 }
                 let longest = dates.split { (data[$0]?.events ?? 0) == 0 }.map(\.count).max() ?? 0
                 let peak = dates.filter { data[$0]?.known ?? 0 > 0 }.max { (data[$0]?.tokens ?? 0) < (data[$1]?.tokens ?? 0) }
-                Text(ShortFormat.tokens(data.values.reduce(0) { $0 + $1.tokens }) + " token · " + MoneyDisplay.shared.value(data.values.flatMap(\.money), total: true).formatted)
+                Text(String(localized: "\(ShortFormat.tokens(data.values.reduce(0) { $0 + $1.tokens })) token · \(MoneyDisplay.shared.value(data.values.flatMap(\.money), total: true).formatted)"))
                 Text("活跃 \(active.count) 天 · 最长连续 \(longest) 天")
-                if let peak { Text("峰值 " + peak.formatted(.dateTime.month().day())) }
+                if let peak { Text(String(localized: "峰值 \(peak.formatted(.dateTime.locale(AppLanguage.locale).month().day()))")) }
                 Spacer()
                 Slider(value: $zoom, in: 0.55...2.5).frame(width: 72).accessibilityLabel("缩放")
                 Button("重置视角") { angle = -0.22; pitch = 0.55; zoom = 1 }
