@@ -34,10 +34,19 @@ enum CursorReader {
             let rawModel = row.string("model") ?? row.string("Model")
             let model = ["auto", "default"].contains(rawModel?.lowercased() ?? "") ? "Cursor Auto" : rawModel
             let usage = row.field("tokenUsage")
-            let input = integer(usage?["inputTokens"] ?? row["Input (w/o Cache Write)"])
-            let output = integer(usage?["outputTokens"] ?? row["Output Tokens"])
-            let read = integer(usage?["cacheReadTokens"] ?? row["Cache Read"])
-            let write = integer(usage?["cacheWriteTokens"] ?? row["Input (w/ Cache Write)"])
+            // Cursor's JSON leaves out counts that are zero: a lane missing from a present
+            // tokenUsage is zero, and a call that is not token based has no tokens at all.
+            // An exported CSV cell is taken as written.
+            let untokenized = !isCSV && usage == nil && row["isTokenBasedCall"] as? Bool == false
+            func lane(_ key: String, _ column: String) -> Int? {
+                if isCSV { return integer(row[column]) }
+                guard let usage else { return untokenized ? 0 : nil }
+                return usage[key] == nil ? 0 : integer(usage[key])
+            }
+            let input = lane("inputTokens", "Input (w/o Cache Write)")
+            let output = lane("outputTokens", "Output Tokens")
+            let read = lane("cacheReadTokens", "Cache Read")
+            let write = lane("cacheWriteTokens", "Input (w/ Cache Write)")
             let total = integer(row["Total Tokens"])
             let session = row.string("conversationId") ?? row.string("Conversation ID")
             let native = nativeID(row)
@@ -56,9 +65,14 @@ enum CursorReader {
             let event = UsageEvent(id: id, source: .cursor, sessionID: session ?? "未关联会话/" + id,
                                    model: model, provider: "cursor", timestamp: date, input: input,
                                    output: output, cacheRead: read, cacheWrite: write, reportedTotal: total)
-            if observations[id]?.total == nil || event.total != nil { observations[id] = event }
+            if evidence(event) >= evidence(observations[id]) { observations[id] = event }
         }
         return Array(observations.values)
+    }
+
+    /// A zero reading never displaces a metered one, and an unknown reading displaces neither.
+    private static func evidence(_ event: UsageEvent?) -> Int {
+        event?.total.map { $0 > 0 ? 2 : 1 } ?? 0
     }
 
     private static func nativeID(_ row: [String: Any]) -> String? {
@@ -129,7 +143,7 @@ enum CursorReader {
                     // A native id proves both observations represent one event.
                     // A known meter and an identified composer may come from
                     // different exports, without adding their counts together.
-                    let known = previous.total == nil && row.total != nil ? row : previous
+                    let known = evidence(row) > evidence(previous) ? row : previous
                     let session = previous.sessionID.hasPrefix("未关联会话/") ? row.sessionID : previous.sessionID
                     let bot = CursorActivity.hasBotEvidence(previous) || CursorActivity.hasBotEvidence(row)
                     output.events[index] = mapped(known, session: session, projects: projects, bot: bot)

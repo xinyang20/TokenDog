@@ -186,7 +186,7 @@ struct PricingRevisionTests {
     #expect(PriceBook.rates(model: "gpt-5.3-codex-spark", asOf: holiday) == nil)
   }
 
-  @Test func cursorGrokEstimatesOnlyProvenRatesForGroupedObservations() throws {
+  @Test func cursorGrokGroupedObservationsAboveTheThresholdUseTheMarkedBaseTier() throws {
     let time = try instant("2026-11-05T12:00:00Z")
     func quote(_ model: String, input: Int, read: Int, output: Int) -> MoneyEstimate? {
       PriceBook.estimate(UsageEvent(id: "synthetic", source: .cursor, sessionID: "s",
@@ -194,8 +194,11 @@ struct PricingRevisionTests {
         cacheRead: read))
     }
     let fast = try #require(quote("grok-4.7-high-fast", input: 200_000, read: 56_000, output: 2_000))
-    #expect(fast.amount == Decimal(string: "0.88"))
-    #expect(quote("grok-4.7-high", input: 200_000, read: 56_001, output: 0) == nil)
+    #expect(fast.amount == Decimal(string: "0.88") && !fast.usesBaseContext && fast.tierCode == "official")
+    let grouped = try #require(quote("grok-4.7-high", input: 200_000, read: 56_001, output: 0))
+    #expect(grouped.amount == Decimal(string: "0.4280005") && grouped.inputPerMillion == 2)
+    #expect(grouped.usesBaseContext && grouped.tierCode == "official_base_context")
+    #expect(StoredPriceTerms(grouped).baseContext == true && StoredPriceTerms(fast).baseContext == nil)
     #expect(quote("cursor-grok-4.6-high-fast", input: 1_000_000, read: 0, output: 0)?.amount == 4)
     #expect(quote("cursor-grok-4.6-medium", input: 1_000_000, read: 0, output: 0)?.amount == 2)
     #expect(quote("grok-bot-default", input: 1_000, read: 0, output: 0) == nil)
@@ -217,12 +220,67 @@ struct PricingRevisionTests {
     #expect(PriceBook.rates(model: "gpt-5.4-medium", asOf: date, provider: "cursor")?.inputPerMillion == Decimal(string: "2.5"))
     #expect(PriceBook.rates(model: "gpt-6-astra-medium", asOf: date, provider: "devin")?.outputPerMillion == 50)
     #expect(PriceBook.rates(model: "gpt-6-sol-medium", asOf: date, provider: "devin")?.outputPerMillion == 10)
-    #expect(PriceBook.valuation(event("gpt-6-astra-medium", .devinCLI, "devin", read: 20, write: 100)).reason == "缺适用的缓存写入单价或时长")
+    let created = try #require(PriceBook.estimate(event("gpt-6-astra-medium", .devinCLI, "devin", read: 20, write: 100)))
+    #expect(created.cacheWriteDefault == .thirtyMinutes && created.cacheWritePerMillion == Decimal(string: "12.5"))
+    #expect(created.amount == Decimal(string: "0.01927"))
     #expect(PriceBook.valuation(event("gpt-6-sol-medium", .devinCLI, "devin", read: 20)).reason == "缺缓存写入计数")
     #expect(PriceBook.estimate(event("gpt-6-sol-medium", .devinCLI, "devin", read: 20, total: 1020)) != nil)
     #expect(PriceBook.rates(model: "gpt-6-astra-medium", asOf: date, provider: "unrelated") == nil)
     #expect(PriceBook.estimate(event("minimax-m3.1-flash-free", .openCode, "opencode-go", read: 80))?.amount == 0)
     #expect(PriceBook.estimate(event("minimax-m3.1-flash-free", .openCode, "other", read: 80)) == nil)
+  }
+
+  @Test func anUnknownCacheLifetimeUsesTheTariffDefaultForEverySource() throws {
+    let date = try instant("2026-11-14T12:00:00Z")
+    func event(_ source: SourceKind, _ provider: String, _ model: String, split: Int? = nil) -> UsageEvent {
+      var event = UsageEvent(id: "e", source: source, sessionID: "s", model: model, provider: provider,
+        timestamp: date, input: 0, output: 0, cacheRead: 0, cacheWrite: 100_000)
+      event.cacheWrite1h = split
+      return event
+    }
+    let harness = try #require(PriceBook.estimate(event(.dsh, "openai", "gpt-6.1-sol")))
+    #expect(harness.amount == Decimal(string: "0.25") && harness.cacheWriteDefault == .thirtyMinutes)
+    let relay = try #require(PriceBook.estimate(event(.openCode, "anthropic", "claude-fable-5-2")))
+    #expect(relay.amount == 1 && relay.cacheWriteDefault == .fiveMinutes)
+    let devin = try #require(PriceBook.estimate(event(.devinCLI, "devin", "claude-fable-5-2-xhigh")))
+    #expect(devin.amount == 1 && devin.tierCode == "official_cache_5m")
+    #expect(PriceBook.rates(model: "claude-fable-5-2-high", asOf: date, provider: "devin")?.outputPerMillion == 40)
+    // A split recorded by Claude Code is the tariff itself. An hour-long write costs twice the input rate.
+    let recorded = try #require(PriceBook.estimate(event(.claude, "anthropic", "claude-fable-5-2", split: 0)))
+    #expect(recorded.amount == 1 && recorded.cacheWriteDefault == nil && recorded.tierCode == "official")
+    #expect(PriceBook.estimate(event(.claude, "anthropic", "claude-fable-5-2", split: 100_000))?.amount == Decimal(string: "1.6"))
+    // A tariff that lists neither a write rate nor a default lifetime has nothing to fall back on.
+    #expect(PriceBook.valuation(event(.dsh, "deepseek", "deepseek-v4-pro")).reason == "缺适用的缓存写入单价或时长")
+  }
+
+  @Test func devinNamesThatCarryAReasoningEffortUseTheBareModelTariff() throws {
+    let date = try instant("2026-11-14T12:00:00Z")
+    #expect(PriceBook.withoutEffort("claude-fable-5-2-xhigh") == "claude-fable-5-2")
+    #expect(PriceBook.withoutEffort("swe-1-6-slow") == nil && PriceBook.withoutEffort("-high") == nil)
+    for effort in ["minimal", "low", "medium", "high", "xhigh", "max"] {
+      let quote = try #require(PriceBook.rates(model: "claude-opus-5-5-" + effort, asOf: date, provider: "devin"))
+      #expect(quote.inputPerMillion == 4 && quote.outputPerMillion == 20)
+    }
+    // The suffix is Devin's naming. Other routes match the name they recorded.
+    #expect(PriceBook.rates(model: "claude-opus-5-5-low", asOf: date, provider: "anthropic") == nil)
+    #expect(PriceBook.rates(model: "claude-opus-5-5-low", asOf: date, provider: "cursor") == nil)
+    func event(_ model: String) -> UsageEvent {
+      UsageEvent(id: "e", source: .devinCLI, sessionID: "s", model: model, provider: "devin",
+        timestamp: date, input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0)
+    }
+    // A bare name without a tariff leaves the record as it was.
+    #expect(PriceBook.valuation(event("swe-2-max")).reason == "未核实该模型的每 token 公开单价")
+    func price(_ model: String, _ input: Int) -> PriceRow {
+      PriceRow(models: [model], currency: "USD", source: URL(string: "tokendog://prices/manual")!,
+        since: date, input: Decimal(input), output: 0, read: 0, write: 0, rule: nil)
+    }
+    func amount(_ rows: [String: [PriceRow]]) -> Decimal? {
+      let catalog = PriceCatalog(official: [:], additional: rows, version: "fixture")
+      return PriceBook.codedValuation(event("lab-model-high"), catalog: catalog).estimate?.amount
+    }
+    #expect(amount(["lab-model": [price("lab-model", 3)]]) == 3)
+    // A price entered for the full name is more specific than the bare model's.
+    #expect(amount(["lab-model": [price("lab-model", 3)], "lab-model-high": [price("lab-model-high", 7)]]) == 7)
   }
 
   @Test func modelRatesUseEachObservedProviderWithinTheSelectedRange() throws {

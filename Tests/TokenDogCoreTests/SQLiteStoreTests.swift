@@ -69,13 +69,26 @@ private func create(_ url: URL) throws -> SQLiteConnection {
         #expect(events.count == 1)
         let event = try #require(events.first)
         #expect(event.total == 18)
+        #expect(event.cacheRead == 7 && event.cacheWrite == 0)
         #expect(event.timestamp == Date(timeIntervalSince1970: 999))
         #expect(event.project == "/example/project")
         #expect(event.firstTokenMS == 80)
         #expect(event.reportedSpeed == 8 && event.contextTokens == 27 && event.contextWindow == nil)
         #expect(!String(decoding: try JSONEncoder().encode(events), as: UTF8.self).contains("PRIVATE_TEST_MARKER"))
-        try writer.execute("COMMIT")
-        #expect(try DatabaseReaders.read(url, source: .devinCLI).count == 2)
+        try writer.execute("""
+            COMMIT;
+            INSERT INTO message_nodes VALUES
+            (5,'s','{"role":"assistant","metadata":{"request_id":"nulls","metrics":{"input_tokens":3,"output_tokens":14,"cache_read_tokens":null,"cache_creation_tokens":40549,"context_input_tokens":null}}}',1003),
+            (6,'s','{"role":"assistant","metadata":{"request_id":"summary","num_tokens":9}}',1004);
+            """)
+        let rows = try DatabaseReaders.read(url, source: .devinCLI)
+        #expect(rows.count == 4)
+        // A null cache lane beside reported input and output is zero. A row without metrics stays unknown.
+        let created = try #require(rows.first { $0.cacheWrite == 40549 })
+        #expect(created.cacheRead == 0 && created.total == 40566)
+        #expect(rows.first { $0.total == 15 }?.cacheRead == 0)
+        let summary = try #require(rows.first { $0.input == nil })
+        #expect(summary.output == 9 && summary.cacheRead == nil && summary.cacheWrite == nil)
     }
 }
 

@@ -97,6 +97,22 @@ struct LogReaderTests {
         #expect(rows.first { $0.model == "served" }?.durationMS == 100)
     }
 
+    @Test func dshOmittedCacheLanesAreZeroOnceTheTotalAccountsForTheRest() throws {
+        let session = #"{"type":"session","id":"s","cwd":"/my/project"}"#
+        func message(_ step: Int, _ usage: String) -> String {
+            #"{"type":"assistant/message","seq":\#(step),"time":\#(1000 + step),"data":{"turn":1,"step":\#(step),"message":{"id":"m\#(step)","source":{"provider":"p","model":"m"}},"usage":\#(usage)}}"#
+        }
+        let raw = [session,
+            message(1, #"{"inputTokens":3,"outputTokens":48,"totalTokens":10583,"cacheWriteTokens":10532}"#),
+            message(2, #"{"inputTokens":11232,"outputTokens":215,"totalTokens":11447}"#),
+            message(3, #"{"inputTokens":0,"outputTokens":0,"totalTokens":0}"#),
+            message(4, #"{"inputTokens":5,"outputTokens":1,"totalTokens":9}"#),
+            message(5, #"{"inputTokens":5,"outputTokens":1}"#)].joined(separator: "\n")
+        let rows = try read(frame(raw), .dsh, name: "session.v4.jsonl.zstd").sorted { $0.timestamp! < $1.timestamp! }
+        #expect(rows.map(\.cacheRead) == [0, 0, 0, nil, nil])
+        #expect(rows.map(\.cacheWrite) == [10532, 0, 0, nil, nil])
+    }
+
     @Test func incompleteJSONRetriesInsteadOfCommittingAFile() throws {
         #expect(throws: ImportError.self) {
             try read(Data((header + "\n" + #"{"type":"event_msg""#).utf8), .codex)

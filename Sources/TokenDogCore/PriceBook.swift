@@ -12,6 +12,21 @@ public enum CacheWriteDefault: Int, Codable, CaseIterable, Sendable {
     }
 }
 
+/// Estimates that rest on a default tariff tier because the source did not record the tier it used.
+public enum TariffDefault {
+    static let baseContextTier = "official_base_context"
+    public static var baseContextLabel: String { String(localized: "汇总记录按基础上下文档估算", bundle: .module) }
+
+    public static func notes(in money: [MoneyBucket]) -> [String] {
+        let base = money.contains { (LedgerVocabulary.tierCodes[$0.tier] ?? $0.tier) == baseContextTier }
+        return CacheWriteDefault.notes(in: money) + (base ? [baseContextLabel] : [])
+    }
+
+    public static func applies(to tier: String) -> Bool {
+        (LedgerVocabulary.tierCodes[tier] ?? tier).hasPrefix("official_")
+    }
+}
+
 public struct MoneyEstimate: Equatable, Sendable {
     public var tier: String { LedgerVocabulary.tierLabel(tierCode) }
     var tierCode: String {
@@ -20,7 +35,7 @@ public struct MoneyEstimate: Equatable, Sendable {
         case .liteLLM: return "public_litellm"
         case .modelsDev: return "public_modelsdev"
         case .openRouter: return "public_openrouter"
-        case nil: return cacheWriteDefault?.tierCode ?? "official"
+        case nil: return usesBaseContext ? TariffDefault.baseContextTier : cacheWriteDefault?.tierCode ?? "official"
         }
     }
     public let amount: Decimal
@@ -33,6 +48,7 @@ public struct MoneyEstimate: Equatable, Sendable {
     public let cacheWritePerMillion: Decimal?
     public let isCarriedForward: Bool
     public let cacheWriteDefault: CacheWriteDefault?
+    public let usesBaseContext: Bool
 }
 
 struct PriceRow: Codable, Equatable, Sendable {
@@ -78,7 +94,7 @@ public enum PriceBook {
         return URL.applicationSupportDirectory.appending(path: "TokenDog/price-updates.json")
     }()
     static let updates = PriceUpdates(official: prices, url: historyURL)
-    static let rulesVersion = "2026.11.r5.1"
+    static let rulesVersion = "2026.11.r5.2"
     public static var catalogVersion: String { rulesVersion + "/" + updates.version }
     public static var catalogModels: [String] { updates.models }
     public static func rates(model: String, asOf time: Date = .now, provider: String? = nil, source recordedSource: SourceKind? = nil) -> MoneyEstimate? {
@@ -146,11 +162,15 @@ public enum PriceBook {
         if ["cursor auto","auto","adaptive","summarizer","compactor","grok-bot-default","grok-bot-automation","grok-bot-cua"].contains(base) {
             return (nil, "unresolved_route")
         }
+        // Devin appends the reasoning effort to the model it ran. Effort changes how many tokens
+        // a request uses, not what a token costs, so the bare model's tariff applies when the
+        // full name has none of its own. The ledger keeps the full name.
+        let names = [base] + (allowed == "devin" ? [withoutEffort(base)].compactMap { $0 } : [])
         let preferred = event.displayCurrency ?? "USD"
         var firstReason: String?
-        func tryRows(_ rows: [PriceRow]) -> (estimate: MoneyEstimate?, reason: String)? {
+        func tryRows(_ rows: [PriceRow], _ name: String) -> (estimate: MoneyEstimate?, reason: String)? {
             guard !rows.isEmpty else { return nil }
-            let result = valuation(event, model: base, provider: route, using: rows, referenceRate: referenceRate)
+            let result = valuation(event, model: name, provider: route, using: rows, referenceRate: referenceRate)
             if result.estimate != nil { return result }
             if firstReason == nil { firstReason = result.reason }
             switch result.reason {
@@ -158,19 +178,31 @@ public enum PriceBook {
             default: return result
             }
         }
-        for key in [allowed.map { $0 + "/" + base }, base].compactMap({ $0 }) {
-            guard let official = catalog.official[key] else { continue }
-            for currency in [preferred, preferred == "USD" ? "CNY" : "USD"] {
-                if let result = tryRows(official.filter { $0.currency == currency }) { return result }
+        for name in names {
+            for key in [allowed.map { $0 + "/" + name }, name].compactMap({ $0 }) {
+                guard let official = catalog.official[key] else { continue }
+                for currency in [preferred, preferred == "USD" ? "CNY" : "USD"] {
+                    if let result = tryRows(official.filter { $0.currency == currency }, name) { return result }
+                }
             }
         }
         let provider = ["cursor","devin","opencode-go"].contains(route ?? "") ? allowed : route
-        let extra = catalog.candidates(model: base, provider: provider)
-        if let result = tryRows(extra.filter(\.isManual)) { return result }
+        let extra = names.map { (name: $0, rows: catalog.candidates(model: $0, provider: provider)) }
+        for (name, rows) in extra {
+            if let result = tryRows(rows.filter(\.isManual), name) { return result }
+        }
         for feed in PriceFeed.allCases {
-            if let result = tryRows(extra.filter { $0.source == feed.url }) { return result }
+            for (name, rows) in extra {
+                if let result = tryRows(rows.filter { $0.source == feed.url }, name) { return result }
+            }
         }
         return (nil, firstReason ?? valuation(event, model: base, provider: route, using: []).reason)
+    }
+
+    static func withoutEffort(_ model: String) -> String? {
+        guard let effort = model.range(of: #"-(minimal|low|medium|high|xhigh|max)$"#, options: .regularExpression),
+              effort.lowerBound > model.startIndex else { return nil }
+        return String(model[..<effort.lowerBound])
     }
 
     /// A provider-scoped feed may have a different rate from an unscoped feed.
@@ -244,6 +276,7 @@ public enum PriceBook {
         var inputRate = row.input, outputRate = row.output, readRate = row.read
         var inputFactor = Decimal(1)
         var outputFactor = Decimal(1)
+        var usesBaseContext = false
         let claudeTariff = event.source == .claude && row.rule == "claude-cache"
         if claudeTariff, let mode = event.serviceMode {
             if mode.contains("fast") { return (nil, "unpriced_fast_mode") }
@@ -263,8 +296,10 @@ public enum PriceBook {
             } else if row.rule == "glm47-context", output >= 205 {
                 (inputRate, readRate, outputRate) = (3, 0.6, 14)
             }
+        // A Cursor record can sum several calls, so a prompt above the threshold does not show
+        // that any one call crossed it. Estimate at the base tariff, the lowest tier, and mark it.
         case "grok47-aggregate" where prompt > 256_000:
-            return (nil, "missing_context_tier")
+            usesBaseContext = true
         case "long272k" where prompt > 272_000:
             guard event.source != .cursor && !event.isDroidAggregate else { return (nil, "missing_context_tier") }
             inputFactor = 2
@@ -280,13 +315,13 @@ public enum PriceBook {
             }
         default: break
         }
-        // Devin and Droid meter cache creation without reporting its lifetime.
-        // Use a short-duration tariff only when the selected price row provides one.
-        // Claude Code reports which cache writes used the one-hour lifetime; an unknown split uses the default.
-        let claudeDefault = claudeTariff && event.cacheWrite1h == nil
-        let usesDefault = event.isDroidAggregate || (devin && row.defaultWriteDuration == .fiveMinutes) || claudeDefault
-        let defaultTTL = usesDefault && row.write == nil ? (claudeDefault ? .fiveMinutes : row.defaultWriteDuration) : nil
-        let writeRate = row.write ?? defaultTTL.map { _ in inputRate * 1.25 } ?? (claudeTariff ? inputRate * 1.25 : nil)
+        // Only Claude Code reports how long a cache write lives. Every other record with cache
+        // creation, and a Claude Code record without that split, uses the tariff's default
+        // lifetime, which is its lowest creation price.
+        let knownSplit = claudeTariff && event.cacheWrite1h != nil
+        let defaultTTL: CacheWriteDefault? = row.write == nil && !knownSplit
+            ? row.defaultWriteDuration ?? (claudeTariff ? .fiveMinutes : nil) : nil
+        let writeRate = row.write ?? (knownSplit || defaultTTL != nil ? inputRate * 1.25 : nil)
         let longWrites = event.source == .claude ? min(max(event.cacheWrite1h ?? 0, 0), write) : 0
         guard longWrites == 0 || claudeTariff else { return (nil, "missing_write_rate") }
         guard write - longWrites == 0 || writeRate != nil else { return (nil, "missing_write_rate") }
@@ -297,7 +332,8 @@ public enum PriceBook {
         return (MoneyEstimate(amount: amount, currency: row.currency, sourceURL: row.source, effectiveFrom: row.since,
                              inputPerMillion: inputRate * inputFactor, outputPerMillion: outputRate * outputFactor,
                              cacheReadPerMillion: readRate.map { $0 * inputFactor }, cacheWritePerMillion: writeRate.map { $0 * inputFactor },
-                             isCarriedForward: row.since > time, cacheWriteDefault: write > 0 ? defaultTTL : nil), "")
+                             isCarriedForward: row.since > time, cacheWriteDefault: write > 0 ? defaultTTL : nil,
+                             usesBaseContext: usesBaseContext), "")
     }
 }
 

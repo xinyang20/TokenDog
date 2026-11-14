@@ -236,7 +236,7 @@ struct ScopedWindowUsage: View {
 
 extension SubscriptionAmounts {
     var amountLabel: String {
-        ([compactAmountLabel] + CacheWriteDefault.notes(in: money)).joined(separator: " · ")
+        ([compactAmountLabel] + TariffDefault.notes(in: money)).joined(separator: " · ")
     }
 
     var compactAmountLabel: String {

@@ -31,12 +31,12 @@ private struct ModelRow: Identifiable, Equatable {
     var token: Int { group.totals.tokens }
     var amount: Double { group.totals.comparableAmount ?? 0 }
     var missing: Int { max(0, token - group.totals.pricedTokens) }
-    var cacheEstimateNotes: String { CacheWriteDefault.notes(in: group.totals.money).joined(separator: " · ") }
+    var defaultTierNotes: String { TariffDefault.notes(in: group.totals.money).joined(separator: " · ") }
     var state: String {
         if !pricesLoaded { return String(localized: "正在读取单价") }
         if group.totals.pricedEvents == 0 { return rates.isEmpty ? String(localized: "缺适用价目") : String(localized: "有单价 · 缺计量") }
         let tiers = Set(group.totals.money.map { bucket in
-            CacheWriteDefault.allCases.contains { bucket.tier.hasSuffix($0.label) } ? String(localized: "官方价目") : CoreLanguage.display(bucket.tier)
+            TariffDefault.applies(to: bucket.tier) ? String(localized: "官方价目") : CoreLanguage.display(bucket.tier)
         }).sorted().joined(separator: " / ")
         if group.totals.pricedEvents < group.totals.events { return String(localized: "部分可估 · \(tiers)") }
         return tiers + (group.totals.carriedTokens > 0 ? String(localized: " · 沿用") : "")
@@ -228,9 +228,9 @@ private struct ModelPriceTable: View {
             }.width(min: 105, ideal: 150)
             TableColumn("价格状态", value: \.state) { r in
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(r.cacheEstimateNotes.isEmpty ? r.state : r.cacheEstimateNotes)
+                    Text(r.defaultTierNotes.isEmpty ? r.state : r.defaultTierNotes)
                         .foregroundStyle(r.missing > 0 ? Theme.warning : Theme.accent)
-                        .help([r.state, r.cacheEstimateNotes].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .help([r.state, r.defaultTierNotes].filter { !$0.isEmpty }.joined(separator: " · "))
                     if r.group.totals.pricedEvents < r.group.totals.events {
                         Text(reason(r)).font(Theme.small).foregroundStyle(Theme.muted).lineLimit(1).help(
                             reason(r))

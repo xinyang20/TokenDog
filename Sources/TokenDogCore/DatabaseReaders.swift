@@ -44,7 +44,11 @@ public enum DatabaseReaders {
         while try query.next() {
             try Task.checkCancellation()
             guard let session = nonempty(query.text(0)), let native = nonempty(query.text(1)) else { continue }
-            let input = count(query, 6), output = count(query, 7), read = count(query, 8), write = count(query, 9)
+            let input = count(query, 6), output = count(query, 7)
+            var read = count(query, 8), write = count(query, 9)
+            // Devin writes null for a cache lane the provider did not report. Wherever the
+            // independent context count exists, it equals the lanes with those nulls at zero.
+            if input != nil, output != nil { (read, write) = (read ?? 0, write ?? 0) }
             let fallbackOutput = (input == nil && output == nil && read == nil && write == nil) ? count(query, 13) : nil
             guard input != nil || output != nil || read != nil || write != nil || fallbackOutput != nil else { continue }
             let request = nonempty(query.text(2)).map { "request:" + $0 } ?? "row:" + native

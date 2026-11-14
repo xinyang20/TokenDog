@@ -55,6 +55,29 @@ extension PriceCatalog {
 }
 
 extension UsageLedger {
+    /// Runs inside the schema transaction. Records whose estimate and reason stay the same are left untouched.
+    func repriceUnpricedFacts() throws {
+        let pricing = try FactPricing(db, catalog: PriceBook.updates.snapshot())
+        let query = try db.prepare("SELECT " + LedgerProjection.eventColumns + ",price_reason FROM event_facts WHERE amount IS NULL")
+        let reason = Int32(LedgerProjection.eventColumns.split(separator: ",").count)
+        var changed: [UsageEvent] = []
+        while try query.next() {
+            let event = try LedgerProjection.raw(query)
+            let fresh = PriceBook.codedValuation(event, catalog: pricing.catalog)
+            if fresh.estimate != nil || fresh.reason != query.text(reason) { changed.append(event) }
+        }
+        let update = try db.prepare("""
+            UPDATE event_facts SET currency=?,amount=?,price_status=?,price_reason=?,price_version=?,price_ref=?,price_exact=?,price_tier=?
+            WHERE source=? AND id=?
+            """)
+        for event in changed {
+            try update.bind(try pricing.bindings(for: event) + [.text(event.source.rawValue), .text(event.id)])
+            _ = try update.next()
+            try update.reset()
+        }
+        try LedgerProjection.flush(db)
+    }
+
     /// All candidate selection, fact edits and affected hour aggregates commit atomically.
     @discardableResult
     func applyCatalog(_ catalog: PriceCatalog, progress: @Sendable (Int, Int) -> Void = { _, _ in }) throws -> Int {
@@ -82,6 +105,8 @@ extension UsageLedger {
                     return name == last || (name.hasPrefix(last + "-") && Int(name.dropFirst(last.count + 1)) != nil)
                 })
             }
+            // Devin model names carry a reasoning effort that price lookup sets aside.
+            matching.formUnion(models.filter { PriceBook.withoutEffort($0) == last })
             for model in matching.intersection(models) {
                 var predicates = ["f.model_key=?", "h.model_key=?"]
                 var params: [SQLiteValue] = [.text(model), .text(model)]

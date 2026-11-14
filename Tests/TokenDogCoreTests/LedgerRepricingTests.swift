@@ -20,7 +20,7 @@ import Testing
         #expect(result(nil, 8, context: 21).reason == "missing_cache_read")
     }
 
-    @Test func reopeningPreviousRulesRepricesDevinAndPreservesOtherSources() throws {
+    @Test func reopeningEarlierRulesRebuildsEveryFactOnce() throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appending(path: "old.sqlite")
@@ -52,8 +52,48 @@ import Testing
             for detail in try ledger.details() where detail.event.source != .openCode {
                 #expect(detail.estimate?.amount == Decimal(string: "0.0000646"))
             }
-            let other = try ledger.db.prepare("SELECT price_version FROM event_facts WHERE source='openCode'")
-            #expect(try other.next() && other.text(0) == "2026.11.r4.3")
+            let versions = try ledger.db.prepare("SELECT DISTINCT price_version FROM event_facts")
+            #expect(try versions.next() && versions.text(0) == PriceBook.rulesVersion)
+            #expect(try !versions.next())
+            #expect(try LedgerProjection.setting(ledger.db, "catalog", String.self) == PriceBook.catalogVersion)
+        }
+    }
+
+    @Test func reopeningTheRulesBeforeDefaultLifetimesRepricesOnlyUnpricedRecords() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appending(path: "old.sqlite")
+        let date = Date(timeIntervalSince1970: 1_794_512_000)
+        do {
+            let old = try UsageLedger(url: url)
+            try old.upsert([
+                UsageEvent(id: "created", source: .devinCLI, sessionID: "a", model: "gpt-6-astra-medium", provider: "devin",
+                    timestamp: date, input: 1, output: 2, cacheRead: 3, cacheWrite: 4),
+                UsageEvent(id: "priced", source: .openCode, sessionID: "c", model: "gpt-5.5", provider: "openai",
+                    timestamp: date, input: 10, output: 2, cacheRead: 0, cacheWrite: 0),
+                UsageEvent(id: "unlisted", source: .openCode, sessionID: "c", model: "unlisted", provider: "openai",
+                    timestamp: date, input: 10, output: 2, cacheRead: 0, cacheWrite: 0)])
+            try old.db.execute("""
+                UPDATE event_facts SET currency=NULL, amount=NULL, price_exact=NULL, price_ref=NULL,
+                    price_tier='', price_reason='missing_write_rate', price_status='unpriced'
+                    WHERE source='devinCLI';
+                UPDATE event_facts SET price_version='2026.11.r5.1';
+                """)
+            try LedgerProjection.flush(old.db)
+            try LedgerProjection.save(old.db, "catalog", "2026.11.r5.1/" + PriceBook.updates.version)
+            #expect(try old.totals().pricedEvents == 1)
+        }
+        for _ in 0..<2 {
+            let ledger = try UsageLedger(url: url)
+            let totals = try ledger.totals()
+            #expect(totals.pricedEvents == 2 && totals.pricedTokens == 22)
+            #expect(CacheWriteDefault.notes(in: totals.money) == [CacheWriteDefault.thirtyMinutes.label])
+            let details = try ledger.details()
+            #expect(details.first { $0.event.id == "created" }?.estimate?.amount == Decimal(string: "0.000163"))
+            #expect(details.first { $0.event.id == "created" }?.priceVersion == PriceBook.rulesVersion)
+            // Records whose valuation is unaffected keep the version that priced them.
+            #expect(details.filter { $0.event.source == .openCode }.allSatisfy { $0.priceVersion == "2026.11.r5.1" })
+            #expect(try LedgerProjection.setting(ledger.db, "catalog", String.self) == PriceBook.catalogVersion)
         }
     }
 
@@ -125,6 +165,26 @@ import Testing
             for fact in facts {
                 #expect(fact.estimate?.amount == PriceBook.codedValuation(fact.event, catalog: updated).estimate?.amount)
             }
+        }
+    }
+
+    @Test func aBareTariffRevisionReachesDevinNamesThatCarryAnEffort() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let ledger = try UsageLedger(url: dir.appending(path: "fixture.sqlite"))
+        let date = Date(timeIntervalSince1970: 10)
+        let row = PriceRow(models: ["test-model"], currency: "USD", source: URL(string: "https://example.test/official")!,
+            since: date, input: 2, output: 1, read: 0, write: 0, rule: nil)
+        try ledger.upsert([(SourceKind.devinCLI, "devin"), (.openCode, "relay")].map { source, provider in
+            UsageEvent(id: provider, source: source, sessionID: provider, model: "test-model-high", provider: provider,
+                timestamp: date, input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0)
+        })
+        for (official, expected) in [(["test-model": [row]], Decimal(2) as Decimal?), ([:], nil)] {
+            let updated = PriceCatalog(official: official, additional: [:], version: "bundled")
+            try ledger.db.transaction { _ = try ledger.applyCatalog(updated) }
+            let facts = try ledger.details()
+            #expect(facts.first { $0.event.source == .devinCLI }?.estimate?.amount == expected)
+            #expect(facts.first { $0.event.source == .openCode }?.estimate == nil)
         }
     }
 

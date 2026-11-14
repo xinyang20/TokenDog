@@ -26,7 +26,8 @@ enum LedgerVocabulary {
         "official": "官方价目", "manual": "自定义", "public_litellm": "公开价目 · LiteLLM",
         "public_modelsdev": "公开价目 · models.dev", "public_openrouter": "公开价目 · OpenRouter",
         "official_cache_5m": "官方价目 · 缓存写入按默认 5 分钟估算",
-        "official_cache_30m": "官方价目 · 缓存写入按默认 30 分钟估算"
+        "official_cache_30m": "官方价目 · 缓存写入按默认 30 分钟估算",
+        "official_base_context": "官方价目 · 汇总记录按基础上下文档估算"
     ]
     static let reasonCodes = invert(reasons), channelCodes = invert(channels), tierCodes = invert(tiers)
     static func invert(_ mapping: [String: String]) -> [String: String] {

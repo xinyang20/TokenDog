@@ -43,6 +43,42 @@ private func cursorDirectory<T>(_ run: (URL) throws -> T) throws -> T {
     }
 }
 
+@Test func cursorJSONOmitsZeroCountsWhileCSVCellsStayAsExported() throws {
+    try cursorDirectory { directory in
+        let cache = directory.appendingPathComponent("usage.json")
+        let csv = directory.appendingPathComponent("usage.csv")
+        try """
+            {"usageEventsDisplay":[
+            {"usageEventId":"read-omitted","timestamp":"1767225600000","model":"claude-opus-4-7-max","isTokenBasedCall":true,"tokenUsage":{"inputTokens":6,"outputTokens":168,"cacheWriteTokens":16201}},
+            {"usageEventId":"empty","timestamp":"1767225601000","model":"composer-2-fast","isTokenBasedCall":true,"tokenUsage":{}},
+            {"usageEventId":"untokenized","timestamp":"1767225602000","model":"grok-bot-automation","isTokenBasedCall":false},
+            {"usageEventId":"unstated","timestamp":"1767225603000","model":"grok-bot-automation"},
+            {"usageEventId":"malformed","timestamp":"1767225604000","model":"m","tokenUsage":{"inputTokens":"x","outputTokens":2}},
+            {"usageEventId":"metered","timestamp":"1767225605000","model":"m","tokenUsage":{"inputTokens":5,"outputTokens":2}}
+            ]}
+            """.write(to: cache, atomically: true, encoding: .utf8)
+        let rows = try CursorReader.read(cache).sorted { $0.timestamp! < $1.timestamp! }
+        #expect(rows.map(\.input) == [6, 0, 0, nil, nil, 5])
+        #expect(rows.map(\.output) == [168, 0, 0, nil, 2, 2])
+        #expect(rows.map(\.cacheRead) == [0, 0, 0, nil, 0, 0])
+        #expect(rows.map(\.cacheWrite) == [16201, 0, 0, nil, 0, 0])
+        #expect(rows.map(\.total) == [16375, 0, 0, nil, nil, 7])
+        #expect(PriceBook.estimate(rows[0])?.amount == Decimal(string: "0.10548625"))
+        #expect(CursorActivity.grokBotSessions(in: rows).isEmpty)
+
+        try """
+            Date,Usage Event ID,Model,Input (w/o Cache Write),Output Tokens,Total Tokens
+            2026-01-01T00:00:02Z,untokenized,grok-bot-automation,4,3,7
+            2026-01-01T00:00:05Z,metered,m,0,0,0
+            """.write(to: csv, atomically: true, encoding: .utf8)
+        let exported = try CursorReader.read(csv)
+        #expect(exported.allSatisfy { $0.cacheRead == nil && $0.cacheWrite == nil })
+        // Both lanes name the same events. A zero reading does not displace a metered one.
+        let merged = CursorReader.reconcile(rows + exported).events.sorted { $0.timestamp! < $1.timestamp! }
+        #expect(merged.count == 6 && merged.map(\.total) == [16375, 0, 7, nil, nil, 7])
+    }
+}
+
 @Test func cursorRevisedIdlessCSVDoesNotAddToEarlierVersion() throws {
     try cursorDirectory { directory in
         let file = directory.appendingPathComponent("usage.csv")

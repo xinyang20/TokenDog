@@ -107,14 +107,13 @@ public final class UsageLedger: @unchecked Sendable {
             let catalog = PriceBook.updates.snapshot()
             let stored = try LedgerProjection.setting(db, "catalog", String.self)
             let storedRules = stored?.components(separatedBy: "/").first
-            let updateDevin = storedRules == "2026.11.r4.3" && PriceBook.rulesVersion == "2026.11.r5.1"
-            if value < 10 || (storedRules != PriceBook.rulesVersion && !updateDevin) {
+            // Rules r5.2 only add estimates to records that r5.1 left unpriced, so a ledger on
+            // r5.1 re-evaluates those records instead of rebuilding every fact.
+            let addsEstimatesOnly = storedRules == "2026.11.r5.1" && PriceBook.rulesVersion == "2026.11.r5.2"
+            if value < 10 || (storedRules != PriceBook.rulesVersion && !addsEstimatesOnly) {
                 try rebuildAllFacts()
             } else {
-                if updateDevin {
-                    try rebuildDevin()
-                    try LedgerProjection.flush(db)
-                }
+                if addsEstimatesOnly { try repriceUnpricedFacts() }
                 if !repairedDroid.isEmpty { try refreshFacts([], changedMetadata: [.droid: repairedDroid], replaced: nil) }
                 let bundled = try LedgerProjection.setting(db, "officialRows", [String: [PriceRow]].self)
                 if stored != PriceBook.rulesVersion + "/" + catalog.version || (bundled != nil && bundled != catalog.official) {

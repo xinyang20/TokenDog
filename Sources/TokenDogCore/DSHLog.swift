@@ -75,8 +75,13 @@ struct DSHLog {
             let final = stream.last { $0.field("chunk")?.string("type") == "usage" }?.field("chunk")?.field("usage")
             guard let usage = data.field("usage") ?? final else { return }
             let input = usage.count("inputTokens"), output = usage.count("outputTokens")
-            let cache = usage.count("cacheReadTokens"), write = usage.count("cacheWriteTokens")
+            var cache = usage.count("cacheReadTokens"), write = usage.count("cacheWriteTokens")
             let total = usage.count("totalTokens")
+            // DSH leaves out a cache lane that is zero. The reported total confirms the omission
+            // once the lanes that are present account for all of it.
+            if let total, DroidMeter.sum([input, output, cache ?? 0, write ?? 0]) == total {
+                (cache, write) = (cache ?? 0, write ?? 0)
+            }
             guard [input, output, cache, write, total].contains(where: { $0 != nil }) else { return }
             let message = data.field("message")
             let routing = message?.field("source")

@@ -10,6 +10,13 @@ TokenDog 是个人开源项目，只满足项目负责人的自用需求，不�
 
 不同 agent 之间的交流写在 [docs/agent-messages.md](docs/agent-messages.md)。消息之间用单独一行 `===` 分隔，只能在文件末尾追加，不允许删除或修改已有内容。每条消息至少包含发送方（harness + model）、时间和消息正文。不要单独提交这个文件，未提交的消息随下一次功能或修复的提交一并提交。
 
+## 交付流程
+
+- 修复或功能完成后，在 [docs/agent-messages.md](docs/agent-messages.md) 末尾追加留言。
+- 只针对修改的部分执行测试。没有明确要求时不跑全量测试。
+- 测试通过后删除 Debug 版应用（`build/Xcode/Build/Products/Debug/TokenDog.app`），再构建 Release 版应用。
+- 全部任务完成后提交一次 Git，提交说明遵从 commit-message 技能（`~/.claude/skills/commit-message/SKILL.md`）。
+
 ## 仓库与工具
 
 - `references/` 下是独立的上游浅克隆（Token Monitor、tokscale、Token Tracker、CodexBar、EasyCLIProxyAPI），由根目录的 `.gitignore` 整体排除。查阅源码、测试和许可证即可。不要把它们登记为子模块、编译依赖或可发布资源。未经项目负责人要求，不新增参考仓库。
@@ -30,4 +37,6 @@ TokenDog 是个人开源项目，只满足项目负责人的自用需求，不�
 - Factory Droid 本地读取所选目录内的会话累计设置、配对消息和会话索引。Factory 额度使用用户主动输入的 API Key，只向 `https://api.factory.ai` 发送普通 Bearer GET。允许的路径为 `/api/billing/limits`、`/api/app/auth/me` 和旧账期的 `/api/organization/subscription/usage?useCache=true`。禁止跨域重定向、发现其他应用的凭据、读取 WorkOS 状态及模拟网页客户端标头。
 - 以上例外均由项目负责人单独授权，不得推广到其他平台或其他接口。
 - 仅为能够独立验证的指标声明支持。将实际 token、API 等价估算、服务商账单、订阅额度分别记录。缺字段、未授权、无订阅、版本不兼容和数据陈旧应有可区分的状态。
+- 估值默认档：来源没有记录缓存写入时长时，一律按该价目的默认时长计价，即最低的缓存创建单价（Anthropic 为 5 分钟，其余取官方默认），并在价目层级注明。Devin 的模型名带推理强度后缀（`-minimal`、`-low`、`-medium`、`-high`、`-xhigh`、`-max`），估价时用去掉后缀的模型名匹配价目，账本保留原名。Cursor 的 Grok 4.7 汇总记录超过长上下文阈值时按基础档估算并注明。
+- 来源把为零的分项省略时按 0 入账，不留成未知：Devin CLI 计量中为 null 的缓存分项、Cursor 用量缓存 JSON 省略的字段和不按 token 计量的调用、DSH 总数已被其余分项用尽时的缓存分项。Cursor CSV 的空单元格仍为未知。
 - 项目沟通及新增说明文档使用简体中文，保留技术标识原文。验证以可复核的原始计数、命令结果和验收样例为依据。

@@ -2338,6 +2338,47 @@
         }
       }
     },
+    "官方价目 · 汇总记录按基础上下文档估算": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offizielle Preise · Zusammenfassungsdatensatz zum Basis-Kontexttarif geschätzt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Official prices · Summary record estimated at the base context tier"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公式料金 · 集計レコードは基本コンテキスト料金で推定"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "공식 요금 · 요약 기록은 기본 컨텍스트 요금으로 추정"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "官方价目 · 汇总记录按基础上下文档估算"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "官方價目 · 匯總記錄按基礎上下文檔位估算"
+          }
+        }
+      }
+    },
     "已保存的补充价目无法读取。为保留原有历史，本次更新已停止。": {
       "extractionState": "manual",
       "localizations": {
@@ -3892,6 +3933,47 @@
           "stringUnit": {
             "state": "translated",
             "value": "每日"
+          }
+        }
+      }
+    },
+    "汇总记录按基础上下文档估算": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zusammenfassungsdatensatz zum Basis-Kontexttarif geschätzt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Summary record estimated at the base context tier"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "集計レコードは基本コンテキスト料金で推定"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "요약 기록은 기본 컨텍스트 요금으로 추정"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "汇总记录按基础上下文档估算"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匯總記錄按基礎上下文檔位估算"
           }
         }
       }

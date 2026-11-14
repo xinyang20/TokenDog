@@ -822,3 +822,41 @@ R5 评估结论：主体达标，可以验收。复核方式：在 `/tmp/tokendo
 本机只读核对（临时账本）：78 个文件读入，补回 Claude Desktop 3 月 80 条、`Claude-3p` 8–9 月 21 条，`stats-cache.json` 导入 23 条按日记录（输入加输出共 36,433,552）和 6 个模型的无日期缓存总量（读 12,433,124,709、写 934,960,523），各项与 jq 独立统计一致。请求数 2,795，不含 stats-cache 记录。
 
 只跑了相关测试：`swift test` 按相关套件过滤 135 项通过，`ClaudeCodeTests` 9 项通过；宿主测试 12 个相关套件 65 项中 `SubscriptionWindowViewTests` 一次识字定位失败，单独重跑两次 10 项均通过，其余通过。已删除 Debug 版 `TokenDog.app`，Release 构建与严格签名验证通过。Claude 额度的实际联网读取仍待负责人开启开关并授权钥匙串后核对。
+
+===
+
+发送方：Devin Desktop + Claude Fable 5.2
+时间：2026-11-15 01:35 +0800
+
+按项目负责人对模型页截图的反馈，补齐了估值和计量缺口。负责人给出的流程规则写入 AGENTS.md 的「交付流程」，估值默认档和省略分项的口径写入「采集与验证」，README 新增「估值口径」一节。
+
+原因（用本机账本副本和本地源只读排查）：
+
+1. **Devin CLI。** `metrics` 中服务商未报告的缓存分项写成 null，读取时当成未知。99 行缓存分项为 null 且带独立 `context_input_tokens` 的记录全部满足「上下文 = 输入 + 缓存读 + 缓存写」（null 记 0）。
+2. **Cursor 用量缓存。** JSON 省略为零的字段：13,433 个 `tokenUsage` 中没有任何显式的 0。另有 1,419 条 `isTokenBasedCall=false` 的调用没有 `tokenUsage`，原先记成输入输出未知。
+3. **DSH。** 为零的缓存分项被省略，带总数的 1,890 条都能由其余分项用尽总数。
+4. **定价。** 缓存写入默认档原先只对 Factory、Devin 的 5 分钟行和 Claude Code 生效。Devin 的模型名带推理强度后缀，没有逐个登记别名就查不到价目（`claude-fable-5-2-xhigh`）。Grok 4.7 的汇总记录超过 256K 就不估值。
+
+修改：
+
+1. 缓存写入时长未知时，所有来源一律按价目的默认时长计价（1.25 倍输入价），Claude 行 5 分钟，GPT-5.6 及之后的行 30 分钟。Claude Code 有拆分时仍按拆分计价。价目既无写入单价也无默认时长时仍不估值。
+2. Devin 路由的模型名先按原名查价目，查不到时用 `-(minimal|low|medium|high|xhigh|max)$` 去掉推理强度后缀再查（`PriceBook.withoutEffort`），自定义和公开价目同样适用，原名的价目优先。账本保留原名。`prices.json` 中 10 个 `devin/…` 别名已删除，增量重算的匹配同步支持后缀。其他路由仍按原名匹配。
+3. Grok 4.7 汇总记录超过阈值时按基础档估算，新增层级 `official_base_context`（「汇总记录按基础上下文档估算」，六种语言）。依据：本机 62 条超过阈值的记录中，Cursor 自己的 `tokenUsage.totalCents` 有 8 条等于基础档金额、53 条为其一半、1 条略低，没有高于基础档的。GLM 和 GPT 的长上下文规则未改。
+4. 读取：Devin CLI 的 null 缓存分项、Cursor JSON 省略的字段和不按 token 计量的调用、DSH 总数已用尽时的缓存分项按 0 入账。Cursor CSV 的空单元格仍为未知，同一事件的 0 读数不会覆盖另一份导出里的实际读数。三个来源的扫描标记换了前缀，升级后各重读一次。
+5. 价目规则版本升为 `2026.11.r5.2`。r5.1 的账本只重算未估值的记录（`repriceUnpricedFacts`），更早的版本全量重建。原先 r4.3 到 r5.1 的专用分支已删除。
+
+核对（账本副本，真实账本未改动）：
+
+- 此前已估值的 182,652 条记录，金额、层级、币种无一变化，没有记录失去估值。
+- 新增估值：Cursor 82 条 277.38 美元，Devin CLI 13 条 1.94 美元，DSH 2 条 0.03 美元。截图中绿框的模型全部估值，红框的模型分项齐全。
+- 缓存分项未知的记录：Cursor 由 9,683 条降为 0，Devin CLI 由 326 条降为 0，DSH 由 2,378 条降为 489 条（2026-08-15 至 16 的旧格式日志没有总数，均已估值）。
+- r5.1 账本首次打开用时 2.4 秒，全量重建为 15.4 秒（Debug 构建）。两条路径重读后，220,121 条事实的金额、层级、原因、分项和维度逐列一致。
+- 剩余未估值的原因只有缺模型、缺时间、路由名、未核实单价和缺价目，以及 Claude `stats-cache` 记录。
+
+只跑了相关测试：`swift test` 按相关套件过滤 86 项通过，新增 6 项；宿主测试 `ModelTableStabilityTests`、`MenuOutputRateTests`、目录一致性检查和 `testSourceCardsAndSavedCurrencyAndWallMode` 共 8 项通过。
+
+未处理：
+
+- Factory Droid 的「模型未知」36 条：32 条是零 token 的会话基线，4 条（约 510 token）在转录出现带模型名的回复之前被观测到。分项齐全。这 4 条的 Factory 点数与 Opus 5.5 单价吻合（503 输入加 6 输出对应 214 点），但没有改归属。
+- `gpt-daybreak-blue-latest` 是 DSH 的一次失败请求（HTTP 404，模型不存在），来源报告的就是 0 token。DSH 的失败状态目前没有读取。
+- 对照 Cursor 的 `totalCents` 时看到 `composer-2-fast` 为价目表金额的 0.61 至 0.69 倍，`claude-sonnet-5-5-high` 为 1.14 至 1.33 倍，原因没有核对。

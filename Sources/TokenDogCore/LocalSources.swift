@@ -221,8 +221,11 @@ public actor TokenDogService {
             result += try FileManager.default.fileExists(atPath:config.path) ? ":" + part(config) : ":no-config"
         }
         if source == .codex && SourceLocator.codexStateVersion(file) == nil { return "quota-v4:" + result }
-        if [.dsh, .devinCLI, .openCode, .zcode].contains(source) { return "analytics-v1:" + result }
+        // A new prefix makes the next scan read the file again with the current reader.
+        if [.dsh, .devinCLI].contains(source) { return "analytics-v2:" + result }
+        if [.openCode, .zcode].contains(source) { return "analytics-v1:" + result }
         if source == .claude { return "claude-v1:" + result }
+        if source == .cursor { return "v3:" + result }
         return "v2:" + result
     }
 }
