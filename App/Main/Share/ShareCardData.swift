@@ -6,6 +6,15 @@ struct ShareRank: Equatable, Identifiable, Sendable {
     let name: String
     let share: Double
     let tokens: Int
+    var cost: String?
+    var detail: String?
+}
+
+struct ShareToolBreakdown: Equatable, Identifiable, Sendable {
+    let tool: ShareRank
+    var models: [ShareRank] = []
+    var otherCount = 0
+    var id: String { tool.id }
 }
 
 struct ShareRankGroup: Equatable, Sendable {
@@ -35,6 +44,21 @@ struct ShareCardData: Equatable, Sendable {
     var models = ShareRankGroup()
     var tools = ShareRankGroup()
     var projects = ShareRankGroup()
+    var costModels = ShareRankGroup()
+    var costTools = ShareRankGroup()
+    var costProjects = ShareRankGroup()
+    var toolBreakdown: [ShareToolBreakdown] = []
+    var costToolBreakdown: [ShareToolBreakdown] = []
+    var streakDays: Int?
+    var dailyAverage: String?
+    var peakDay: String?
+    var unpricedRequests = 0
+    var failedRequests: Int?
+    var outcomesPartial = false
+    var medianSpeed: String?
+    var inputTokens = "—"
+    var outputTokens = "—"
+    var cacheReadTokens = "—"
     var trend: [Double] = []
     var trendBucket = LedgerBucket.day
     var sessions = "0"
@@ -84,7 +108,8 @@ enum SharePercent {
 
 @MainActor enum ShareCardBuilder {
     static func make(dashboard: LedgerDashboard, filter: UsageFilter, daily: [Date: LedgerTotals],
-                     earliest: Date?, projectName: String?, now: Date = .now,
+                     earliest: Date?, projectName: String?, toolModels: [String: [LedgerGroup]] = [:],
+                     outcomes: LedgerOutcomeCounts? = nil, now: Date = .now,
                      calendar: Calendar = .current) -> ShareCardData {
         let totals = dashboard.totals
         let interval = filter.interval(now: now, calendar: calendar)
@@ -115,9 +140,35 @@ enum SharePercent {
                      (String(localized: "缓存读取"), totals.cacheRead), (String(localized: "缓存写入"), totals.cacheWrite)]
         let known = parts.reduce(0) { $0 + $1.1 }
         if known > 0 { data.composition = parts.map { ShareSlice(label: $0.0, share: Double($0.1) / Double(known)) } }
-        data.models = rank(dashboard.models, total: totals.tokens) { ShortFormat.model($0.key) }
-        data.tools = rank(dashboard.sources, total: totals.tokens) { SourceKind(rawValue: $0.key)?.label ?? $0.displayName }
-        data.projects = rank(dashboard.projects, total: totals.tokens) { ShortFormat.project($0.displayName) }
+        let modelTitle: (LedgerGroup) -> String = { ShortFormat.model($0.key) }
+        let toolTitle: (LedgerGroup) -> String = { SourceKind(rawValue: $0.key)?.label ?? $0.displayName }
+        let projectTitle: (LedgerGroup) -> String = { ShortFormat.project($0.displayName) }
+        data.models = rank(dashboard.models, total: totals, by: .tokens, name: modelTitle)
+        data.tools = rank(dashboard.sources, total: totals, by: .tokens, name: toolTitle)
+        data.projects = rank(dashboard.projects, total: totals, by: .tokens, name: projectTitle)
+        data.costModels = rank(dashboard.models, total: totals, by: .cost, name: modelTitle)
+        data.costTools = rank(dashboard.sources, total: totals, by: .cost, name: toolTitle)
+        data.costProjects = rank(dashboard.projects, total: totals, by: .cost, name: projectTitle)
+        let toolGroups = Dictionary(dashboard.sources.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        for basis in ShareRankBasis.allCases {
+            let ranked = (basis == .tokens ? data.tools : data.costTools).items.map { tool -> ShareToolBreakdown in
+                guard let models = toolModels[tool.id], let whole = toolGroups[tool.id]?.totals else { return ShareToolBreakdown(tool: tool) }
+                let group = rank(models, total: whole, by: basis, name: modelTitle, limit: 3)
+                return ShareToolBreakdown(tool: tool, models: group.items, otherCount: group.otherCount)
+            }
+            if basis == .tokens { data.toolBreakdown = ranked } else { data.costToolBreakdown = ranked }
+        }
+        if totals.known > 0 {
+            data.inputTokens = ShortFormat.tokens(totals.input)
+            data.outputTokens = ShortFormat.tokens(totals.output)
+            data.cacheReadTokens = ShortFormat.tokens(totals.cacheRead)
+        }
+        data.unpricedRequests = max(0, totals.events - totals.pricedEvents)
+        if let outcomes, outcomes.reported > 0 {
+            data.failedRequests = outcomes.failed
+            data.outcomesPartial = outcomes.reported < totals.events
+        }
+        data.medianSpeed = dashboard.medianSpeed.map(ShortFormat.speed)
         let bucket = filter.summaryBucket(now: now)
         data.trendBucket = bucket
         data.trend = trend(dashboard.series, bucket: bucket, interval: interval, now: now, calendar: calendar)
@@ -127,7 +178,33 @@ enum SharePercent {
         if let span = activeSpan(interval: interval, earliest: earliest, now: now, calendar: calendar) {
             let active = daily.filter { span.contains($0.key) && $0.key < span.end && $0.value.known > 0 }.count
             let days = calendar.dateComponents([.day], from: span.start, to: span.end).day ?? 0
-            if days >= 2 { (data.activeDays, data.spanDays) = (active, days) }
+            if days >= 2 {
+                (data.activeDays, data.spanDays) = (active, days)
+                var run = 0, longest = 0, peak: (Date, Int)?
+                var day = span.start
+                while day < span.end {
+                    if let row = daily[day], row.known > 0 {
+                        run += 1
+                        longest = max(longest, run)
+                        if row.tokens > peak?.1 ?? 0 { peak = (day, row.tokens) }
+                    } else { run = 0 }
+                    guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+                    day = next
+                }
+                if longest > 0 { data.streakDays = longest }
+                if let peak {
+                    data.peakDay = peak.0.formatted(.dateTime.locale(AppLanguage.locale).month(.twoDigits).day(.twoDigits))
+                        + " · " + ShortFormat.tokens(peak.1)
+                }
+                if active > 0 {
+                    let partial = totals.pricedEvents > 0 && totals.pricedEvents < totals.events ? "≥ " : ""
+                    if let amount = totals.comparableAmount, amount > 0 {
+                        data.dailyAverage = partial + ShortFormat.money(amount / Double(active), currency: MoneyDisplay.shared.usesYuan ? "CNY" : "USD")
+                    } else if totals.known > 0 {
+                        data.dailyAverage = ShortFormat.tokens(totals.tokens / active) + " token"
+                    }
+                }
+            }
         }
         if let source = filter.source { data.filters.append(source.label) }
         if let model = filter.model { data.filters.append(ShortFormat.model(model)) }
@@ -169,18 +246,22 @@ enum SharePercent {
         return interval.start.formatted(day) + " – " + last.formatted(day)
     }
 
-    static func rank(_ groups: [LedgerGroup], total: Int, name: (LedgerGroup) -> String) -> ShareRankGroup {
-        let rows = groups.filter { $0.totals.tokens > 0 }.sorted {
-            $0.totals.tokens != $1.totals.tokens ? $0.totals.tokens > $1.totals.tokens : $0.key < $1.key
+    static func rank(_ groups: [LedgerGroup], total: LedgerTotals, by basis: ShareRankBasis = .tokens,
+                     name: (LedgerGroup) -> String, limit: Int = 3) -> ShareRankGroup {
+        let measure: (LedgerTotals) -> Double = { basis == .tokens ? Double($0.tokens) : $0.comparableAmount ?? 0 }
+        let whole = measure(total)
+        let rows = groups.filter { measure($0.totals) > 0 }.sorted {
+            measure($0.totals) != measure($1.totals) ? measure($0.totals) > measure($1.totals) : $0.key < $1.key
         }
-        guard total > 0 else { return ShareRankGroup() }
+        guard whole > 0 else { return ShareRankGroup() }
         var result = ShareRankGroup()
-        result.items = rows.prefix(3).map {
-            ShareRank(id: $0.key, name: name($0), share: Double($0.totals.tokens) / Double(total), tokens: $0.totals.tokens)
+        result.items = rows.prefix(limit).map {
+            ShareRank(id: $0.key, name: name($0), share: measure($0.totals) / whole, tokens: $0.totals.tokens,
+                      cost: $0.totals.money.isEmpty && $0.totals.usdEvents == 0 && $0.totals.cnyEvents == 0 ? nil : $0.totals.totalCostText(compact: true))
         }
-        let rest = rows.dropFirst(3)
+        let rest = rows.dropFirst(limit)
         result.otherCount = rest.count
-        result.otherShare = Double(rest.reduce(0) { $0 + $1.totals.tokens }) / Double(total)
+        result.otherShare = rest.reduce(0) { $0 + measure($1.totals) } / whole
         return result
     }
 
@@ -231,6 +312,9 @@ enum SharePercent {
         if let active = data.activeDays, let span = data.spanDays, span >= 7, Double(active) / Double(span) >= 0.8 {
             return String(localized: "\(span.formatted(.number.locale(AppLanguage.locale))) 天里有 \(active.formatted(.number.locale(AppLanguage.locale))) 天在用 AI 编程")
         }
+        if let streak = data.streakDays, streak >= 5 {
+            return String(localized: "连续 \(streak.formatted(.number.locale(AppLanguage.locale))) 天使用 AI 编程")
+        }
         if data.tools.items.count >= 2, let tool = data.tools.items.first {
             let count = data.tools.items.count + data.tools.otherCount
             return String(localized: "\(count.formatted(.number.locale(AppLanguage.locale))) 个工具并用，\(tool.name) 用量最多")
@@ -238,6 +322,7 @@ enum SharePercent {
         if let top, top.share >= 0.3 {
             return String(localized: "\(top.name) 领先，占 \(SharePercent.text(top.share))")
         }
+        if let peak = data.peakDay { return String(localized: "用量峰值出现在 \(peak)") }
         return String(localized: "\(data.sessions) 个会话，\(data.requests) 次请求")
     }
 }

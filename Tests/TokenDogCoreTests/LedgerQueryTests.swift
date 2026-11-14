@@ -38,6 +38,23 @@ struct LedgerQueryTests {
     }
   }
 
+  @Test func outcomesCountOnlyReportedResultsWithinTheSelection() throws {
+    try fixture { ledger, _ in
+      let t = Date(timeIntervalSince1970: 1_793_836_800)
+      func event(_ id: String, _ source: SourceKind, _ seconds: Double, _ outcome: RequestOutcome?) -> UsageEvent {
+        UsageEvent(id: id, source: source, sessionID: "s", model: "glm-5.3", timestamp: t.addingTimeInterval(seconds),
+                   input: 10, output: 5, outcome: outcome)
+      }
+      try ledger.upsert([event("a", .openCode, 0, .completed), event("b", .openCode, 10, .failed), event("c", .zcode, 20, .cancelled),
+                         event("d", .zcode, 30, .failed), event("e", .codex, 40, nil), event("f", .openCode, 7200, .failed)])
+      let hour = try ledger.outcomes(.init(interval: DateInterval(start: t, duration: 3600)))
+      #expect(hour == LedgerOutcomeCounts(completed: 1, failed: 2, cancelled: 1))
+      #expect(hour.reported == 4)
+      #expect(try ledger.outcomes(.init(source: .openCode)) == LedgerOutcomeCounts(completed: 1, failed: 2))
+      #expect(try ledger.outcomes(.init(source: .codex)).reported == 0)
+    }
+  }
+
   @Test func correctionMovesHourAndUnknownDoesNotBecomeZero() throws {
     try fixture { ledger, _ in
       let at = Date(timeIntervalSince1970: 1_793_836_800)

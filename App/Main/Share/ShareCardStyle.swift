@@ -1,26 +1,39 @@
 import SwiftUI
 
 enum ShareCardStyle: String, CaseIterable, Codable, Sendable {
-    case broadsheet, neon, terminal, minimal
+    case broadsheet, neon, terminal, minimal, receipt
     var title: String {
         switch self {
         case .broadsheet: String(localized: "报刊")
         case .neon: String(localized: "霓虹")
         case .terminal: String(localized: "终端")
         case .minimal: String(localized: "极简")
+        case .receipt: String(localized: "账单")
         }
     }
 }
 
+enum ShareRankBasis: String, CaseIterable, Codable, Sendable {
+    case tokens, cost
+    var title: String { self == .tokens ? "Token" : String(localized: "金额") }
+}
+
 enum ShareCardSize: String, CaseIterable, Codable, Sendable {
-    case portrait, square
+    case portrait, square, story
     var title: String {
         switch self {
         case .portrait: String(localized: "竖版 4:5")
         case .square: String(localized: "方形 1:1")
+        case .story: String(localized: "长图 9:16")
         }
     }
-    var points: CGSize { self == .portrait ? CGSize(width: 1080, height: 1350) : CGSize(width: 1080, height: 1080) }
+    var points: CGSize {
+        switch self {
+        case .portrait: CGSize(width: 1080, height: 1350)
+        case .square: CGSize(width: 1080, height: 1080)
+        case .story: CGSize(width: 1080, height: 1920)
+        }
+    }
 }
 
 enum ShareAccent: String, CaseIterable, Codable, Sendable {
@@ -66,6 +79,7 @@ struct SharePalette: Sendable {
         case .neon: (true, 0x0B0920, 0x22104A, 0x1A1538, 0xF4F1FF, 0xB4ACD6, 0x3A3170, 0xD59CFF)
         case .terminal: (true, 0x0D1012, 0x0D1012, 0x171B1F, 0xE7E3D4, 0x93A0AA, 0x2E363E, 0xF2B544)
         case .minimal: (false, 0xFFFFFF, 0xFFFFFF, 0xF2F3F5, 0x111316, 0x5E636B, 0xD9DCE1, 0x2458C6)
+        case .receipt: (false, 0x22344C, 0x7A5A48, 0xF8F5EE, 0x1A1A1A, 0x5A564E, 0xB8B1A3, 0x1F3F8F)
         }
         (dark, background, backgroundEnd, surface, ink, muted, rule) = (base.0, base.1, base.2, base.3, base.4, base.5, base.6)
         accent = choice.hues.map { base.0 ? $0.dark : $0.light } ?? base.7
@@ -107,6 +121,28 @@ struct ShareCardOptions: Codable, Equatable, Sendable {
     var showsProjects = false
     var showsTrend = true
     var showsInsight = true
+    var showsMoreStats = true
+    var showsToolModels = true
+    var rankBasis = ShareRankBasis.tokens
+
+    init() {}
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let base = Self()
+        style = try c.decodeIfPresent(ShareCardStyle.self, forKey: .style) ?? base.style
+        size = try c.decodeIfPresent(ShareCardSize.self, forKey: .size) ?? base.size
+        accent = try c.decodeIfPresent(ShareAccent.self, forKey: .accent) ?? base.accent
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? base.name
+        showsCost = try c.decodeIfPresent(Bool.self, forKey: .showsCost) ?? base.showsCost
+        showsModels = try c.decodeIfPresent(Bool.self, forKey: .showsModels) ?? base.showsModels
+        showsTools = try c.decodeIfPresent(Bool.self, forKey: .showsTools) ?? base.showsTools
+        showsProjects = try c.decodeIfPresent(Bool.self, forKey: .showsProjects) ?? base.showsProjects
+        showsTrend = try c.decodeIfPresent(Bool.self, forKey: .showsTrend) ?? base.showsTrend
+        showsInsight = try c.decodeIfPresent(Bool.self, forKey: .showsInsight) ?? base.showsInsight
+        showsMoreStats = try c.decodeIfPresent(Bool.self, forKey: .showsMoreStats) ?? base.showsMoreStats
+        showsToolModels = try c.decodeIfPresent(Bool.self, forKey: .showsToolModels) ?? base.showsToolModels
+        rankBasis = try c.decodeIfPresent(ShareRankBasis.self, forKey: .rankBasis) ?? base.rankBasis
+    }
 
     var palette: SharePalette { SharePalette(style: style, accent: accent) }
     var displayName: String? {

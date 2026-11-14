@@ -4,10 +4,37 @@ import TokenDogCore
 extension DesktopStore {
     func shareCardData(now: Date = .now) -> ShareCardData? {
         guard let dashboard = query.dashboard, query.phase == .ready else { return nil }
-        let earliest = filter.source.map { sourceStats[$0]?.first } ?? sourceStats.values.compactMap(\.first).min()
-        let project = filter.project.flatMap { key in query.choices[.project]?.first { $0.key == key }?.displayName }
         return ShareCardBuilder.make(dashboard: dashboard, filter: filter, daily: query.daily,
-                                     earliest: earliest, projectName: project, now: now)
+                                     earliest: shareEarliest, projectName: shareProjectName, now: now)
+    }
+
+    func loadShareCardData(now: Date = .now) async -> ShareCardData? {
+        guard let dashboard = query.dashboard, query.phase == .ready else { return nil }
+        let (filter, daily, earliest, project) = (self.filter, query.daily, shareEarliest, shareProjectName)
+        var toolModels: [String: [LedgerGroup]] = [:]
+        var outcomes: LedgerOutcomeCounts?
+        if let service = queryService {
+            let base = filter.ledger(now: now)
+            let ranked = ShareRankBasis.allCases.map { basis in
+                ShareCardBuilder.rank(dashboard.sources, total: dashboard.totals, by: basis, name: { $0.key }).items.map(\.id)
+            }
+            for key in Set(ranked.joined()) {
+                guard let source = SourceKind(rawValue: key) else { continue }
+                var scoped = base
+                scoped.source = source
+                toolModels[key] = try? await service.groups(.model, filter: scoped)
+            }
+            outcomes = try? await service.outcomes(base)
+        }
+        return ShareCardBuilder.make(dashboard: dashboard, filter: filter, daily: daily, earliest: earliest, projectName: project,
+                                     toolModels: toolModels, outcomes: outcomes, now: now)
+    }
+
+    private var shareEarliest: Date? {
+        filter.source.map { sourceStats[$0]?.first } ?? sourceStats.values.compactMap(\.first).min()
+    }
+    private var shareProjectName: String? {
+        filter.project.flatMap { key in query.choices[.project]?.first { $0.key == key }?.displayName }
     }
 }
 
@@ -15,6 +42,7 @@ struct ShareCardSheet: View {
     @ObservedObject var store: DesktopStore
     @Environment(\.dismiss) private var dismiss
     @State private var data: ShareCardData?
+    @State private var loading = true
     @State private var options = ShareCardOptions.load(from: DemoMode.defaults)
     @State private var status: (text: String, ok: Bool)?
     private let previewWidth: CGFloat = 420
@@ -25,17 +53,21 @@ struct ShareCardSheet: View {
             Divider()
             controls.frame(width: 330)
         }
-        .frame(height: 640)
+        .frame(height: 700)
         .background(Theme.surface)
         .tint(Theme.accent)
-        .onAppear { if data == nil { data = store.shareCardData() } }
+        .task {
+            guard data == nil else { return }
+            data = await store.loadShareCardData()
+            loading = false
+        }
         .onChange(of: options) { _, value in value.save(to: DemoMode.defaults) }
     }
 
     @ViewBuilder private var preview: some View {
         if let data {
             let size = options.size.points
-            let scale = previewWidth / size.width
+            let scale = min(previewWidth / size.width, 640 / size.height)
             ShareCardView(data: data, options: options)
                 .scaleEffect(scale, anchor: .topLeading)
                 .frame(width: previewWidth, height: size.height * scale, alignment: .topLeading)
@@ -44,6 +76,8 @@ struct ShareCardSheet: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(String(localized: "分享卡片预览"))
                 .accessibilityIdentifier("share.preview")
+        } else if loading {
+            ProgressView(String(localized: "正在整理")).controlSize(.small)
         } else {
             Text("当前时段没有可分享的用量").font(Theme.label).foregroundStyle(Theme.muted)
         }
@@ -58,10 +92,15 @@ struct ShareCardSheet: View {
                 }
             }
             labeled(String(localized: "风格")) {
-                choices(ShareCardStyle.allCases, selection: $options.style) { $0.title }
+                choices(ShareCardStyle.allCases, selection: $options.style, columns: 3) { $0.title }
             }
             labeled(String(localized: "尺寸")) {
                 choices(ShareCardSize.allCases, selection: $options.size) { $0.title }
+            }
+            HStack {
+                Text("排名依据").font(Theme.small.weight(.semibold)).foregroundStyle(Theme.muted)
+                Spacer()
+                SegmentStrip(options: ShareRankBasis.allCases, value: $options.rankBasis) { $0.title }
             }
             labeled(String(localized: "强调色")) {
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(28), spacing: 6), count: 7), alignment: .leading, spacing: 6) {
@@ -72,12 +111,14 @@ struct ShareCardSheet: View {
                 TextField("可选，例如你的昵称", text: $options.name).textFieldStyle(.roundedBorder)
             }
             labeled(String(localized: "显示内容")) {
-                VStack(alignment: .leading, spacing: 5) {
+                LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)], alignment: .leading, spacing: 5) {
                     Toggle("API 等价值", isOn: $options.showsCost)
                     Toggle("主要模型", isOn: $options.showsModels)
                     Toggle("主要工具", isOn: $options.showsTools)
+                    Toggle("工具附主要模型", isOn: $options.showsToolModels)
                     Toggle("主要项目", isOn: $options.showsProjects)
                     Toggle("用量走势", isOn: $options.showsTrend)
+                    Toggle("更多统计", isOn: $options.showsMoreStats)
                     Toggle("洞察", isOn: $options.showsInsight)
                 }.toggleStyle(.checkbox).font(Theme.label)
             }
@@ -115,8 +156,8 @@ struct ShareCardSheet: View {
         }
     }
 
-    private func choices<Value: Hashable>(_ values: [Value], selection: Binding<Value>, title: @escaping (Value) -> String) -> some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+    private func choices<Value: Hashable>(_ values: [Value], selection: Binding<Value>, columns: Int = 2, title: @escaping (Value) -> String) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
             ForEach(values, id: \.self) { value in
                 let active = selection.wrappedValue == value
                 Button { selection.wrappedValue = value } label: {

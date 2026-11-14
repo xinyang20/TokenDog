@@ -119,6 +119,13 @@ public struct LedgerDashboard: Sendable {
   public let sources: [LedgerGroup]
   public let recentSessions: [LedgerSession]
 }
+public struct LedgerOutcomeCounts: Equatable, Sendable {
+  public var completed = 0, failed = 0, cancelled = 0
+  public var reported: Int { completed + failed + cancelled }
+  public init(completed: Int = 0, failed: Int = 0, cancelled: Int = 0) {
+    (self.completed, self.failed, self.cancelled) = (completed, failed, cancelled)
+  }
+}
 public struct LedgerSourceStat: Sendable {
   public let source: SourceKind
   public let events: Int

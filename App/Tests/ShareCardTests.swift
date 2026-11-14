@@ -162,7 +162,7 @@ import XCTest
         for style in ShareCardStyle.allCases {
             for accent in ShareAccent.allCases {
                 let p = SharePalette(style: style, accent: accent)
-                let grounds = [p.background, p.backgroundEnd] + (style == .terminal ? [p.surface] : [])
+                let grounds = style == .receipt ? [p.surface] : [p.background, p.backgroundEnd] + (style == .terminal ? [p.surface] : [])
                 for ground in grounds {
                     for (name, ink) in [("ink", p.ink), ("muted", p.muted), ("accent", p.accent)] {
                         let ratio = SharePalette.contrast(ink, ground)
@@ -175,7 +175,9 @@ import XCTest
 
     func testEveryStyleRendersAtExportSizeAndIgnoresAppTheme() async throws {
         let store = try await workspaceFixture()
-        let data = try XCTUnwrap(store.shareCardData())
+        let loaded = await store.loadShareCardData()
+        let data = try XCTUnwrap(loaded)
+        XCTAssertFalse(data.toolBreakdown.first?.models.isEmpty ?? true, "打开面板时应补查工具下的模型")
         XCTAssertNotNil(data.tokens)
         XCTAssertFalse(data.models.isEmpty)
         XCTAssertFalse(data.tools.isEmpty)
@@ -238,15 +240,20 @@ import XCTest
         options.save(to: defaults)
         XCTAssertEqual(ShareCardOptions.load(from: defaults), options)
         XCTAssertEqual(options.displayName, "someone")
+        defaults.set(Data(#"{"style":"neon","size":"square","accent":"rose","name":"old","showsCost":false,"showsModels":true,"showsTools":true,"showsProjects":true,"showsTrend":false,"showsInsight":true}"#.utf8), forKey: "share.options")
+        let legacy = ShareCardOptions.load(from: defaults)
+        XCTAssertEqual([legacy.style.rawValue, legacy.size.rawValue, legacy.accent.rawValue], ["neon", "square", "rose"], "旧版设置应保留")
+        XCTAssertEqual([legacy.showsCost, legacy.showsProjects, legacy.showsTrend, legacy.showsMoreStats, legacy.showsToolModels], [false, true, false, true, true])
+        XCTAssertEqual(legacy.rankBasis, .tokens)
 
         let store = try await workspaceFixture()
         let host = NSHostingView(rootView: ShareCardSheet(store: store).environment(\.locale, AppLanguage.locale))
-        let size = CGSize(width: 800, height: 640)
+        let size = CGSize(width: 800, height: 700)
         let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = host
         window.orderBack(nil)
         defer { window.orderOut(nil); window.contentView = nil }
-        try await Task.sleep(for: .milliseconds(300))
+        try await Task.sleep(for: .milliseconds(800))
         host.layoutSubtreeIfNeeded()
         let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: bitmap)
@@ -282,6 +289,13 @@ import XCTest
         data.filters = ["DeepSeek Harness", "deepseek-v4-reasoner", "GLM Coding Plan"]
         data.projectFilter = "Northwind-Platform-Monorepo"
         data.insight = String(localized: "\(SharePercent.text(0.41)) 的 token 来自 \(long[0])")
+        (data.streakDays, data.dailyAverage, data.peakDay) = (300, "≥ $12,345.67", "11/05 · 1.23B")
+        (data.failedRequests, data.outcomesPartial, data.unpricedRequests, data.medianSpeed) = (12_345, true, 123_456, "1,234 tok/s")
+        (data.inputTokens, data.outputTokens, data.cacheReadTokens) = ("1.23B", "456M", "9.87B")
+        data.toolBreakdown = data.tools.items.map { tool in
+            ShareToolBreakdown(tool: ShareRank(id: tool.id, name: tool.name, share: tool.share, tokens: 9_876_543_210, cost: "≥ $12,345.67"),
+                               models: long.map { ShareRank(id: $0, name: $0, share: 0.3, tokens: 1_234_567_890, cost: "¥88,888.00") }, otherCount: 9)
+        }
         data.generatedAt = .now
         try FileManager.default.createDirectory(at: Self.snapshots, withIntermediateDirectories: true)
         for style in ShareCardStyle.allCases {
@@ -294,6 +308,48 @@ import XCTest
                 try ShareCardExport.png(data, options: options).write(to: Self.snapshots.appending(path: "\(AppLanguage.current)-stress-\(style.rawValue)-\(size.rawValue).png"))
             }
         }
+    }
+
+    func testExtraStatsToolBreakdownAndCostRanking() throws {
+        let calendar = Calendar.current
+        let now = Date.now
+        var filter = UsageFilter()
+        filter.preset = .week
+        let interval = try XCTUnwrap(filter.interval(now: now, calendar: calendar))
+        let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: interval.start) }
+        let daily = [days[0]: totals(10), days[2]: totals(20), days[3]: totals(90), days[4]: totals(30), days[6]: LedgerTotals()]
+        var cheap = group("codex", 700), pricey = group("cursor", 300)
+        cheap = LedgerGroup(displayName: "codex", key: "codex", totals: totals(700, usd: 1), sessionCount: 1, lastActive: nil, mainModel: nil, sources: [], unpricedReasons: [:])
+        pricey = LedgerGroup(displayName: "cursor", key: "cursor", totals: totals(300, usd: 9), sessionCount: 1, lastActive: nil, mainModel: nil, sources: [], unpricedReasons: [:])
+        var whole = totals(1000, events: 10, priced: 8, usd: 10)
+        whole.known = 10
+        let board = dashboard(models: [group("gpt", 700), group("glm", 300)], sources: [cheap, pricey], total: whole)
+        let toolModels = ["codex": [group("gpt", 600), group("mini", 60), group("nano", 30), group("pico", 10)], "cursor": [group("glm", 300)]]
+        let data = ShareCardBuilder.make(dashboard: board, filter: filter, daily: daily, earliest: nil, projectName: nil,
+                                         toolModels: toolModels, outcomes: LedgerOutcomeCounts(completed: 5, failed: 2, cancelled: 1), now: now)
+        XCTAssertEqual(data.streakDays, 3, "第 3–5 天连续")
+        XCTAssertTrue(data.peakDay?.hasSuffix(ShortFormat.tokens(90)) == true, data.peakDay ?? "")
+        XCTAssertEqual(data.unpricedRequests, 2)
+        XCTAssertEqual(data.failedRequests, 2)
+        XCTAssertTrue(data.outcomesPartial, "8 个有结果的请求少于 10 个请求")
+        XCTAssertNotNil(data.dailyAverage)
+        XCTAssertEqual(data.tools.items.map(\.id), ["codex", "cursor"])
+        XCTAssertEqual(data.costTools.items.map(\.id), ["cursor", "codex"], "按金额排名时 Cursor 在前")
+        XCTAssertEqual(data.toolBreakdown.first?.models.map(\.id), ["gpt", "mini", "nano"])
+        XCTAssertEqual(data.toolBreakdown.first?.otherCount, 1)
+        XCTAssertEqual(data.costToolBreakdown.first?.id, "cursor")
+        var options = ShareCardOptions()
+        let context = ShareCardContext(data: data, options: options)
+        XCTAssertEqual(context.tools?.items.first?.detail, "gpt", "工具附主要模型")
+        XCTAssertEqual(context.extraStats.map(\.label).first, String(localized: "连续使用"))
+        options.showsToolModels = false
+        options.showsMoreStats = false
+        options.rankBasis = .cost
+        let plain = ShareCardContext(data: data, options: options)
+        XCTAssertNil(plain.tools?.items.first?.detail)
+        XCTAssertTrue(plain.extraStats.isEmpty)
+        XCTAssertEqual(plain.tools?.items.first?.id, "cursor")
+        XCTAssertEqual(plain.toolBreakdown.first?.id, "cursor")
     }
 
     private func maxDifference(_ a: CGImage, _ b: CGImage) -> Int {

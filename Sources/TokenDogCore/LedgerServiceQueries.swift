@@ -51,6 +51,9 @@ extension TokenDogService {
   public nonisolated func groups(_ dimension: LedgerDimension, filter: LedgerFilter = .init())
     async throws -> [LedgerGroup]
   { try await queryWorker.perform { try $0.groups(dimension, filter: filter) } }
+  public nonisolated func outcomes(_ filter: LedgerFilter = .init()) async throws -> LedgerOutcomeCounts {
+    try await queryWorker.perform { try $0.outcomes(filter) }
+  }
   public nonisolated func series(
     _ filter: LedgerFilter = .init(), bucket: LedgerBucket = .hour, by: LedgerDimension? = nil
   ) async throws -> [LedgerSeriesPoint] {

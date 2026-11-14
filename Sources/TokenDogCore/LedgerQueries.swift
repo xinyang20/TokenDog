@@ -549,6 +549,25 @@ extension UsageLedger {
       return (Date(timeIntervalSince1970: t), v, kind)
     }
   }
+  public func outcomes(_ filter: LedgerFilter = .init()) throws -> LedgerOutcomeCounts {
+    try read {
+      var selection = Selection(filter, timeColumn: "event_time")
+      selection.predicate("outcome IS NOT NULL")
+      let q = try readDB.statement(
+        "SELECT outcome,count(*) FROM event_facts" + selection.sql + " GROUP BY outcome", selection.parameters)
+      var counts = LedgerOutcomeCounts()
+      while try q.next() {
+        let n = q.integer(1) ?? 0
+        switch q.text(0).flatMap(RequestOutcome.init(rawValue:)) {
+        case .completed: counts.completed += n
+        case .failed: counts.failed += n
+        case .cancelled: counts.cancelled += n
+        case nil: break
+        }
+      }
+      return counts
+    }
+  }
   public func dashboard(_ filter: LedgerFilter = .init(), bucket: LedgerBucket = .day) throws
     -> LedgerDashboard
   {

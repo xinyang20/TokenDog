@@ -12,6 +12,7 @@ struct ShareCardView: View {
             case .neon: NeonShareCard(card: card)
             case .terminal: TerminalShareCard(card: card)
             case .minimal: MinimalShareCard(card: card)
+            case .receipt: ReceiptShareCard(card: card)
             }
         }
         .frame(width: size.width, height: size.height)
@@ -25,10 +26,39 @@ struct ShareCardContext {
     let data: ShareCardData
     let options: ShareCardOptions
     var palette: SharePalette { options.palette }
-    var portrait: Bool { options.size == .portrait }
-    var models: ShareRankGroup? { options.showsModels && !data.models.isEmpty ? data.models : nil }
-    var tools: ShareRankGroup? { options.showsTools && !data.tools.isEmpty ? data.tools : nil }
-    var projects: ShareRankGroup? { portrait && options.showsProjects && !data.projects.isEmpty ? data.projects : nil }
+    var portrait: Bool { options.size != .square }
+    var story: Bool { options.size == .story }
+    private var byCost: Bool { options.rankBasis == .cost }
+    var models: ShareRankGroup? { visible(options.showsModels, byCost ? data.costModels : data.models) }
+    var tools: ShareRankGroup? {
+        guard var group = visible(options.showsTools, byCost ? data.costTools : data.tools) else { return nil }
+        if options.showsToolModels {
+            let breakdown = toolBreakdown
+            group.items = group.items.map { item in
+                var item = item
+                item.detail = breakdown.first { $0.id == item.id }?.models.first?.name
+                return item
+            }
+        }
+        return group
+    }
+    var projects: ShareRankGroup? { portrait ? visible(options.showsProjects, byCost ? data.costProjects : data.projects) : nil }
+    var toolBreakdown: [ShareToolBreakdown] { byCost ? data.costToolBreakdown : data.toolBreakdown }
+    private func visible(_ enabled: Bool, _ group: ShareRankGroup) -> ShareRankGroup? { enabled && !group.isEmpty ? group : nil }
+    var extraStats: [(label: String, value: String)] {
+        guard options.showsMoreStats else { return [] }
+        let count = { (value: Int) in value.formatted(.number.locale(AppLanguage.locale)) }
+        var rows: [(String, String)] = []
+        if let streak = data.streakDays { rows.append((String(localized: "连续使用"), String(localized: "\(count(streak)) 天"))) }
+        if let average = data.dailyAverage { rows.append((String(localized: "活跃日均"), average)) }
+        if let peak = data.peakDay { rows.append((String(localized: "峰值日"), peak)) }
+        if let failed = data.failedRequests {
+            rows.append((data.outcomesPartial ? String(localized: "失败请求（部分工具）") : String(localized: "失败请求"), count(failed)))
+        }
+        if options.showsCost && data.unpricedRequests > 0 { rows.append((String(localized: "未定价请求"), count(data.unpricedRequests))) }
+        if let speed = data.medianSpeed { rows.append((String(localized: "速度中位数"), speed)) }
+        return Array(rows.prefix(portrait ? 6 : 3))
+    }
     var trend: [Double]? { options.showsTrend && !data.trend.isEmpty ? data.trend : nil }
     var composition: [ShareSlice]? { !data.composition.isEmpty ? data.composition : nil }
     var insight: String? { options.showsInsight && !data.insight.isEmpty ? data.insight : nil }
@@ -45,6 +75,12 @@ struct ShareCardContext {
     }
     func rankLine(_ group: ShareRankGroup, from index: Int = 0) -> String {
         group.items.dropFirst(index).map { "\($0.name) \(SharePercent.text($0.share))" }.joined(separator: " · ")
+    }
+    func stats(_ limits: (square: Int, portrait: Int, story: Int)) -> [(label: String, value: String)] {
+        Array(extraStats.prefix(story ? limits.story : portrait ? limits.portrait : limits.square))
+    }
+    func label(_ item: ShareRank, separator: String = " · ") -> String {
+        item.name + (item.detail.map { separator + $0 } ?? "")
     }
     func otherTitle(_ group: ShareRankGroup) -> String {
         String(localized: "其他 \(group.otherCount.formatted(.number.locale(AppLanguage.locale))) 项")
@@ -153,13 +189,24 @@ private struct BroadsheetShareCard: View {
                     Spacer()
                 }
             }.padding(.top, 14)
+            let stats = card.stats((square: 0, portrait: 3, story: 6))
+            if !stats.isEmpty {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 24, alignment: .leading), count: 3), alignment: .leading, spacing: 14) {
+                    ForEach(stats, id: \.label) { stat in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(stat.label).font(.system(size: 16, weight: .medium)).tracking(1).foregroundStyle(p.mutedColor).lineLimit(1)
+                            Text(stat.value).font(serif(27)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
+                        }
+                    }
+                }.padding(.top, 18)
+            }
             if let trend = card.trend {
                 HStack {
                     Text("用量走势").font(.system(size: 18, weight: .semibold)).tracking(3)
                     Spacer()
                     Text(card.data.trendCaption).font(.system(size: 18)).foregroundStyle(p.mutedColor)
                 }.padding(.top, 34)
-                ShareBars(values: trend, color: p.accentColor, empty: p.ruleColor.opacity(0.5)).frame(height: 104).padding(.top, 12)
+                ShareBars(values: trend, color: p.accentColor, empty: p.ruleColor.opacity(0.5)).frame(height: card.story ? 260 : 104).padding(.top, 12)
             }
             HStack(alignment: .top, spacing: 48) {
                 if let models = card.models { roster(String(localized: "主要模型"), models) }
@@ -196,17 +243,18 @@ private struct BroadsheetShareCard: View {
             Text(title).font(.system(size: 18, weight: .semibold)).tracking(3).padding(.bottom, 10)
             Rectangle().fill(p.inkColor).frame(height: 1)
             ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
-                row(String(format: "%02d", index + 1), item.name, item.share)
+                row(String(format: "%02d", index + 1), item.name, item.share, detail: item.detail)
             }
             if card.portrait && group.otherCount > 0 { row("··", card.otherTitle(group), group.otherShare) }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func row(_ number: String, _ name: String, _ share: Double) -> some View {
+    private func row(_ number: String, _ name: String, _ share: Double, detail: String? = nil) -> some View {
         VStack(spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 14) {
                 Text(verbatim: number).font(serif(28, italic: true)).foregroundStyle(p.accentColor).frame(width: 40, alignment: .leading)
-                Text(name).font(serif(27)).lineLimit(1).truncationMode(.middle)
+                (Text(name).font(serif(27)) + Text(detail.map { "  " + $0 } ?? "").font(serif(20, italic: true)).foregroundStyle(p.mutedColor))
+                    .lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 8)
                 Text(SharePercent.text(share)).font(.system(size: 20)).monospacedDigit().foregroundStyle(p.mutedColor)
             }.padding(.vertical, 11)
@@ -242,7 +290,7 @@ private struct NeonShareCard: View {
                 Text(verbatim: card.data.tokensExact + " token").font(.system(size: 22)).monospacedDigit().foregroundStyle(p.mutedColor)
                 if let trend = card.trend {
                     ShareBars(values: trend, color: p.accentColor, empty: p.inkColor.opacity(0.08), spacing: 5, radius: 3)
-                        .frame(height: 118).padding(.top, 18)
+                        .frame(height: card.story ? 260 : 118).padding(.top, 18)
                 }
             }.padding(32).frame(maxWidth: .infinity, alignment: .leading).modifier(Glass(p: p, radius: 28))
             HStack(spacing: 18) {
@@ -252,6 +300,17 @@ private struct NeonShareCard: View {
                     stat(card.data.sessions, String(localized: "会话"), detail: String(localized: "请求 \(card.data.requests)"))
                 }
                 stat(card.data.cacheHitRate, String(localized: "缓存命中率"), detail: card.cost == nil ? card.data.activeDaysText.map { String(localized: "活跃 \($0)") } ?? " " : card.statsLine)
+            }
+            let extras = card.stats((square: 0, portrait: 3, story: 6))
+            if !extras.isEmpty {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18), count: 3), spacing: 18) {
+                    ForEach(extras, id: \.label) { item in
+                        VStack(spacing: 6) {
+                            Text(item.value).font(.system(size: 30, weight: .bold, design: .rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+                            Text(item.label).font(.system(size: 18)).foregroundStyle(p.mutedColor).lineLimit(1).minimumScaleFactor(0.7)
+                        }.padding(.vertical, 16).padding(.horizontal, 12).frame(maxWidth: .infinity).modifier(Glass(p: p, radius: 20))
+                    }
+                }
             }
             if let models = card.models { fact("cpu", String(localized: "主要模型"), models) }
             if let tools = card.tools { fact("terminal", String(localized: "主要工具"), tools) }
@@ -298,7 +357,7 @@ private struct NeonShareCard: View {
             Spacer(minLength: 16)
             VStack(alignment: .trailing, spacing: 4) {
                 if let top = group.items.first {
-                    Text(verbatim: top.name + "  " + SharePercent.text(top.share)).font(.system(size: 27, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8).truncationMode(.middle)
+                    Text(verbatim: card.label(top) + "  " + SharePercent.text(top.share)).font(.system(size: 27, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8).truncationMode(.middle)
                 }
                 if group.items.count > 1 {
                     Text(card.rankLine(group, from: 1)).font(.system(size: 17)).foregroundStyle(p.mutedColor).lineLimit(1).minimumScaleFactor(0.6)
@@ -358,12 +417,13 @@ private struct TerminalShareCard: View {
                     value(String(localized: "缓存命中率"), card.data.cacheHitRate)
                     value(String(localized: "会话 / 请求"), "\(card.data.sessions) / \(card.data.requests)")
                     if card.portrait, let days = card.data.activeDaysText { value(String(localized: "活跃天数"), days) }
+                    ForEach(card.stats((square: 0, portrait: 3, story: 6)), id: \.label) { stat in value(stat.label, stat.value) }
                     if let models = card.models { section(String(localized: "主要模型"), models) }
                     if let tools = card.tools { section(String(localized: "主要工具"), tools) }
                     if let projects = card.projects { section(String(localized: "主要项目"), projects) }
                     if let trend = card.trend {
                         heading(String(localized: "用量走势") + " · " + card.data.trendCaption)
-                        ShareBars(values: trend, color: p.accentColor, empty: p.ruleColor, spacing: 4, radius: 0).frame(height: 84)
+                        ShareBars(values: trend, color: p.accentColor, empty: p.ruleColor, spacing: 4, radius: 0).frame(height: card.story ? 220 : 84)
                     }
                     if let insight = card.insight {
                         Text(verbatim: "> " + insight).font(mono(23, .semibold)).foregroundStyle(p.accentColor)
@@ -408,7 +468,8 @@ private struct TerminalShareCard: View {
             heading(title)
             ForEach(group.items.prefix(rows)) { item in
                 HStack(spacing: 18) {
-                    Text(item.name).font(mono(22)).lineLimit(1).truncationMode(.middle).frame(width: 330, alignment: .leading)
+                    (Text(item.name) + Text(item.detail.map { " " + $0 } ?? "").foregroundStyle(p.mutedColor))
+                        .font(mono(22)).lineLimit(1).truncationMode(.middle).frame(width: 330, alignment: .leading)
                     ShareMeter(share: item.share, color: p.accentColor, track: p.ruleColor).frame(height: 14)
                     Text(SharePercent.text(item.share)).font(mono(22, .semibold)).frame(width: 110, alignment: .trailing)
                 }
@@ -447,6 +508,12 @@ private struct MinimalShareCard: View {
                 cell(String(localized: "会话"), card.data.sessions)
                 cell(String(localized: "请求"), card.data.requests)
             }.padding(.top, card.portrait ? 44 : 32)
+            let extras = card.stats((square: 0, portrait: 3, story: 6))
+            if !extras.isEmpty {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 20, alignment: .leading), count: 3), alignment: .leading, spacing: 18) {
+                    ForEach(extras, id: \.label) { item in cell(item.label, item.value) }
+                }.padding(.top, 26)
+            }
             if let slices = card.composition {
                 ShareSegments(slices: slices, colors: p.slices).frame(height: 12).padding(.top, 34)
                 HStack(spacing: 22) {
@@ -464,7 +531,7 @@ private struct MinimalShareCard: View {
                 if let projects = card.projects { list(String(localized: "主要项目"), projects) }
             }.padding(.top, card.portrait ? 40 : 30)
             if let trend = card.trend {
-                ShareBars(values: trend, color: p.accentColor, empty: p.surfaceColor, spacing: 4, radius: 2).frame(height: 92).padding(.top, 34)
+                ShareBars(values: trend, color: p.accentColor, empty: p.surfaceColor, spacing: 4, radius: 2).frame(height: card.story ? 300 : 92).padding(.top, 34)
             }
             if let insight = card.insight {
                 Text(insight).font(.system(size: 30, weight: .semibold)).foregroundStyle(p.accentColor)
@@ -496,7 +563,8 @@ private struct MinimalShareCard: View {
             ForEach(group.items) { item in
                 VStack(alignment: .leading, spacing: 7) {
                     HStack(alignment: .firstTextBaseline) {
-                        Text(item.name).font(.system(size: 23)).lineLimit(1).truncationMode(.middle)
+                        (Text(item.name) + Text(item.detail.map { "  " + $0 } ?? "").font(.system(size: 18)).foregroundStyle(p.mutedColor))
+                            .font(.system(size: 23)).lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 8)
                         Text(SharePercent.text(item.share)).font(.system(size: 20)).monospacedDigit().foregroundStyle(p.mutedColor)
                     }
@@ -504,5 +572,141 @@ private struct MinimalShareCard: View {
                 }
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct ReceiptEdge: Shape {
+    var tooth: CGFloat = 18
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - tooth / 2))
+        let count = max(2, Int(rect.width / tooth))
+        let step = rect.width / CGFloat(count)
+        for index in stride(from: count, to: 0, by: -1) {
+            let x = rect.minX + CGFloat(index) * step
+            path.addLine(to: CGPoint(x: x - step / 2, y: rect.maxY))
+            path.addLine(to: CGPoint(x: x - step, y: rect.maxY - tooth / 2))
+        }
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct ReceiptShareCard: View {
+    let card: ShareCardContext
+    private var p: SharePalette { card.palette }
+    private func mono(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { .system(size: size, weight: weight, design: .monospaced) }
+    private var tools: Int { card.story ? 3 : card.portrait ? 3 : 4 }
+    private var models: Int { card.story ? 3 : card.portrait ? 2 : 0 }
+    private var showsMoney: Bool { card.cost != nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: card.story ? 16 : 11) {
+            VStack(spacing: 6) {
+                Text("AI 用量账单").font(mono(card.portrait ? 40 : 34, .bold)).tracking(2)
+                Text(verbatim: card.options.displayName.map { "@" + $0 } ?? "TokenDog").font(mono(18)).foregroundStyle(p.mutedColor).lineLimit(1)
+            }.frame(maxWidth: .infinity)
+            line(String(localized: "区间"), card.data.periodRange)
+            line(String(localized: "开具"), card.data.generatedText)
+            dashes
+            VStack(spacing: 4) {
+                Text(showsMoney ? String(localized: "API 总费用") : String(localized: "Token 总量")).font(mono(20, .semibold)).tracking(4)
+                Text(showsMoney ? card.cost ?? "—" : card.data.tokensShort).font(mono(card.story ? 92 : card.portrait ? 78 : 66, .bold))
+                    .lineLimit(1).minimumScaleFactor(0.4)
+                Text(showsMoney ? String(localized: "按公开 API 价格估算 · 非账单") : card.data.tokensExact + " token")
+                    .font(mono(17)).foregroundStyle(p.mutedColor).lineLimit(1).minimumScaleFactor(0.7)
+            }.frame(maxWidth: .infinity)
+            dashes
+            line(String(localized: "请求数"), card.data.requests)
+            line(String(localized: "会话"), card.data.sessions)
+            if let days = card.data.activeDaysText { line(String(localized: "活跃天数"), days) }
+            ForEach(card.stats((square: 2, portrait: 3, story: 6)), id: \.label) { line($0.label, $0.value) }
+            if card.options.showsTools, !card.toolBreakdown.isEmpty {
+                dashes
+                HStack {
+                    Text("工具 / 模型")
+                    Spacer()
+                    Text(showsMoney ? String(localized: "费用") : "Token")
+                }.font(mono(17)).foregroundStyle(p.mutedColor)
+                ForEach(card.toolBreakdown.prefix(tools)) { group in
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(group.tool.name.uppercased()).font(mono(22, .bold)).lineLimit(1)
+                        Spacer(minLength: 12)
+                        Text(amount(group.tool)).font(mono(22, .bold)).lineLimit(1)
+                    }.padding(.top, 4)
+                    if card.options.showsModels {
+                        ForEach(group.models.prefix(models)) { model in
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(verbatim: "· " + model.name).font(mono(19)).lineLimit(1).truncationMode(.middle)
+                                Spacer(minLength: 12)
+                                Text(amount(model)).font(mono(19)).lineLimit(1)
+                            }.padding(.leading, 18)
+                        }
+                        let hidden = group.otherCount + max(0, group.models.count - models)
+                        if models > 0 && hidden > 0 {
+                            Text("还有 \(hidden.formatted(.number.locale(AppLanguage.locale))) 个").font(mono(16)).foregroundStyle(p.mutedColor).padding(.leading, 18)
+                        }
+                    }
+                }
+            }
+            dashes
+            line(String(localized: "Token 总量"), card.data.tokensShort, bold: true)
+            if card.story {
+                line(String(localized: "输入"), card.data.inputTokens)
+                line(String(localized: "输出"), card.data.outputTokens)
+                line(String(localized: "缓存读取"), card.data.cacheReadTokens)
+            }
+            line(String(localized: "缓存命中率"), card.data.cacheHitRate)
+            if showsMoney && card.data.unpricedRequests > 0 {
+                Text("\(card.data.unpricedRequests.formatted(.number.locale(AppLanguage.locale))) 次请求没有价格").font(mono(16)).foregroundStyle(p.mutedColor)
+            }
+            if let insight = card.insight {
+                Text(verbatim: "> " + insight).font(mono(19, .semibold)).foregroundStyle(p.accentColor).lineLimit(2).minimumScaleFactor(0.7).padding(.top, 4)
+            }
+            Spacer(minLength: 0)
+            dashes
+            VStack(spacing: 5) {
+                if let filter = card.filterLine { Text(filter).lineLimit(1).minimumScaleFactor(0.7) }
+                Text(card.brand).lineLimit(1).minimumScaleFactor(0.7)
+            }.font(mono(15)).foregroundStyle(p.mutedColor).frame(maxWidth: .infinity)
+        }
+        .foregroundStyle(p.inkColor)
+        .padding(.horizontal, 44).padding(.top, 44).padding(.bottom, 52)
+        .frame(width: card.portrait ? 700 : 640)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(p.surfaceColor, in: ReceiptEdge())
+        .shadow(color: .black.opacity(0.35), radius: 30, y: 16)
+        .padding(.vertical, card.story ? 90 : card.portrait ? 56 : 44)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            ZStack {
+                LinearGradient(colors: [p.backgroundColor, p.backgroundEndColor], startPoint: .top, endPoint: .bottom)
+                RadialGradient(colors: [p.accentColor.opacity(0.35), .clear], center: .topLeading, startRadius: 0, endRadius: 900)
+            }
+        }
+    }
+
+    private var dashes: some View {
+        Line().stroke(p.ruleColor, style: StrokeStyle(lineWidth: 2, dash: [8, 6])).frame(height: 2).padding(.vertical, 4)
+    }
+    private struct Line: Shape {
+        func path(in rect: CGRect) -> Path {
+            var path = Path()
+            path.move(to: CGPoint(x: rect.minX, y: rect.midY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+            return path
+        }
+    }
+    private func line(_ label: String, _ value: String, bold: Bool = false) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(label).font(mono(19)).foregroundStyle(p.mutedColor).lineLimit(1)
+            Spacer(minLength: 16)
+            Text(value).font(mono(19, bold ? .bold : .medium)).lineLimit(1).minimumScaleFactor(0.6)
+        }
+    }
+    private func amount(_ item: ShareRank) -> String {
+        showsMoney ? item.cost ?? "—" : ShortFormat.tokens(item.tokens)
     }
 }
