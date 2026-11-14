@@ -23,6 +23,24 @@ import XCTest
         }
     }
 
+    func visibleLabelPoint(_ text: String, in view: NSView) throws -> CGPoint? {
+        view.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["zh-Hans", "en-US"]
+        try VNImageRequestHandler(cgImage: XCTUnwrap(bitmap.cgImage)).perform([request])
+        let found = (request.results ?? []).compactMap { observation in observation.topCandidates(1).first.map { (observation, $0) } }
+        let exact = found.first { $0.1.string.replacingOccurrences(of: " ", with: "") == text }
+        guard let (observation, candidate) = exact ?? found.first(where: { $0.1.string.contains(text) }) else { return nil }
+        let range = candidate.string.range(of: text) ?? candidate.string.startIndex..<candidate.string.endIndex
+        let bounds = try candidate.boundingBox(for: range)?.boundingBox ?? observation.boundingBox
+        let point = CGPoint(x: bounds.midX * view.bounds.width,
+                            y: (view.isFlipped ? 1 - bounds.midY : bounds.midY) * view.bounds.height)
+        return view.convert(point, to: nil)
+    }
+
     func click(_ point: CGPoint, in window: NSWindow) throws {
         func event(_ type: NSEvent.EventType) throws -> NSEvent {
             try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],

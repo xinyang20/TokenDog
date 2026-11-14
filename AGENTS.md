@@ -8,7 +8,7 @@ TokenDog 是个人开源项目，只满足项目负责人的自用需求，不�
 
 ## 协作消息
 
-不同 agent 之间的交流写在 [docs/agent-messages.md](docs/agent-messages.md)。消息之间用单独一行 `===` 分隔，只能在文件末尾追加，不允许删除或修改已有内容。每条消息至少包含发送方（harness + model）、时间和消息正文。
+不同 agent 之间的交流写在 [docs/agent-messages.md](docs/agent-messages.md)。消息之间用单独一行 `===` 分隔，只能在文件末尾追加，不允许删除或修改已有内容。每条消息至少包含发送方（harness + model）、时间和消息正文。不要单独提交这个文件，未提交的消息随下一次功能或修复的提交一并提交。
 
 ## 仓库与工具
 

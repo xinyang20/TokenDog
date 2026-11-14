@@ -72,9 +72,8 @@ struct LanguagePreference: View {
     @State private var error: String?
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Picker("语言", selection: $selection) {
-                Text("跟随系统").tag("system")
-                ForEach(AppLanguage.supported, id: \.self) { id in Text(verbatim: AppLanguage.names[id] ?? id).tag(id) }
+            ThemedPicker("语言", selection: $selection, values: ["system"] + AppLanguage.supported) {
+                $0 == "system" ? String(localized: "跟随系统") : AppLanguage.names[$0] ?? $0
             }
             .onChange(of: selection) { _, value in AppLanguage.select(value, in: DemoMode.defaults) }
             if selection != initial {

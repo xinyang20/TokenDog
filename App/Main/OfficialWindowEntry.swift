@@ -86,16 +86,10 @@ struct OfficialWindowEntry: View {
             PageHeading(title: String(localized: "录入官方窗口"), subtitle: String(localized: "按账户页面或官方导出的同一次观测填写。未知项留空。"))
             Form {
                 Section {
-                    Picker("订阅", selection: $draft.plan) {
-                        ForEach(SubscriptionPlan.allCases.filter { $0 != .deepSeekAPI }, id: \.self) { Text($0.windowTitle).tag($0) }
-                    }
-                    Picker("额度池", selection: $draft.pool) {
-                        ForEach(VisibleWindowDraft.pools(for: draft.plan), id: \.self) { Text(poolLabel($0)).tag($0) }
-                    }
+                    ThemedPicker("订阅", selection: $draft.plan, values: SubscriptionPlan.allCases.filter { $0 != .deepSeekAPI }) { $0.windowTitle }
+                    ThemedPicker("额度池", selection: $draft.pool, values: VisibleWindowDraft.pools(for: draft.plan)) { poolLabel($0) }
                     Toggle("从本次起单独记录另一个账户", isOn: $newAccount)
-                    Picker("账期", selection: $draft.cycle) {
-                        ForEach(SubscriptionCycle.allCases, id: \.self) { Text($0.windowTitle).tag($0) }
-                    }
+                    ThemedPicker("账期", selection: $draft.cycle, values: SubscriptionCycle.allCases) { $0.windowTitle }
                     TextField("官网窗口名称", text: $draft.label, prompt: Text("例如每周额度或指定模型额度"))
                     CalendarField(String(localized: "观测时间"), selection: $draft.observed, latest: .now)
                     boundary(String(localized: "已知起始时间"), selection: $draft.start, initial: draft.observed.addingTimeInterval(-3600))

@@ -418,17 +418,37 @@ struct DashboardButton: ButtonStyle {
 struct SegmentStrip<Value: Hashable>: View {
     let options: [Value]
     @Binding var value: Value
+    let disabled: (Value) -> Bool
+    let accessibility: ((Value) -> String)?
+    let icon: ((Value) -> String)?
     let name: (Value) -> String
+    init(options: [Value], value: Binding<Value>, disabled: @escaping (Value) -> Bool = { _ in false },
+         accessibility: ((Value) -> String)? = nil, icon: ((Value) -> String)? = nil, name: @escaping (Value) -> String) {
+        self.options = options
+        _value = value
+        self.disabled = disabled
+        self.accessibility = accessibility
+        self.icon = icon
+        self.name = name
+    }
     var body: some View {
         HStack(spacing: 2) {
             ForEach(options, id: \.self) { option in
+                let off = disabled(option)
                 Button { value = option } label: {
-                    Text(name(option)).font(Theme.small.weight(value == option ? .semibold : .regular))
+                    Group {
+                        if let icon { Image(systemName: icon(option)).font(.system(size: 11, weight: value == option ? .semibold : .regular)).frame(width: 16) }
+                        else { Text(name(option)).font(Theme.small.weight(value == option ? .semibold : .regular)) }
+                    }
                         .padding(.horizontal, 9).frame(height: 25)
                         .foregroundStyle(value == option ? Theme.accent : Theme.muted)
+                        .opacity(off ? 0.45 : 1)
                         .background(value == option ? Theme.surface : .clear, in: RoundedRectangle(cornerRadius: 6))
                         .contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityAddTraits(value == option ? .isSelected : [])
+                }.buttonStyle(.plain).disabled(off)
+                    .help(icon == nil ? "" : name(option))
+                    .accessibilityLabel(accessibility?(option) ?? name(option))
+                    .accessibilityAddTraits(value == option ? .isSelected : [])
             }
         }.padding(3).background(Theme.layer, in: RoundedRectangle(cornerRadius: 8)).fixedSize()
     }

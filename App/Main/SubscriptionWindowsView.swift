@@ -137,11 +137,9 @@ struct ScopedWindowUsage: View {
                 if plan == .factory && options.count > 1 {
                     factoryPickers(options, selected: option)
                 } else if options.count > 1 {
-                    let picker = Picker("窗口类型", selection: Binding(get: { option.pickerID }, set: { saved = $0; limit = 12 })) {
-                        ForEach(options, id: \.pickerID) { item in
-                            Text(item.pickerLabel).accessibilityLabel(QuotaLabel.display(item.label)).tag(item.pickerID)
-                        }
-                    }.labelsHidden().pickerStyle(.segmented)
+                    let item = { (id: String) in options.first { $0.pickerID == id } }
+                    let picker = SegmentStrip(options: options.map(\.pickerID), value: Binding(get: { option.pickerID }, set: { saved = $0; limit = 12 }),
+                                              accessibility: { id in item(id).map { QuotaLabel.display($0.label) } ?? id }) { id in item(id)?.pickerLabel ?? id }
                     ViewThatFits(in: .horizontal) {
                         picker.fixedSize()
                         ScrollView(.horizontal) { picker.fixedSize() }.scrollIndicators(.automatic)
@@ -189,26 +187,25 @@ struct ScopedWindowUsage: View {
     private func factoryPickers(_ options: [SubscriptionWindowSample], selected: SubscriptionWindowSample) -> some View {
         let pools: [(SubscriptionPool, String)] = [(.factoryStandard, "Standard"), (.factoryCore, "Core"), (.factoryPremium, "Premium"), (.plan, String(localized: "套餐"))]
         let visiblePools = pools.filter { pool, _ in options.contains { $0.pool == pool } }
-        let poolPicker = Picker("额度池", selection: Binding(get: { selected.pool }, set: { pool in
+        let poolPicker = SegmentStrip(options: visiblePools.map(\.0), value: Binding(get: { selected.pool }, set: { pool in
             let periods = options.filter { $0.pool == pool }
             if let next = periods.first(where: { $0.cycle == selected.cycle && $0.durationMinutes == selected.durationMinutes }) ?? periods.first(where: { $0.cycle == .weekly }) ?? periods.first {
                 saved = next.pickerID
                 limit = 12
             }
-        })) {
-            ForEach(visiblePools, id: \.0) { pool, name in Text(name).tag(pool) }
-        }
+        })) { pool in visiblePools.first { $0.0 == pool }?.1 ?? "" }
         let periods = options.filter { $0.pool == selected.pool }
-        let periodPicker = Picker("周期", selection: Binding(get: { selected.pickerID }, set: { saved = $0; limit = 12 })) {
-            ForEach(periods, id: \.pickerID) { item in
-                let namesClash = periods.contains { $0.pickerID != item.pickerID && $0.factoryPeriodLabel == item.factoryPeriodLabel }
-                Text(namesClash ? QuotaLabel.display(item.label) : item.factoryPeriodLabel).accessibilityLabel(QuotaLabel.display(item.label)).tag(item.pickerID)
-            }
+        let item = { (id: String) in periods.first { $0.pickerID == id } }
+        let periodPicker = SegmentStrip(options: periods.map(\.pickerID), value: Binding(get: { selected.pickerID }, set: { saved = $0; limit = 12 }),
+                                        accessibility: { id in item(id).map { QuotaLabel.display($0.label) } ?? id }) { id in
+            guard let item = item(id) else { return id }
+            let namesClash = periods.contains { $0.pickerID != item.pickerID && $0.factoryPeriodLabel == item.factoryPeriodLabel }
+            return namesClash ? QuotaLabel.display(item.label) : item.factoryPeriodLabel
         }
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) { poolPicker; periodPicker }.fixedSize()
             VStack(alignment: .leading, spacing: 4) { poolPicker; periodPicker }
-        }.labelsHidden().pickerStyle(.segmented)
+        }
     }
 
     private func compact(_ row: SubscriptionWindowRecord, current: Bool, usage: SubscriptionWindowUsage, now: Date) -> some View {

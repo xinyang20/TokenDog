@@ -20,10 +20,7 @@ struct UsageCalculator: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("用量换算").font(Theme.heading)
-            Picker("换算目标", selection: $tab) {
-                Text("订阅额度").tag(0)
-                Text("API 预算").tag(1)
-            }.pickerStyle(.segmented).labelsHidden()
+            SegmentStrip(options: [0, 1], value: $tab) { $0 == 0 ? String(localized: "订阅额度") : String(localized: "API 预算") }
             if tab == 0 {
                 field(String(localized: "已用比例"), String(localized: "百分比"), $percent)
                 Divider()
@@ -33,9 +30,8 @@ struct UsageCalculator: View {
             } else {
                 HStack {
                     TextField("预算金额", text: $budget)
-                    Picker("币种", selection: $currency) {
-                        Text("美元").tag("USD")
-                        Text("人民币").tag("CNY")
+                    ThemedPicker("币种", selection: $currency, values: ["USD", "CNY"], fills: true) {
+                        $0 == "USD" ? String(localized: "美元") : String(localized: "人民币")
                     }.labelsHidden().frame(width: 90)
                 }
                 field(String(localized: "模型"), String(localized: "输入模型名"), $model)

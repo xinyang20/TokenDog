@@ -50,11 +50,11 @@ struct DashboardView: View {
                                 store.openSessions(from: .dashboard, group: .time, interval: Calendar.current.dateInterval(of: .day, for: day))
                             }
                         }
-                    }
+                    }.zIndex(2)
                     UsageTrendCard(service: store.queryService, filter: store.filter, revision: store.revision,
                                    dollars: dollars, range: $trendRange) { hour in
                         store.openSessions(from: .dashboard, group: .time, interval: hour)
-                    }
+                    }.zIndex(1)
                 }
                 if query.phase == .ready, let data = query.dashboard {
                     LazyVGrid(
@@ -76,13 +76,7 @@ struct DashboardView: View {
                         ) { row in
                             store.filter.source = SourceKind(rawValue: row.key)
                         }
-                        Card {
-                            VStack(alignment: .leading, spacing: 14) {
-                                SectionHeading(title: String(localized: "Token 构成"), detail: String(localized: "缓存命中率仅基于已知输入"))
-                                Text(data.totals.cacheHitRate).font(Theme.bigNumber).foregroundStyle(Theme.ink)
-                                TokenComposition(totals: data.totals, showLegend: true)
-                            }
-                        }
+                        CompositionCard(totals: data.totals)
                     }
                     Card {
                         VStack(alignment: .leading, spacing: 4) {
@@ -113,12 +107,13 @@ struct DashboardView: View {
 struct TokenComposition: View {
     let totals: LedgerTotals
     var showLegend: Bool
-    private var parts: [(String, Int, Color)] {
+    static func parts(_ totals: LedgerTotals) -> [(String, Int, Color)] {
         [
             (String(localized: "输入"), totals.input, Theme.colors[0]), (String(localized: "输出"), totals.output, Theme.colors[3]),
             (String(localized: "缓存读取"), totals.cacheRead, Theme.colors[1]), (String(localized: "缓存写入"), totals.cacheWrite, Theme.colors[4]),
         ]
     }
+    private var parts: [(String, Int, Color)] { Self.parts(totals) }
     var body: some View {
         let sum = parts.reduce(0.0) { $0 + Double($1.1) }
         VStack(alignment: .leading, spacing: 8) {
@@ -143,50 +138,6 @@ struct TokenComposition: View {
                     }
                 }.font(Theme.small).foregroundStyle(Theme.muted)
             }
-        }
-    }
-}
-
-private struct DistributionCard: View {
-    let title: String, groups: [LedgerGroup], dimension: LedgerDimension, total: Int
-    let select: (LedgerGroup) -> Void
-    var body: some View {
-        Card {
-            VStack(alignment: .leading, spacing: 13) {
-                SectionHeading(title: title)
-                ForEach(groups.sorted { $0.totals.tokens > $1.totals.tokens }.prefix(5), id: \.key) {
-                    group in
-                    let ratio = total > 0 ? Double(group.totals.tokens) / Double(total) : 0
-                    let color =
-                        dimension == .source
-                        ? Theme.toolColor(SourceKind(rawValue: group.key)) : Theme.modelColor(group.key)
-                    Button {
-                        select(group)
-                    } label: {
-                        VStack(spacing: 5) {
-                            HStack {
-                                Text(titleForGroup(group)).lineLimit(1)
-                                Spacer()
-                                Text(ratio.formatted(.percent.locale(AppLanguage.locale).precision(.fractionLength(0...1)))).foregroundStyle(
-                                    Theme.muted)
-                            }.font(Theme.label)
-                            GeometryReader { box in
-                                Capsule().fill(Theme.layer).overlay(alignment: .leading) {
-                                    Capsule().fill(color).frame(width: box.size.width * min(1, ratio))
-                                }
-                            }.frame(height: 4)
-                        }.contentShape(Rectangle())
-                    }.buttonStyle(.plain).help(group.totals.tokens.formatted(.number.locale(AppLanguage.locale)) + " token")
-                }
-            }.frame(maxHeight: .infinity, alignment: .top)
-        }
-    }
-    private func titleForGroup(_ row: LedgerGroup) -> String {
-        switch dimension {
-        case .source: SourceKind(rawValue: row.key)?.label ?? row.displayName
-        case .project: ShortFormat.project(row.displayName)
-        case .model: ShortFormat.model(row.key)
-        case .provider: row.displayName
         }
     }
 }

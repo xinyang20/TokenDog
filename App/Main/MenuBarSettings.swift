@@ -13,20 +13,16 @@ struct MenuBarSettings: View {
                     .font(Theme.heading)
                     .accessibilityHint("控制整个菜单栏入口")
                 HStack(spacing: 20) {
-                    Picker("图标", selection: $store.menuConfiguration.icon) {
-                        Text("TokenDog").tag(MenuIconChoice.dog)
-                        Text("爪印").tag(MenuIconChoice.paw)
-                        if let tool = store.menuConfiguration.commonTool {
-                            Text(tool.label).tag(MenuIconChoice.tool(tool))
-                        }
-                        Text("隐藏图标").tag(MenuIconChoice.hidden)
-                            .disabled(store.menuConfiguration.metrics.isEmpty)
-                    }
+                    ThemedPicker("图标", selection: $store.menuConfiguration.icon, options:
+                        [.init(value: MenuIconChoice.dog, title: "TokenDog"), .init(value: .paw, title: String(localized: "爪印"))]
+                        + (store.menuConfiguration.commonTool.map { [.init(value: MenuIconChoice.tool($0), title: $0.label)] } ?? [])
+                        + [.init(value: .hidden, title: String(localized: "隐藏图标"), disabled: store.menuConfiguration.metrics.isEmpty)])
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    Picker("指标排列", selection: $store.menuConfiguration.stacked) {
-                        Text("单行").tag(false)
-                        Text("上下两行").tag(true)
-                    }.pickerStyle(.segmented)
+                    LabeledContent("指标排列") {
+                        SegmentStrip(options: [false, true], value: $store.menuConfiguration.stacked) {
+                            $0 ? String(localized: "上下两行") : String(localized: "单行")
+                        }
+                    }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Divider()
@@ -86,33 +82,39 @@ private struct MenuMetricSettings: View {
 
     var body: some View {
         LabeledContent(String(localized: "指标")) {
-            Menu {
-                Button("无") { choice = nil }
-                Divider()
-                Button("Token 用量") { choice = .tokens(period ?? .today, choice?.tool) }
-                Button("API 等价值") { choice = .dollars(period ?? .today, choice?.tool) }
-                Button("输出速度") { choice = .speed(choice?.tool) }
-                Divider()
-                quotaMenu("额度百分比", field: \.percentText, make: MenuMetricChoice.percent)
-                quotaMenu("重置倒计时", field: \.countdownText, make: MenuMetricChoice.reset)
-                quotaMenu("余额", field: \.balanceText, make: MenuMetricChoice.balance)
-            } label: { Text(title).lineLimit(1) }
-            .fixedSize(horizontal: false, vertical: true)
+            ThemedMenu(title: String(localized: "指标"), value: title, entries: entries) { open, hovering in
+                DropdownField(text: title, open: open, hovering: hovering)
+            }
         }
         if let period {
-            Picker("时段", selection: Binding(get: { period }, set: { changePeriod($0) })) {
-                ForEach(MenuPeriod.allCases, id: \.self) { Text($0.title).tag($0) }
-            }
+            ThemedPicker("时段", selection: Binding(get: { period }, set: { changePeriod($0) }), values: MenuPeriod.allCases) { $0.title }
         }
         switch choice {
         case .tokens, .dollars, .speed:
-            Picker("工具", selection: Binding(get: { choice?.tool }, set: { changeTool($0) })) {
-                Text("全部工具").tag(SourceKind?.none)
-                ForEach(SourceKind.allCases, id: \.self) { Text($0.label).tag(Optional($0)) }
-            }
+            ThemedPicker("工具", selection: Binding(get: { choice?.tool }, set: { changeTool($0) }),
+                         values: [nil] + SourceKind.allCases.map(Optional.some)) { $0?.label ?? String(localized: "全部工具") }
         default:
             EmptyView()
         }
+    }
+
+    private func entries() -> [DropdownEntry] {
+        func usage(_ id: String, _ name: String, matches: Bool, separated: Bool = false, make: @escaping () -> MenuMetricChoice) -> DropdownEntry {
+            DropdownEntry(id: id, title: name, selected: matches, separated: separated) { choice = make() }
+        }
+        return [
+            DropdownEntry(id: "none", title: String(localized: "无"), selected: choice == nil) { choice = nil },
+            usage("tokens", String(localized: "Token 用量"), matches: { if case .tokens = choice { true } else { false } }(), separated: true) {
+                .tokens(period ?? .today, choice?.tool)
+            },
+            usage("dollars", String(localized: "API 等价值"), matches: { if case .dollars = choice { true } else { false } }()) {
+                .dollars(period ?? .today, choice?.tool)
+            },
+            usage("speed", String(localized: "输出速度"), matches: { if case .speed = choice { true } else { false } }()) { .speed(choice?.tool) },
+            quotaEntry(String(localized: "额度百分比"), field: \.percentText, make: MenuMetricChoice.percent, separated: true),
+            quotaEntry(String(localized: "重置倒计时"), field: \.countdownText, make: MenuMetricChoice.reset),
+            quotaEntry(String(localized: "余额"), field: \.balanceText, make: MenuMetricChoice.balance),
+        ]
     }
 
     private var period: MenuPeriod? {
@@ -139,14 +141,12 @@ private struct MenuMetricSettings: View {
         return metric + " · " + (option?.title ?? String(localized: "\(id.tool?.label ?? id.provider)（暂不可用）"))
     }
 
-    private func quotaMenu(_ title: String, field: KeyPath<MenuQuotaOption, String?>,
-                          make: @escaping (MenuQuotaID) -> MenuMetricChoice) -> some View {
-        let available = options.filter { $0[keyPath: field] != nil }
-        return Menu(title) {
-            ForEach(available, id: \.id) { option in
-                Button(option.title) { choice = make(option.id) }
-            }
-        }.disabled(available.isEmpty)
+    private func quotaEntry(_ title: String, field: KeyPath<MenuQuotaOption, String?>,
+                            make: @escaping (MenuQuotaID) -> MenuMetricChoice, separated: Bool = false) -> DropdownEntry {
+        let children = options.filter { $0[keyPath: field] != nil }.enumerated().map { index, option in
+            DropdownEntry(id: title + String(index), title: option.title, selected: choice == make(option.id)) { choice = make(option.id) }
+        }
+        return DropdownEntry(id: title, title: title, separated: separated, children: children)
     }
 
     private func changePeriod(_ period: MenuPeriod) {

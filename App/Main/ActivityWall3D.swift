@@ -67,6 +67,7 @@ struct ActivityWall3D: View {
     let data: [Date: LedgerTotals]
     let selected: Date?
     @Binding var hover: Date?
+    @Binding var hoverPoint: CGPoint?
     let choose: (Date) -> Void
     let color: (Int) -> Color
     @State private var angle = -0.22
@@ -83,7 +84,10 @@ struct ActivityWall3D: View {
                     pitch: max(0.15,min(0.95,pitch + drag.height / 300)), zoom: max(0.55,min(2.5,zoom * pinch)))
                 WallFaces(columns: columns, highlighted: Set([hover, selected].compactMap { $0 }), color: color).contentShape(Rectangle())
                  .onContinuousHover { phase in
-                     switch phase { case .active(let p): hover = WallProjection.hit(p, columns: columns); case .ended: hover = nil }
+                     switch phase {
+                     case .active(let p): hover = WallProjection.hit(p, columns: columns); hoverPoint = p
+                     case .ended: hover = nil; hoverPoint = nil
+                     }
                  }
                  .gesture(SpatialTapGesture().onEnded { tap in
                      if let day = WallProjection.hit(tap.location, columns: columns) { choose(day) }

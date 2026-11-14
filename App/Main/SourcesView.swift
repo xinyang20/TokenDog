@@ -36,7 +36,14 @@ struct SourcesView: View {
                         }
                         Spacer()
                         Button("路径…") { choose(kind) }.disabled(store.isScanning || DemoMode.isEnabled)
-                        Menu { Button("清除本地历史…", role: .destructive) { clearCandidate = kind } } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).fixedSize().disabled(store.isScanning || DemoMode.isEnabled)
+                        ThemedMenu(title: String(localized: "更多操作"), minWidth: 160, entries: {
+                            [DropdownEntry(id: "clear", title: String(localized: "清除本地历史…"), role: .destructive) { clearCandidate = kind }]
+                        }) { open, hovering in
+                            Image(systemName: "ellipsis.circle").font(.system(size: 15))
+                                .foregroundStyle(open || hovering ? Theme.accent : Theme.muted).frame(width: 26, height: 26)
+                                .background(open ? Theme.selection : hovering ? Theme.layer : .clear, in: RoundedRectangle(cornerRadius: 7))
+                                .contentShape(Rectangle())
+                        }.disabled(store.isScanning || DemoMode.isEnabled)
                         Toggle("启用", isOn: Binding(get: { store.enabled.contains(kind) }, set: { store.enable(kind, $0) }))
                             .labelsHidden().toggleStyle(.switch).disabled(store.isScanning || DemoMode.isEnabled)
                             .help(store.isScanning ? String(localized: "正在扫描，结束后可更改") : String(localized: "启用或停用此来源"))
@@ -123,11 +130,9 @@ private struct CodexAuditSheet: View {
             Text("本次只读 \(database.lastPathComponent)，按线程与账本中已导入的全部 Codex 明细核对。差额为明细减去状态库计数，不计入总览。")
                 .font(.callout).foregroundStyle(.secondary)
             if let rows {
-                Picker("筛选", selection: $filter) {
-                    Text("全部（\(rows.count)）").tag(nil as CodexThreadAudit.Status?)
-                    ForEach(CodexThreadAudit.Status.allCases, id: \.self) { status in
-                        Text("\(status.rawValue)（\(rows.lazy.filter { $0.status == status }.count)）").tag(Optional(status))
-                    }
+                ThemedPicker("筛选", selection: $filter, values: [nil] + CodexThreadAudit.Status.allCases.map(Optional.some)) { status in
+                    if let status { String(localized: "\(status.rawValue)（\(rows.lazy.filter { $0.status == status }.count)）") }
+                    else { String(localized: "全部（\(rows.count)）") }
                 }
                 List(rows.filter { filter == nil || $0.status == filter }) { row in
                     VStack(alignment: .leading, spacing: 3) {

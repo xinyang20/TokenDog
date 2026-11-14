@@ -148,8 +148,8 @@ struct SessionsView: View {
             HStack {
                 SegmentStrip(options: SessionGrouping.allCases, value: $store.sessionGrouping) { $0.title }
                 SearchBox(query: $search, prompt: String(localized: "搜索会话标题或项目"))
-                Picker("排序", selection: $sort) {
-                    ForEach(SessionOrdering.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
+                ThemedPicker("排序", selection: $sort, values: SessionOrdering.allCases, fills: true) {
+                    String(localized: String.LocalizationValue($0.rawValue))
                 }.frame(width: 155)
             }
             if phase == .ready {
@@ -438,13 +438,12 @@ private struct SessionDetail: View {
                 HStack {
                     SectionHeading(title: sourceURL != nil && wantsMessages ? String(localized: "整场会话消息") : selected.source == .droid ? String(localized: "用量观测明细") : String(localized: "请求明细"))
                     Spacer()
-                    Picker("查看", selection: Binding(get: { wantsMessages && sourceURL != nil }, set: {
+                    SegmentStrip(options: [true, false], value: Binding(get: { wantsMessages && sourceURL != nil }, set: {
                         wantsMessages = $0
                         inspected = nil
-                    })) {
-                        Text("消息").tag(true).disabled(sourceURL == nil)
-                        Text(selected.source == .droid ? String(localized: "用量观测") : String(localized: "请求")).tag(false)
-                    }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                    }), disabled: { $0 && sourceURL == nil }) {
+                        $0 ? String(localized: "消息") : selected.source == .droid ? String(localized: "用量观测") : String(localized: "请求")
+                    }
                 }
                 if let sourceURL, wantsMessages {
                     SessionMessagesView(source: LocalSource(kind: selected.source, url: sourceURL), sessionID: selected.id)

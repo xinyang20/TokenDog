@@ -538,10 +538,9 @@ private struct CursorQuotaForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("录入官方页面可见字段").font(.title2.bold())
-            Picker("套餐", selection: $unified) {
-                Text("旧版 Cursor").tag(false)
-                Text("The X Subscription").tag(true)
-            }.pickerStyle(.segmented)
+            LabeledContent("套餐") {
+                SegmentStrip(options: [false, true], value: $unified) { $0 ? "The X Subscription" : String(localized: "旧版 Cursor") }
+            }
             Toggle("录入另一账户，开启独立历史", isOn: $newAccount).font(Theme.small)
             Text("从 Usage / Spending 复制数字；百分比填写已用比例，未知项留空。").foregroundStyle(.secondary)
             CalendarField(String(localized: "页面观测时间"), selection: $observed, latest: .now)

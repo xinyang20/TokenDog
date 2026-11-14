@@ -274,9 +274,8 @@ private struct ManualPriceForm: View {
             Grid(alignment: .leading) {
                 GridRow {
                     Text("币种")
-                    Picker("币种", selection: $currency) {
-                        Text("美元").tag("USD")
-                        Text("人民币").tag("CNY")
+                    ThemedPicker("币种", selection: $currency, values: ["USD", "CNY"]) {
+                        $0 == "USD" ? String(localized: "美元") : String(localized: "人民币")
                     }.labelsHidden()
                 }
                 GridRow {

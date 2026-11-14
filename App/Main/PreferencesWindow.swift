@@ -97,16 +97,16 @@ struct PreferencesWindow: View {
                                     .accessibilityAddTraits(selected ? .isSelected : [])
                             }
                         }
-                        Picker("外观", selection: $appearance.mode) {
-                            ForEach(DisplayAppearance.allCases, id: \.self) { Text($0.title).tag($0) }
-                        }.pickerStyle(.segmented)
+                        LabeledContent("外观") {
+                            SegmentStrip(options: DisplayAppearance.allCases, value: $appearance.mode) { $0.title }
+                        }
                     }
                 }
                 Card {
                     VStack(alignment: .leading, spacing: 8) {
-                        Picker("选择器玻璃效果", selection: $glassMode) {
-                            ForEach(SelectorGlassMode.allCases, id: \.self) { Text($0.title).tag($0) }
-                        }.pickerStyle(.segmented)
+                        LabeledContent("选择器玻璃效果") {
+                            SegmentStrip(options: SelectorGlassMode.allCases, value: $glassMode) { $0.title }
+                        }
                         if glassMode == .custom {
                             HStack {
                                 Text("透明度")
@@ -118,9 +118,9 @@ struct PreferencesWindow: View {
                 }
                 Card {
                     @Bindable var display = NumberDisplay.shared
-                    Picker("数量单位", selection: $display.units) {
-                        ForEach(TokenUnits.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }.pickerStyle(.segmented)
+                    LabeledContent("数量单位") {
+                        SegmentStrip(options: TokenUnits.allCases, value: $display.units) { $0.title }
+                    }
                 }
                 Card {
                     Toggle("隐藏 Dock 栏图标", isOn: $store.hideDockIcon)
@@ -129,21 +129,22 @@ struct PreferencesWindow: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Toggle("显示灵动岛", isOn: $store.islandEnabled)
                         if store.islandEnabled {
-                            Picker("形状", selection: $islandShape) { ForEach(IslandShape.allCases, id: \.self) { Text($0.title).tag($0) } }
-                            Picker("左侧", selection: $leftMetric) { ForEach(IslandMetric.allCases, id: \.self) { Text($0.title).tag($0) } }
-                            Picker("右侧", selection: $rightMetric) { ForEach(IslandMetric.allCases, id: \.self) { Text($0.title).tag($0) } }
+                            ThemedPicker("形状", selection: $islandShape, values: IslandShape.allCases) { $0.title }
+                            ThemedPicker("左侧", selection: $leftMetric, values: IslandMetric.allCases) { $0.title }
+                            ThemedPicker("右侧", selection: $rightMetric, values: IslandMetric.allCases) { $0.title }
                         }
                     }
                 }
                 Card {
                     @Bindable var display = NumberDisplay.shared
                     VStack(alignment: .leading) {
-                        Picker("额度显示", selection: $display.showsRemaining) { Text("已使用").tag(false); Text("剩余").tag(true) }.pickerStyle(.segmented)
-                        Picker("自动关注的服务", selection: $quotas.pinned) {
-                            Text("自动选择").tag("")
-                            ForEach(QuotaProvider.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
-                            Text("Codex").tag("codex"); Text("Cursor").tag("cursor")
+                        LabeledContent("额度显示") {
+                            SegmentStrip(options: [false, true], value: $display.showsRemaining) { $0 ? String(localized: "剩余") : String(localized: "已使用") }
                         }
+                        ThemedPicker("自动关注的服务", selection: $quotas.pinned,
+                                     options: [.init(value: "", title: String(localized: "自动选择"))]
+                                        + QuotaProvider.allCases.map { .init(value: $0.rawValue, title: $0.label) }
+                                        + [.init(value: "codex", title: "Codex"), .init(value: "cursor", title: "Cursor")])
                     }
                 }
             }
@@ -152,11 +153,10 @@ struct PreferencesWindow: View {
                 Toggle("每天自动更新公开价目", isOn: $store.automaticPrices)
                 if !store.priceUpdateStatus.isEmpty { Text(store.priceUpdateStatus).font(Theme.small) }
                 Toggle("读取汇率", isOn: $store.readsRates)
-                Picker("金额币种", selection: $store.moneyMode) {
-                    ForEach(MoneyMode.allCases, id: \.self) { mode in
-                        Text(mode.title).tag(mode).disabled(mode != .automatic && store.monthlyRates.isEmpty)
-                    }
-                }.pickerStyle(.segmented)
+                LabeledContent("金额币种") {
+                    SegmentStrip(options: MoneyMode.allCases, value: $store.moneyMode,
+                                 disabled: { $0 != .automatic && store.monthlyRates.isEmpty }) { $0.title }
+                }
                 if !store.fxStatus.isEmpty { Text(store.fxStatus).foregroundStyle(Theme.warning) }
                 if let latest = store.monthlyRates.first {
                     DisclosureGroup(String(localized: "月汇率 · \(latest.month) · 最近读取 \(windowDate(store.monthlyRates.map(\.fetched).max()))"), isExpanded: $showsRates) {
@@ -195,9 +195,8 @@ struct PreferencesWindow: View {
                         Text("按平台分别计时：Devin 和 Cursor 超过 5 分钟，其他平台超过 1 分钟时刷新。").font(Theme.small).foregroundStyle(Theme.muted)
                     }
                 }
-                Card { Picker("刷新账户额度", selection: $quotas.minutes) {
-                    Text("仅手动").tag(0)
-                    ForEach([5,15,30], id: \.self) { Text("\($0) 分钟").tag($0) }
+                Card { ThemedPicker("刷新账户额度", selection: $quotas.minutes, values: [0, 5, 15, 30]) {
+                    $0 == 0 ? String(localized: "仅手动") : String(localized: "\($0) 分钟")
                 } }
                 Card {
                     VStack(alignment: .leading) {

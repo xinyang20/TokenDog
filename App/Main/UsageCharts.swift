@@ -14,6 +14,8 @@ struct ActivityWall: View {
     let selected: Date?
     let choose: (Date) -> Void
     @State private var hover: Date?
+    @State private var hoverPoint: CGPoint?
+    @State private var canvasOrigin = CGPoint.zero
     @State private var viewportWidth: CGFloat = 0
     private let calendar = AppLanguage.calendar
     private let minimumSide: CGFloat = 11, gap: CGFloat = 3, monthHeader: CGFloat = 18
@@ -40,7 +42,8 @@ struct ActivityWall: View {
         VStack(alignment: .leading, spacing: 8) {
             if threeD {
                 let levels = data.compactMapValues { row in amount(row).map { value in value > 0 ? 1 + cutoffs.filter { value > $0 }.count : 0 } }
-                ActivityWall3D(dates: dates, leading: leading, levels: levels, data: data, selected: selected, hover: $hover, choose: choose, color: color)
+                ActivityWall3D(dates: dates, leading: leading, levels: levels, data: data, selected: selected, hover: $hover,
+                               hoverPoint: $hoverPoint, choose: choose, color: color)
             } else {
             HStack(alignment: .top, spacing: 6) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -86,6 +89,7 @@ struct ActivityWall: View {
                             }
                         }
                     }.frame(width: CGFloat(columns) * pitch, height: monthHeader + pitch * 7)
+                        .onGeometryChange(for: CGPoint.self) { $0.frame(in: .named("activity-wall")).origin } action: { canvasOrigin = $0 }
                         .contentShape(Rectangle())
                         .onContinuousHover { phase in
                             switch phase {
@@ -108,14 +112,7 @@ struct ActivityWall: View {
             }
             }
             HStack {
-                if let hover {
-                    Text(
-                        String(localized: "\(hover.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: AppLanguage.locale))) · \(data[hover]?.tokenText ?? "无观测") token · \(data[hover]?.costText ?? "—")")
-                    )
-                    if dollars, let t = data[hover] { Text(String(localized: "覆盖 \(t.coverage)")) }
-                } else {
-                    Text("空心表示没有观测，斜线表示指标缺失")
-                }
+                Text("空心表示没有观测，斜线表示指标缺失")
                 Spacer()
                 Text("少")
                 ForEach(1...5, id: \.self) { i in
@@ -123,7 +120,10 @@ struct ActivityWall: View {
                 }
                 Text("多")
             }.font(Theme.small).foregroundStyle(Theme.muted)
-            if let hover, let models = hoverCache[hover] { Text(breakdown(models)).font(Theme.small) }
+        }
+        .coordinateSpace(.named("activity-wall"))
+        .hoverBubble(at: hover.flatMap { day in anchor(for: day, dates: dates, leading: leading, pitch: pitch) }) {
+            if let hover { bubble(for: hover) }
         }
         .onChange(of: filter) { hoverCache = [:] }
         .onChange(of: revision) { hoverCache = [:] }
@@ -135,11 +135,40 @@ struct ActivityWall: View {
             hoverCache[hover] = models
         }
     }
-    private func breakdown(_ models: [LedgerGroup]) -> String {
-        let ranked = models.map { ($0.displayName, dollars ? $0.totals.comparableAmount ?? 0 : Double($0.totals.tokens)) }.sorted { $0.1 > $1.1 }
+    private func anchor(for day: Date, dates: [Date], leading: Int, pitch: CGFloat) -> CGRect? {
+        if threeD { return hoverPoint.map { CGRect(x: $0.x - 6, y: $0.y - 6, width: 12, height: 12) } }
+        guard let index = dates.firstIndex(of: day) else { return nil }
+        let n = leading + index
+        return CGRect(x: canvasOrigin.x + CGFloat(n / 7) * pitch, y: canvasOrigin.y + monthHeader + CGFloat(n % 7) * pitch,
+                      width: pitch - gap, height: pitch - gap)
+    }
+
+    @ViewBuilder func bubble(for day: Date) -> some View {
+        let totals = data[day]
+        Text(day.formatted(.dateTime.locale(AppLanguage.locale).year().month().day().weekday(.abbreviated))).font(Theme.small.weight(.semibold))
+        BubbleRow(color: nil, title: "Token", value: totals?.tokenText ?? String(localized: "无观测"))
+        BubbleRow(color: nil, title: String(localized: "API 等价值"), value: totals?.totalCostText(compact: true) ?? "—", detail: dollars ? totals.map { String(localized: "覆盖 \($0.coverage)") } : nil)
+        if totals != nil {
+            Rectangle().fill(Theme.border).frame(height: 1)
+            if let models = hoverCache[day] {
+                let parts = breakdown(models)
+                if parts.isEmpty { Text("暂无可拆分用量").foregroundStyle(Theme.muted) }
+                ForEach(parts, id: \.0) { name, share in
+                    BubbleRow(color: name == String(localized: "其他") ? Theme.muted : Theme.modelColor(name), title: ShortFormat.model(name),
+                              value: share.formatted(.percent.locale(AppLanguage.locale).precision(.fractionLength(0...1))))
+                }
+            } else {
+                Text("读取中…").foregroundStyle(Theme.muted)
+            }
+        }
+    }
+
+    private func breakdown(_ models: [LedgerGroup]) -> [(String, Double)] {
+        let ranked = models.map { ($0.key, dollars ? $0.totals.comparableAmount ?? 0 : Double($0.totals.tokens)) }.sorted { $0.1 > $1.1 }
         let sum = ranked.reduce(0.0) { $0 + $1.1 }
-        let parts = Array(ranked.prefix(5)) + (ranked.count > 5 ? [(String(localized: "其他"),ranked.dropFirst(5).reduce(0.0) { $0 + $1.1 })] : [])
-        return sum > 0 ? parts.map { $0.0 + " " + ($0.1 / sum).formatted(.percent.locale(AppLanguage.locale).precision(.fractionLength(0...1))) }.joined(separator: " · ") : String(localized: "暂无可拆分用量")
+        guard sum > 0 else { return [] }
+        let rest = ranked.dropFirst(3).reduce(0.0) { $0 + $1.1 }
+        return (ranked.prefix(3) + (rest > 0 ? [(String(localized: "其他"), rest)] : [])).map { ($0.0, $0.1 / sum) }
     }
     private struct HoverRequest: Equatable {
         let date: Date?
@@ -167,6 +196,7 @@ struct StackedTrend: View {
     let dollars: Bool
     let choose: (DateInterval) -> Void
     @State private var selection: String?
+    @State private var anchor: CGRect?
     @State private var plotWidth: CGFloat = 320
 
     private func label(_ key: String) -> String {
@@ -184,6 +214,37 @@ struct StackedTrend: View {
         case .hour: date.formatted(.dateTime.locale(AppLanguage.locale).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
         case .day: date.formatted(.dateTime.locale(AppLanguage.locale).month(.twoDigits).day(.twoDigits))
         case .month: date.formatted(.dateTime.locale(AppLanguage.locale).month(.abbreviated))
+        }
+    }
+
+    @ViewBuilder func bubble(for period: DateInterval) -> some View {
+        let rows = points.filter { $0.date == period.start }.compactMap { p in value(p).map { (p.key, $0) } }.sorted { $0.1 > $1.1 }
+        let total = rows.reduce(0) { $0 + $1.1 }
+        let shown = rows.count > 6 ? Array(rows.prefix(5)) + [(String(localized: "其他"), rows.dropFirst(5).reduce(0) { $0 + $1.1 })] : rows
+        let format = { (amount: Double) in dollars ? ShortFormat.money(amount, currency: MoneyDisplay.shared.usesYuan ? "CNY" : "USD") : ShortFormat.tokens(Int(amount)) }
+        HStack {
+            Text(heading(period)).font(Theme.small.weight(.semibold))
+            Spacer(minLength: 16)
+            Text(rows.isEmpty ? "—" : format(total)).font(Theme.small.weight(.semibold)).monospacedDigit()
+        }
+        if rows.isEmpty {
+            Text("无可用观测").foregroundStyle(Theme.muted)
+        } else {
+            Rectangle().fill(Theme.border).frame(height: 1)
+            ForEach(shown, id: \.0) { key, amount in
+                let other = key == String(localized: "其他") && !rows.contains { $0.0 == key }
+                BubbleRow(color: other ? Theme.muted : by == .source ? Theme.toolColor(SourceKind(rawValue: key)) : Theme.modelColor(key),
+                          title: other ? key : label(key), value: format(amount),
+                          detail: total > 0 ? (amount / total).formatted(.percent.locale(AppLanguage.locale).precision(.fractionLength(0...1))) : nil)
+            }
+        }
+    }
+
+    private func heading(_ period: DateInterval) -> String {
+        switch bucket {
+        case .hour: period.start.formatted(.dateTime.locale(AppLanguage.locale).month().day().hour().minute())
+        case .day: period.start.formatted(.dateTime.locale(AppLanguage.locale).year().month().day().weekday(.abbreviated))
+        case .month: period.start.formatted(.dateTime.locale(AppLanguage.locale).year().month(.wide))
         }
     }
 
@@ -246,8 +307,16 @@ struct StackedTrend: View {
                         .onGeometryChange(for: CGFloat.self) { _ in proxy.plotFrame.map { geo[$0].width } ?? geo.size.width } action: { plotWidth = $0 }
                         .onContinuousHover { phase in
                             switch phase {
-                            case .active(let point): selection = slot(point)
-                            case .ended: selection = nil
+                            case .active(let point):
+                                selection = slot(point)
+                                anchor = selection.flatMap { id -> CGRect? in
+                                    guard let frame = proxy.plotFrame, let x = proxy.position(forX: id), let period = bins[id] else { return nil }
+                                    let plot = geo[frame]
+                                    let total = points.filter { $0.date == period.start }.compactMap(value).reduce(0, +)
+                                    let top = proxy.position(forY: total).map { plot.minY + $0 } ?? point.y
+                                    return CGRect(x: plot.minX + x - 4, y: min(top, point.y), width: 8, height: 4)
+                                }
+                            case .ended: selection = nil; anchor = nil
                             }
                         }
                         .onTapGesture { point in
@@ -257,32 +326,27 @@ struct StackedTrend: View {
                 }
             }
             .frame(height: 152)
+            .hoverBubble(at: selected == nil ? nil : anchor) {
+                if let selected { bubble(for: selected) }
+            }
             .overlay {
                 if !points.contains(where: { value($0) != nil }) {
                     Text(dollars ? String(localized: "此时段没有可核对的估值") : String(localized: "此时段没有可按时间归属的记录"))
                         .font(Theme.label).foregroundStyle(Theme.muted).allowsHitTesting(false)
                 }
             }
-            if let selected {
-                let amounts = points.filter { $0.date == selected.start }.compactMap { p in
-                    value(p).map { label(p.key) + " " + (dollars ? ShortFormat.money($0, currency: MoneyDisplay.shared.usesYuan ? "CNY" : "USD") : ShortFormat.tokens(Int($0))) }
-                }
-                Text(tick(selected.start) + "  ·  " + (amounts.isEmpty ? String(localized: "无可用观测") : amounts.joined(separator: "   ·   ")))
-                    .lineLimit(2).font(Theme.small).foregroundStyle(Theme.muted)
-            } else {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 12) {
-                        ForEach(keys, id: \.self) { key in
-                            HStack(spacing: 4) {
-                                Circle().fill(
-                                    by == .source ? Theme.toolColor(SourceKind(rawValue: key)) : Theme.modelColor(key)
-                                ).frame(width: 7, height: 7)
-                                Text(label(key)).font(Theme.small).foregroundStyle(Theme.muted)
-                            }
+            ScrollView(.horizontal) {
+                HStack(spacing: 12) {
+                    ForEach(keys, id: \.self) { key in
+                        HStack(spacing: 4) {
+                            Circle().fill(
+                                by == .source ? Theme.toolColor(SourceKind(rawValue: key)) : Theme.modelColor(key)
+                            ).frame(width: 7, height: 7)
+                            Text(label(key)).font(Theme.small).foregroundStyle(Theme.muted)
                         }
                     }
-                }.scrollIndicators(.hidden)
-            }
+                }
+            }.scrollIndicators(.hidden)
         }
     }
 }

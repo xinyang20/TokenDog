@@ -15,9 +15,7 @@ struct PriceUpdateView: View {
             Text("更新模型价目").font(.title2)
             Text("预览会读取所选公开来源。确认后保存后备价格，并重算所选生效日期以来的估值。")
                 .font(.callout).foregroundStyle(.secondary)
-            Picker("公开价目源", selection: $source) {
-                ForEach(PriceFeed.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.disabled(busy)
+            ThemedPicker("公开价目源", selection: $source, values: PriceFeed.allCases) { $0.rawValue }.disabled(busy)
             CalendarField(String(localized: "适用起始时间"), selection: $since, latest: .now)
                 .disabled(busy)
             if let preview {

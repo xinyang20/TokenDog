@@ -92,10 +92,7 @@ import XCTest
 
     private func clickLabel(_ label: String, in window: NSWindow) async throws {
         let host = try XCTUnwrap(window.contentView)
-        func location() throws -> CGPoint? {
-            let labels = try visibleLabels(in: host).map { ($0.0.replacingOccurrences(of: " ", with: ""), $0.1) }
-            return labels.first { $0.0 == label }?.1 ?? labels.first { $0.0.contains(label) }?.1
-        }
+        func location() throws -> CGPoint? { try visibleLabelPoint(label, in: host) }
         var point = try location()
         if point == nil, let scroll = scrollingPane(in: host), let document = scroll.documentView {
             let clip = scroll.contentView
