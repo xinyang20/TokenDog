@@ -66,6 +66,12 @@ import XCTest
             return ClaudeQuotaReading(snapshot: snap, scope: scope, fromClaudeCodeCache: cached, warning: warning)
         }
         XCTAssertTrue(QuotaCenter.providerKeys.contains("claude"))
+        XCTAssertFalse(center.desktopEnabled.contains("claude"))
+        XCTAssertTrue(center.desktopEnabled.isSuperset(of: ["codex", "cursor"]))
+        let off = QuotaCardPresentation(key: "claude", lines: [], snapshot: nil, refreshing: false, failed: nil,
+                                        connected: false, configured: false, minutes: 5, now: now)
+        XCTAssertEqual(off.label, "未启用")
+        XCTAssertTrue(SourceBrandMark.installedImage(for: .claude) === AnthropicMark.image)
         XCTAssertEqual(MenuQuotaID(provider: "claude", scope: "s", kind: .window, key: []).tool, .claude)
         try center.acceptClaude(reading(40, at: now, scope: "scope-a"))
         XCTAssertEqual(center.lines(for: "claude", now: now).map(\.value), ["40%"])

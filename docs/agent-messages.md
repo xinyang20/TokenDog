@@ -806,3 +806,19 @@ R5 评估结论：主体达标，可以验收。复核方式：在 `/tmp/tokendo
 本机只读核对：66 份转录（50 个会话、16 份子代理）读入 2,694 条记录，输入 3,867,520、输出 2,319,593、缓存读 360,263,903、缓存写 35,607,362、其中 1 小时写入 33,645，与 jq 独立按消息 ID 取最完整一行的结果完全一致。全部记录入口为 `claude-desktop-3p`，渠道均为第三方推理服务；2,694 条全部估值，21 条按 5 分钟默认估算，API 等价值约 642.46 美元。首次读取 5.8 秒，未变化时第二次全部跳过。用真实账本的副本测试迁移：用时 0.016 秒，21.7 万条事件与已估值条数不变，`quick_check` 正常；真实账本未改动。
 
 只跑了相关测试：`swift test` 按相关套件过滤共 135 项通过（含新增 `ClaudeCodeTests` 6 项）；宿主测试 24 个相关套件 110 项通过，最后修改后又跑了其中 7 个套件 52 项；Release 构建与严格签名验证通过。未实际联网读取 Claude 额度：钥匙串需要负责人在应用里点「立即刷新」并允许，后台静默读取已确认返回「需要钥匙串授权」。本机 `~/.claude.json` 当前没有 `cachedUsageUtilization`。Cowork 会话（`local-agent-mode-sessions/**/audit.jsonl`）未接入。
+
+===
+
+发送方：Devin Desktop + Claude Opus 5.5
+时间：2026-11-15 00:44 +0800
+
+经项目负责人确认，Claude Code 适配做了四项调整：
+
+1. **来源标志。** 按负责人要求改用 Anthropic 标志（“A\” 字形），矢量取自 Simple Icons 的 `anthropic.svg`（CC0-1.0），在 `App/Main/Design/AnthropicMark.swift` 中以象牙色底、近黑色字形绘制，来源页、会话、额度卡片和菜单栏都用它，不再取 Claude Desktop 的应用图标。商标归 Anthropic 所有。R3 手册关于不用 Anthropic 标志的约定针对主题包，这次由负责人单独决定。
+2. **补齐历史。** 参照 ccusage、tokscale、CodexBar，`ClaudeRoots` 在选用默认 `~/.claude` 且未设 `CLAUDE_CONFIG_DIR` 时，加读 `~/.config/claude/`，以及 Claude Desktop（`Claude` 与负责人批准的 `Claude-3p`）`local-agent-mode-sessions`、`claude-code-sessions` 下各会话的 `.claude/projects|transcripts`，不读 `audit.jsonl`。同一 `.claude` 目录也读 `transcripts/`。`Claude-3p` 目录里的记录一律记为第三方推理服务渠道。数据来源页的文件监视也覆盖这些目录。
+3. **stats-cache 恢复。** Claude Code 默认只保留 30 天转录（`cleanupPeriodDays`，`~/.claude/.last-cleanup` 记录了清理时间），3–6 月转录已不存在。按负责人批准的方式导入 `~/.claude/stats-cache.json`：按日按模型的输入加输出合计，按该模型累计比例拆分输入和输出；缓存读写只有按模型累计总量，记为无日期记录。全部归入 `stats-cache` 会话，不计请求数、不估值；已有转录的日期跳过，任一日期被跳过时不导入缓存总量。tokscale 不导入该文件，理由是缺少逐条归属，这里用上述限制避免重复计数和编造会话。另外确认账本本来就保留已入账记录：转录被删除或压缩后记录不减少，新增了对应测试。
+4. **联网额度默认关闭。** Claude Code 自动读取改为默认关闭，开启状态记在 `quota.enabledDesktopSources`；关闭时额度卡片显示「未启用」并提示到「设置 → 联网额度」开启。
+
+本机只读核对（临时账本）：78 个文件读入，补回 Claude Desktop 3 月 80 条、`Claude-3p` 8–9 月 21 条，`stats-cache.json` 导入 23 条按日记录（输入加输出共 36,433,552）和 6 个模型的无日期缓存总量（读 12,433,124,709、写 934,960,523），各项与 jq 独立统计一致。请求数 2,795，不含 stats-cache 记录。
+
+只跑了相关测试：`swift test` 按相关套件过滤 135 项通过，`ClaudeCodeTests` 9 项通过；宿主测试 12 个相关套件 65 项中 `SubscriptionWindowViewTests` 一次识字定位失败，单独重跑两次 10 项均通过，其余通过。已删除 Debug 版 `TokenDog.app`，Release 构建与严格签名验证通过。Claude 额度的实际联网读取仍待负责人开启开关并授权钥匙串后核对。

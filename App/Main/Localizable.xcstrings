@@ -83,6 +83,47 @@
         }
       }
     },
+    " · Claude Code 历史汇总": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " · Claude-Code-Verlaufszusammenfassung"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " · Claude Code history summary"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " · Claude Code 履歴集計"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " · Claude Code 기록 요약"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " · Claude Code 历史汇总"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " · Claude Code 歷史彙總"
+          }
+        }
+      }
+    },
     " · 上次读取 %@": {
       "extractionState": "manual",
       "localizations": {
@@ -12722,6 +12763,47 @@
           "stringUnit": {
             "state": "translated",
             "value": "可在「管理顯示」中重新顯示。"
+          }
+        }
+      }
+    },
+    "在「设置 → 联网额度」开启后读取 Claude Code 的订阅额度。": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktivieren Sie es unter Einstellungen → Online-Kontingente, um die Claude-Code-Abonnementlimits zu lesen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn it on in Settings → Internet Quota to read Claude Code subscription limits."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「設定 → インターネット枠」でオンにすると Claude Code のサブスクリプション利用枠を読み取ります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「설정 → 인터넷 할당량」에서 켜면 Claude Code 구독 한도를 읽습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在「设置 → 联网额度」开启后读取 Claude Code 的订阅额度。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在「設定 → 網路額度」開啟後讀取 Claude Code 的訂閱額度。"
           }
         }
       }

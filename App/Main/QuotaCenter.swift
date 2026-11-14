@@ -134,6 +134,8 @@ struct QuotaProblem: Equatable {
 final class QuotaCenter: ObservableObject {
     static let providerKeys = ["codex", "cursor", "claude"] + QuotaProvider.allCases.map(\.rawValue)
     static let desktopKeys = ["codex", "cursor", "claude"]
+    /// Automatic sources that read another client's login stay off until the user enables them.
+    nonisolated static let optInDesktopKeys: Set<String> = ["claude"]
     private let visibilityDefaults: UserDefaults?
     @Published private(set) var cardOrder: [String] {
         didSet { visibilityDefaults?.set(cardOrder, forKey: "quota.cardOrder") }
@@ -190,7 +192,7 @@ final class QuotaCenter: ObservableObject {
     @Published var showsManualCursor = false
     @Published private(set) var desktopProblems: [String: QuotaProblem] = [:]
     @Published private(set) var desktopRefreshing: Set<String> = []
-    @Published private(set) var desktopEnabled: Set<String> = Set(QuotaCenter.desktopKeys)
+    @Published private(set) var desktopEnabled: Set<String> = Set(QuotaCenter.desktopKeys).subtracting(QuotaCenter.optInDesktopKeys)
     private var desktopTasks: [String: Task<Void, Never>] = [:]
     private var desktopGenerations: [String: UUID] = [:]
     private let cursorClient = CursorQuotaClient()
@@ -306,6 +308,7 @@ final class QuotaCenter: ObservableObject {
         minutes = defaults.object(forKey: "quota.interval") as? Int ?? 5
         scopes = defaults.dictionary(forKey: "quota.scopes") as? [String: String] ?? [:]
         desktopEnabled.subtract(defaults.stringArray(forKey: "quota.disabledDesktopSources") ?? [])
+        desktopEnabled.formUnion(Set(defaults.stringArray(forKey: "quota.enabledDesktopSources") ?? []).intersection(Self.optInDesktopKeys))
         claudeFromCache = defaults.bool(forKey: "quota.claude.fromCache")
         manualScopes = defaults.dictionary(forKey:"quota.manualWindowScopes") as? [String:String] ?? [:]
         enabled = Set(QuotaProvider.allCases.filter { UserDefaults.standard.bool(forKey: "quota.enabled." + $0.rawValue) })
@@ -698,7 +701,8 @@ extension QuotaCenter {
             else if key == "cursor" { cursorReading = nil }
             publishHistory()
         }
-        defaults.set(Self.desktopKeys.filter { !desktopEnabled.contains($0) }, forKey: "quota.disabledDesktopSources")
+        defaults.set(Self.desktopKeys.filter { !Self.optInDesktopKeys.contains($0) && !desktopEnabled.contains($0) }, forKey: "quota.disabledDesktopSources")
+        defaults.set(Self.desktopKeys.filter { Self.optInDesktopKeys.contains($0) && desktopEnabled.contains($0) }, forKey: "quota.enabledDesktopSources")
     }
 
     private func cancelDesktop(_ key: String) {

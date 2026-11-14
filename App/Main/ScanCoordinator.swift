@@ -103,7 +103,7 @@ import TokenDogCore
         observeHarnesses(island: observesIsland, menuRateSources: menuRateSources)
         guard scanner != nil else { watcher.stop(); return }
         let sources = enabled.compactMap { kind in paths[kind].map { LocalSource(kind: kind, url: $0) } }
-        watcher.observe(sources.map(\.url), interested: { file in sources.contains { SourceLocator.shouldObserve(file, for: $0) } }) { [weak self] changes in
+        watcher.observe(sources.flatMap(SourceLocator.watchRoots), interested: { file in sources.contains { SourceLocator.shouldObserve(file, for: $0) } }) { [weak self] changes in
             guard let self else { return }
             if let changes { pending.formUnion(changes) } else { fullPending = true }
             drain()

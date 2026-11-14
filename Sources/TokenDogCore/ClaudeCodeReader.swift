@@ -57,6 +57,8 @@ enum ClaudeCodeReader {
         let decoder = JSONDecoder()
         let stem = url.deletingPathExtension().lastPathComponent
         let isSubagent = url.deletingLastPathComponent().lastPathComponent == "subagents"
+        // Claude Desktop's third-party inference mode keeps its sessions in a separate data folder.
+        let thirdPartyDesktop = url.path.contains("/Library/Application Support/Claude-3p/")
         var events: [String: UsageEvent] = [:]
         var order: [String] = []
         var session: String?
@@ -113,7 +115,7 @@ enum ClaudeCodeReader {
                         usage.inference_geo?.lowercased() == "us" ? "us" : nil].compactMap { $0 }.joined(separator: "+")
             var event = UsageEvent(
                 id: key, source: .claude, sessionID: id, project: row.cwd, model: normalizedModel(raw),
-                provider: row.entrypoint?.lowercased().hasSuffix("-3p") == true ? "third-party" : "anthropic",
+                provider: thirdPartyDesktop || row.entrypoint?.lowercased().hasSuffix("-3p") == true ? "third-party" : "anthropic",
                 timestamp: time, input: input, output: output, cacheRead: usage.cache_read_input_tokens,
                 cacheWrite: writes, reasoning: usage.output_tokens_details?.thinking_tokens,
                 contextTokens: sidechain ? nil : promptSize(input, usage.cache_read_input_tokens, writes))

@@ -308,7 +308,7 @@ struct SubscriptionAttribution {
   static let requestMeter = """
     CASE
     WHEN source='zcode' THEN 1
-    WHEN source='claude' THEN 1
+    WHEN source='claude' AND event_facts.id NOT GLOB 'stats:*' THEN 1
     WHEN source='dsh' AND instr(event_facts.id,session_id || '|step|')=1 THEN 1
     WHEN source='codex' AND instr(event_facts.id,session_id || '|response|')=1 THEN 1
     WHEN source='devinCLI' AND instr(event_facts.id,printf('%d:%s:request:',length(CAST(session_id AS BLOB)),session_id))=1 THEN 1

@@ -11,6 +11,7 @@ struct SourceBrandMark: View {
     @MainActor private static var missing = Set<SourceKind>()
 
     @MainActor static func installedImage(for source: SourceKind) -> NSImage? {
+        if source == .claude { return AnthropicMark.image }
         if let cached = Self.images[source] { return cached }
         if Self.missing.contains(source) { return nil }
         let bundle: String = switch source {
@@ -21,7 +22,7 @@ struct SourceBrandMark: View {
         case .openCode: "ai.opencode.desktop"
         case .zcode: "dev.zcode.app"
         case .dsh: "com.deepseek.dsh"
-        case .claude: "com.anthropic.claudefordesktop"
+        case .claude: ""
         }
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else {
             Self.missing.insert(source)

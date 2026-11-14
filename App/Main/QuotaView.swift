@@ -246,6 +246,9 @@ struct QuotaCardPresentation {
         else if let provider = QuotaProvider(rawValue:key), !connected, !(key == "factory" && origin == String(localized: "手动记录")) {
             label = configured ? String(localized: "读取已停用") : String(localized: "未连接")
             guidance = configured ? String(localized: "可在管理连接中重新启用读取。") : String(localized: "连接\(provider.label)后可读取账户额度。")
+        } else if QuotaCenter.optInDesktopKeys.contains(key), !connected, snapshot == nil {
+            label = String(localized: "未启用")
+            guidance = String(localized: "在「设置 → 联网额度」开启后读取 Claude Code 的订阅额度。")
         } else if snapshot?.available == false {
             label = String(localized: "账户不可用"); guidance = String(localized: "服务商报告账户当前不可用。请在官方账务页面核对余额与账户状态。")
         } else if lines.isEmpty {
@@ -445,7 +448,7 @@ struct QuotaView: View {
         let issue = center.displayedIssue(key)
         let presentation = QuotaCardPresentation(key:key,lines:lines,snapshot:center.displayedSnapshot(key),
             refreshing:center.desktopRefreshing.contains(key) || (provider.map { center.status[$0] == String(localized: "正在刷新") } ?? false), failed:issue,
-            connected:provider.map(center.enabled.contains) ?? false, configured:provider.map(center.hasStoredConfiguration) ?? false,
+            connected:provider.map(center.enabled.contains) ?? center.desktopEnabled.contains(key), configured:provider.map(center.hasStoredConfiguration) ?? false,
             minutes:center.minutes, now:now, origin:center.currentSource(key), notices:key == "cursor" && !manual ? (center.cursorReading?.notices ?? []) : [])
         return Card {
             VStack(alignment: .leading, spacing: 12) {

@@ -44,7 +44,7 @@ public enum SourceLocator {
                 [".jsonl", ".jsonl.zst", ".jsonl.zstd"].contains { name == stem + $0 }
             }
         case .droid: return name.hasSuffix(".settings.json")
-        case .claude: return file.pathExtension == "jsonl"
+        case .claude: return file.pathExtension == "jsonl" || name == ClaudeStatsCache.fileName
         case .devinDesktop: return name.hasSuffix(".ndjson")
         case .cursor: return (name.hasPrefix("usage") && name.hasSuffix(".json")) || name.hasSuffix(".csv")
         case .devinCLI: return name == "sessions.db"
@@ -150,6 +150,9 @@ public actor TokenDogService {
                     let meterOnly = prior == before
                     (events, windows, latestQuota, fileActivity) = try LogReaders.readCodexWindows(file, quotasOnly: meterOnly)
                 case .dsh: (events, sessions, fileActivity) = try LogReaders.readDSH(file)
+                case .claude where file.lastPathComponent == ClaudeStatsCache.fileName:
+                    let result = try ClaudeStatsCache.read(file, coveredDays: try ledger.claudeTranscriptDays())
+                    (events, sessions) = (result.events, result.session.map { [$0] } ?? [])
                 case .claude:
                     let result = try ClaudeCodeReader.read(file)
                     events = try ledger.claimClaudeEvents(result.events, startedAt: result.sessions.first?.startedAt)

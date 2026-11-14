@@ -199,7 +199,7 @@ struct RequestTable: View {
                 Button { selected = row.id } label: {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(ShortFormat.model(row.event.model)).lineLimit(1)
-                        Text(ShortFormat.tokens(row.event.total) + (row.event.isDroidAggregate || (row.event.source == .devinDesktop && row.event.id.hasSuffix("/usage")) ? String(localized: " · 会话汇总") : ""))
+                        Text(ShortFormat.tokens(row.event.total) + (row.event.isDroidAggregate || (row.event.source == .devinDesktop && row.event.id.hasSuffix("/usage")) ? String(localized: " · 会话汇总") : row.event.source == .claude && row.event.id.hasPrefix("stats:") ? String(localized: " · Claude Code 历史汇总") : ""))
                             .font(Theme.small).foregroundStyle(Theme.muted)
                     }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain).help("查看请求明细")

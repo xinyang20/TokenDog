@@ -5,6 +5,8 @@ private struct SourceFileScope {
     let source: LocalSource
     let root: URL
     let trees: [URL]
+    /// Additional roots outside the selected directory; each is its own discovery anchor.
+    let companions: [URL]
     let isFile: Bool
     let openCodeHome: Bool
     private let selectedAnchor: URL
@@ -20,6 +22,7 @@ private struct SourceFileScope {
         physicalAnchor = selectedAnchor.resolvingSymlinksInPath().standardizedFileURL
         let root = isFile ? physicalAnchor.appending(path: selected.lastPathComponent) : physicalAnchor
         self.root = root
+        companions = isFile || source.kind != .claude ? [] : ClaudeRoots.companions(for: root)
         if isFile {
             openCodeHome = false
             trees = []
@@ -30,7 +33,8 @@ private struct SourceFileScope {
         } else if source.kind == .claude {
             openCodeHome = false
             let projects = root.appending(path: "projects")
-            trees = root.lastPathComponent == ".claude" || FileManager.default.fileExists(atPath: projects.path) ? [projects] : [root]
+            let isHome = root.lastPathComponent == ".claude" || FileManager.default.fileExists(atPath: projects.path)
+            trees = (isHome ? [projects, root.appending(path: "transcripts")] : [root]) + companions
         } else if source.kind == .codex {
             openCodeHome = false
             let children = ["sessions", "archived_sessions"].map { root.appending(path: $0) }
@@ -79,9 +83,15 @@ private struct SourceFileScope {
         return (isFile ? root.deletingLastPathComponent() : root).appending(path: "config.toml").path
     }
 
+    var statsCache: URL? {
+        guard source.kind == .claude, !isFile, trees.first?.lastPathComponent == "projects" else { return nil }
+        return root.appending(path: ClaudeStatsCache.fileName)
+    }
+
     func allowsFile(_ file: URL) throws -> Bool {
         guard SourceLocator.accepts(file, kind: source.kind) else { return false }
         if isFile { return file.path == root.path }
+        if file.lastPathComponent == ClaudeStatsCache.fileName { return file.path == statsCache?.path }
         if source.kind == .codex, SourceLocator.codexStateVersion(file) != nil {
             guard file.deletingLastPathComponent().path == root.path else { return false }
             return try stateFile()?.path == file.path
@@ -99,8 +109,8 @@ private struct SourceFileScope {
     }
 
     private func isDiscoverable(_ url: URL, checkedParents: inout [String: Bool]) -> Bool {
-        if url.path == root.path { return true }
-        guard url.path.hasPrefix(root.path + "/") else { return false }
+        if url.path == root.path || companions.contains(where: { $0.path == url.path }) { return true }
+        guard url.path.hasPrefix(root.path + "/") || companions.contains(where: { url.path.hasPrefix($0.path + "/") }) else { return false }
         let parent = url.deletingLastPathComponent()
         let parentAllowed: Bool
         if let known = checkedParents[parent.path] {
@@ -135,6 +145,10 @@ private struct SourceFileScope {
         guard info.isDirectory == true else { throw ImportError.noSource }
         var candidates = Set<URL>()
         if let state = try stateFile(), isDiscoverable(state) { candidates.insert(state) }
+        if let stats = statsCache, isDiscoverable(stats),
+            (try? stats.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])).map({ $0.isRegularFile == true && $0.isSymbolicLink != true }) == true {
+            candidates.insert(stats)
+        }
         if openCodeHome {
             for entry in try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isRegularFileKey]) {
                 let file = entry.standardizedFileURL
@@ -179,6 +193,10 @@ private struct SourceFileScope {
             }
         }
         return candidates.sorted {
+            // The aggregate is checked against transcripts already in the ledger.
+            if source.kind == .claude, ($0.lastPathComponent == ClaudeStatsCache.fileName) != ($1.lastPathComponent == ClaudeStatsCache.fileName) {
+                return $1.lastPathComponent == ClaudeStatsCache.fileName
+            }
             let left = SourceLocator.codexStateVersion($0) != nil
             let right = SourceLocator.codexStateVersion($1) != nil
             if source.kind == .codex && left != right { return left }
@@ -189,6 +207,11 @@ private struct SourceFileScope {
 }
 
 extension SourceLocator {
+    /// Directories to watch for a source, including roots outside the selected directory.
+    public static func watchRoots(for source: LocalSource) -> [URL] {
+        [source.url] + SourceFileScope(source).companions
+    }
+
     static func files(for source: LocalSource) throws -> [URL] {
         let files = try SourceFileScope(source).candidateFiles()
         guard !files.isEmpty else { throw ImportError.noSource }

@@ -120,6 +120,83 @@ struct ClaudeCodeTests {
     #expect(events.first { $0.id == "msg_shared" }?.output == 20)
   }
 
+  @Test func ledgerKeepsMessagesAfterClaudeCodeCompactsOrDeletesTranscripts() async throws {
+    let root = try folder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let session = "cccccccc-0000-4000-8000-000000000003"
+    let file = root.appending(path: ".claude/projects/-synthetic-TokenDog/\(session).jsonl")
+    try write([assistant(session, id: "msg_1", time: "2026-03-10T01:00:00.000Z"),
+               assistant(session, id: "msg_2", time: "2026-03-10T01:05:00.000Z")], to: file)
+    let source = LocalSource(kind: .claude, url: root.appending(path: ".claude"))
+    let service = try TokenDogService(databaseURL: root.appending(path: "ledger.sqlite"))
+    _ = try await service.refresh(source)
+    // Compaction rewrites the transcript in place without earlier turns.
+    try write([assistant(session, id: "msg_3", time: "2026-03-11T01:00:00.000Z")], to: file)
+    _ = try await service.refresh(source)
+    #expect(try await service.events().map(\.id).sorted() == ["msg_1", "msg_2", "msg_3"])
+    try FileManager.default.removeItem(at: file)
+    let report = try await service.refresh(source)
+    #expect(report.missingPreviouslySeen == 1)
+    #expect(try await service.events().count == 3)
+  }
+
+  @Test func statsCacheRestoresOnlyDaysWithoutTranscripts() async throws {
+    let root = try folder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let home = root.appending(path: ".claude")
+    let stats = #"{"version":4,"lastComputedDate":"2026-06-21","dailyModelTokens":[{"date":"2026-03-15","tokensByModel":{"claude-opus-4-6":1000,"claude-haiku-4-5-20251001":50}},{"date":"2026-04-12","tokensByModel":{"claude-opus-4-6":200}}],"modelUsage":{"claude-opus-4-6":{"inputTokens":100,"outputTokens":900,"cacheReadInputTokens":5000,"cacheCreationInputTokens":700},"claude-haiku-4-5-20251001":{"inputTokens":0,"outputTokens":0,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}},"dailyActivity":[{"date":"2026-03-15","messageCount":9}]}"#
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+    try Data(stats.utf8).write(to: home.appending(path: "stats-cache.json"))
+    try write([assistant("dddddddd-0000-4000-8000-000000000004", id: "msg_live", time: "2026-07-01T04:00:00.000Z")],
+              to: home.appending(path: "projects/-synthetic-TokenDog/dddddddd-0000-4000-8000-000000000004.jsonl"))
+    let service = try TokenDogService(databaseURL: root.appending(path: "ledger.sqlite"))
+    #expect(try await service.refresh(LocalSource(kind: .claude, url: home)).filesRead == 2)
+    let events = Dictionary(uniqueKeysWithValues: try await service.events().map { ($0.id, $0) })
+    let opus = try #require(events["stats:2026-03-15:claude-opus-4-6"])
+    #expect(opus.input == 100 && opus.output == 900 && opus.cacheRead == nil && opus.model == "claude-opus-4-6")
+    #expect(Calendar.current.component(.hour, from: try #require(opus.timestamp)) == 12)
+    #expect(events["stats:2026-03-15:claude-haiku-4-5-20251001"]?.total == 50)
+    #expect(events["stats:2026-04-12:claude-opus-4-6"]?.input == 20 && events["stats:2026-04-12:claude-opus-4-6"]?.output == 180)
+    let cache = try #require(events["stats:cache:claude-opus-4-6"])
+    #expect(cache.timestamp == nil && cache.cacheRead == 5000 && cache.cacheWrite == 700 && cache.total == 5700)
+    #expect(events["stats:cache:claude-haiku-4-5-20251001"] == nil && events["msg_live"] != nil)
+    let ledger = try UsageLedger(url: root.appending(path: "ledger.sqlite"))
+    let requests = try ledger.read { () -> Int in
+      let q = try ledger.readDB.statement("SELECT sum(requests) FROM hourly WHERE source='claude'")
+      _ = try q.next()
+      return q.integer(0) ?? 0
+    }
+    #expect(requests == 1)
+
+    // A day that still has transcripts is never restored again, and its cache totals are not trusted.
+    let covered = try ClaudeStatsCache.read(home.appending(path: "stats-cache.json"), coveredDays: ["2026-04-12"])
+    #expect(covered.events.map(\.id) == ["stats:2026-03-15:claude-haiku-4-5-20251001", "stats:2026-03-15:claude-opus-4-6"])
+  }
+
+  @Test func desktopAndXDGRootsFollowTheReferenceLayout() throws {
+    let home = try folder()
+    defer { try? FileManager.default.removeItem(at: home) }
+    let fm = FileManager.default
+    let support = home.appending(path: "Library/Application Support")
+    for path in [".claude/projects", ".config/claude/projects",
+                 "Claude/local-agent-mode-sessions/a/b/local_1/.claude/projects",
+                 "Claude/local-agent-mode-sessions/a/b/agent/local_2/.claude/transcripts",
+                 "Claude/local-agent-mode-sessions/a/b/local_1/outputs/x/.claude/projects",
+                 "Claude-3p/claude-code-sessions/c/d/e/.claude/projects"] {
+      let base = path.hasPrefix(".") ? home : support
+      try fm.createDirectory(at: base.appending(path: path), withIntermediateDirectories: true)
+    }
+    let roots = ClaudeRoots.companions(for: home.appending(path: ".claude").resolvingSymlinksInPath(), home: home, environment: [:])
+    #expect(roots.map { $0.path.replacingOccurrences(of: home.standardizedFileURL.path, with: "~") }.sorted() == [
+      "~/.config/claude/projects",
+      "~/Library/Application Support/Claude/local-agent-mode-sessions/a/b/agent/local_2/.claude/transcripts",
+      "~/Library/Application Support/Claude/local-agent-mode-sessions/a/b/local_1/.claude/projects",
+      "~/Library/Application Support/Claude-3p/claude-code-sessions/c/d/e/.claude/projects",
+    ].sorted())
+    #expect(ClaudeRoots.companions(for: home.appending(path: ".claude"), home: home, environment: ["CLAUDE_CONFIG_DIR": "/elsewhere"]).isEmpty)
+    #expect(ClaudeRoots.companions(for: home.appending(path: "other"), home: home, environment: [:]).isEmpty)
+  }
+
   @Test func subscriptionCandidatesExcludeThirdPartyInference() throws {
     let root = try folder()
     defer { try? FileManager.default.removeItem(at: root) }
