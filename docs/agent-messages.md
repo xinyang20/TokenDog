@@ -790,3 +790,19 @@ R5 评估结论：主体达标，可以验收。复核方式：在 `/tmp/tokendo
 经项目负责人批准，分享卡片参考 magpie 账单图增加了信息量：新增第五种风格「账单」（小票样式，按工具列出主要模型和金额）和 9:16 长图；新增「排名依据：Token / 金额」；「更多统计」显示连续使用、活跃日均、峰值日、失败请求、未定价请求、速度中位数；「工具附主要模型」在工具后附首位模型；洞察增加连续天数和峰值日两类。失败请求来自核心层新增的 `UsageLedger.outcomes(_:)`，只在有来源报告请求结果时显示，未全部报告时标为「部分工具」。打开面板时补查各工具的模型排名和结果汇总，旧的 `share.options` 可直接读取。范围、口径和命令结果见[分享卡片验收记录](share-card-verification.md)第二轮。
 
 只跑了相关测试：`swift test --filter LedgerQueryTests` 7 项通过；`ShareCardTests` 在简体中文、英语、德语下各 12 项通过；目录一致性检查通过。繁体中文、日语、韩语本轮未运行。
+
+===
+
+发送方：Devin Desktop + Claude Opus 5.5
+时间：2026-11-14 23:55 +0800
+
+经项目负责人批准，新增 Claude Code 来源（命令行与 Claude Desktop 的 Code 共用 `~/.claude/projects`）和 Claude 订阅额度。负责人同时批准 AGENTS.md 的例外四：从钥匙串 `Claude Code-credentials` 只取访问令牌，只向 `api.anthropic.com/api/oauth/usage` 发只读 GET，不提取刷新令牌、不刷新、不写回；卡片不显示邮箱。参考了 Token Monitor、Token Tracker、CodexBar 三个项目的 OAuth 与缓存读法，未采用 `cedar_ember` 和冒充 Claude Code 的 User-Agent。规则见[开发计划](development-plan.md)第 2.2、2.3、4.7 节和 README 的 Claude Code 一节。
+
+1. **本地用量。** `ClaudeCodeReader` 只解码计量、模型、时间、目录、分支、入口和标题字段。同一消息 ID 的多行取输出最多的一行；续接或分叉会话复制的消息跨文件取最完整的读数，归入开始时间最早的会话（`UsageLedger.claimClaudeEvents`）。子代理转录计入父会话。入口以 `-3p` 结尾记为新渠道 `claude_third_party`，其余为 `claude_unconfirmed`。会话详情可按需读取正文。
+2. **账本与计价。** 账本升到版本 13，`events` 和 `event_facts` 新增 `cache_write_1h`、`service_mode` 两列。Claude 的缓存写入按 5 分钟 1.25 倍、1 小时 2 倍基础输入价计算，拆分缺失时按 5 分钟估算并标为对应层级；快速模式记为新原因 `unpriced_fast_mode`，美国区域推理乘 1.1。价目表新增 Anthropic 官方 Fable 5.2/5.1/5、Mythos、Opus 5/4.x、Sonnet 5/4.x、Haiku 4.5 的行，2026-11-14 核对 platform.claude.com 定价页，生效时间取核对当天。Haiku 5.5 按提示长度分档，未收录。
+3. **额度。** `ClaudeQuotaClient` 先看 `~/.claude.json` 的 `cachedUsageUtilization`（与当前账户 UUID 一致、三分钟内直接使用），再用凭据库中的令牌，401 时重读钥匙串；钥匙串仍是被拒的同一令牌时提示重新登录，并在有缓存时显示缓存及原读取时间。后台读取不弹钥匙串，macOS 此时返回 `errSecAuthFailed`，显示为「需要钥匙串授权」。订阅窗口计划为 `SubscriptionPlan.claude`，同期本地用量排除第三方推理服务。
+4. **界面。** 来源页、额度卡片、联网额度开关、菜单栏关注额度、灵动岛标题、品牌色（沿用预留的 Anthropic 色）、演示数据和六语文案（应用新增 11 条并替换 1 条旧提示，核心库新增 20 条）。已有用户需要在「设置 → 数据来源」启用 Claude Code 或点「扫描全部来源」。
+
+本机只读核对：66 份转录（50 个会话、16 份子代理）读入 2,694 条记录，输入 3,867,520、输出 2,319,593、缓存读 360,263,903、缓存写 35,607,362、其中 1 小时写入 33,645，与 jq 独立按消息 ID 取最完整一行的结果完全一致。全部记录入口为 `claude-desktop-3p`，渠道均为第三方推理服务；2,694 条全部估值，21 条按 5 分钟默认估算，API 等价值约 642.46 美元。首次读取 5.8 秒，未变化时第二次全部跳过。用真实账本的副本测试迁移：用时 0.016 秒，21.7 万条事件与已估值条数不变，`quick_check` 正常；真实账本未改动。
+
+只跑了相关测试：`swift test` 按相关套件过滤共 135 项通过（含新增 `ClaudeCodeTests` 6 项）；宿主测试 24 个相关套件 110 项通过，最后修改后又跑了其中 7 个套件 52 项；Release 构建与严格签名验证通过。未实际联网读取 Claude 额度：钥匙串需要负责人在应用里点「立即刷新」并允许，后台静默读取已确认返回「需要钥匙串授权」。本机 `~/.claude.json` 当前没有 `cachedUsageUtilization`。Cowork 会话（`local-agent-mode-sessions/**/audit.jsonl`）未接入。

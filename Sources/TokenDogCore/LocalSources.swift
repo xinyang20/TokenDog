@@ -5,6 +5,7 @@ public enum SourceLocator {
         let environment = ProcessInfo.processInfo.environment
         let data = environment["XDG_DATA_HOME"].map { URL(fileURLWithPath: $0) } ?? home.appending(path: ".local/share")
         let locations: [SourceKind: URL] = [
+            .claude: environment["CLAUDE_CONFIG_DIR"].map { URL(fileURLWithPath: $0) } ?? home.appending(path: ".claude"),
             .droid: environment["FACTORY_HOME_OVERRIDE"].map { URL(fileURLWithPath: $0) } ?? home.appending(path: ".factory"),
             .codex: environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) } ?? home.appending(path: ".codex"),
             .dsh: home.appending(path: ".dsh/sessions"),
@@ -43,6 +44,7 @@ public enum SourceLocator {
                 [".jsonl", ".jsonl.zst", ".jsonl.zstd"].contains { name == stem + $0 }
             }
         case .droid: return name.hasSuffix(".settings.json")
+        case .claude: return file.pathExtension == "jsonl"
         case .devinDesktop: return name.hasSuffix(".ndjson")
         case .cursor: return (name.hasPrefix("usage") && name.hasSuffix(".json")) || name.hasSuffix(".csv")
         case .devinCLI: return name == "sessions.db"
@@ -148,6 +150,10 @@ public actor TokenDogService {
                     let meterOnly = prior == before
                     (events, windows, latestQuota, fileActivity) = try LogReaders.readCodexWindows(file, quotasOnly: meterOnly)
                 case .dsh: (events, sessions, fileActivity) = try LogReaders.readDSH(file)
+                case .claude:
+                    let result = try ClaudeCodeReader.read(file)
+                    events = try ledger.claimClaudeEvents(result.events, startedAt: result.sessions.first?.startedAt)
+                    (sessions, fileActivity) = (result.sessions, result.activity)
                 case .openCode where file.pathExtension == "json" && file.lastPathComponent.hasPrefix("ses_"):
                     events = []
                     sessions = [try SessionMetadataReader.readLegacyOpenCode(file)]
@@ -213,6 +219,7 @@ public actor TokenDogService {
         }
         if source == .codex && SourceLocator.codexStateVersion(file) == nil { return "quota-v4:" + result }
         if [.dsh, .devinCLI, .openCode, .zcode].contains(source) { return "analytics-v1:" + result }
+        if source == .claude { return "claude-v1:" + result }
         return "v2:" + result
     }
 }

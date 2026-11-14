@@ -29,6 +29,7 @@ extension SubscriptionPlan {
         case .factory: "factory"
         case .devin: "devin"
         case .cursorLegacy, .xSubscription: "cursor"
+        case .claude: "claude"
         case .deepSeekAPI: "deepSeek"
         case .openCodeGo: "go"
         case .glmDomestic, .glmStart: "glmCN"
@@ -47,6 +48,7 @@ extension SubscriptionPlan {
         case .devin: "Devin"
         case .cursorLegacy: String(localized: "旧版 Cursor")
         case .xSubscription: "The X Subscription"
+        case .claude: "Claude"
         }
     }
 }
@@ -162,7 +164,7 @@ struct ScopedWindowUsage: View {
                         guard let row, let interval = row.interval, let usage = amounts[interval], usage.primary.records > 0 else { return nil }
                         return (row, isCurrent, usage)
                     }
-                    if !summaries.isEmpty && [.chatGPT,.devin,.cursorLegacy,.xSubscription,.factory].contains(plan) {
+                    if !summaries.isEmpty && [.chatGPT,.devin,.cursorLegacy,.xSubscription,.factory,.claude].contains(plan) {
                         Text("同期本地用量").font(Theme.small).foregroundStyle(Theme.muted).help("本地记录尚未确认实际扣款去向。")
                     }
                     ForEach(summaries, id: \.0.id) { row, isCurrent, usage in

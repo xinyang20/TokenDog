@@ -27,6 +27,10 @@ private struct SourceFileScope {
             openCodeHome = false
             let sessions = root.appending(path: "sessions")
             trees = root.lastPathComponent == ".factory" || FileManager.default.fileExists(atPath: sessions.path) ? [sessions] : [root]
+        } else if source.kind == .claude {
+            openCodeHome = false
+            let projects = root.appending(path: "projects")
+            trees = root.lastPathComponent == ".claude" || FileManager.default.fileExists(atPath: projects.path) ? [projects] : [root]
         } else if source.kind == .codex {
             openCodeHome = false
             let children = ["sessions", "archived_sessions"].map { root.appending(path: $0) }

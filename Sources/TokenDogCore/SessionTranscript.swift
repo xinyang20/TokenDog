@@ -53,6 +53,9 @@ public enum SessionTranscript {
                     try SQLiteSourceSnapshot.read(file) { db in
                         try database(db, kind: source.kind, session: sessionID, page: &page)
                     }
+                case .claude:
+                    guard file.deletingPathExtension().lastPathComponent == sessionID else { continue }
+                    try lines(file, kind: .claude, sessionID: sessionID, page: &page)
                 case .cursor: break
                 }
             } catch Stop.differentSession { continue }
@@ -140,10 +143,12 @@ public enum SessionTranscript {
         }
         var chunkRole: String?
         var chunks = ""
+        var chunkID: String?
         func flush(_ page: inout Page) throws {
             try page.append(role: chunkRole, text: chunks)
             chunkRole = nil
             chunks = ""
+            chunkID = nil
         }
         try LineStream.read(file) { data, _ in
             try Task.checkCancellation()
@@ -167,6 +172,19 @@ public enum SessionTranscript {
                 } else if matched, type == "message", let message = row.field("message") {
                     try page.append(role: message.string("role"), text: text(message["content"]))
                 }
+            } else if kind == .claude {
+                // Each content block of one API message is a separate line; tool results and
+                // sidechain (subagent) turns are not part of the visible conversation.
+                guard ["user", "assistant"].contains(type ?? ""), row["isSidechain"] as? Bool != true,
+                      row["isMeta"] as? Bool != true, row["toolUseResult"] == nil,
+                      let message = row.field("message"), let role = message.string("role"),
+                      let fragment = text(message["content"]), !fragment.isEmpty else { return }
+                let id = message.string("id") ?? row.string("uuid")
+                if role != chunkRole || id == nil || id != chunkID { try flush(&page) }
+                chunkRole = role
+                chunkID = id
+                if !chunks.isEmpty { chunks += "\n" }
+                if chunks.count < 16_385 { chunks += fragment.prefix(16_385 - chunks.count) }
             } else if kind == .dsh {
                 if type == "session" {
                     guard row.string("id") == sessionID else { throw Stop.differentSession }

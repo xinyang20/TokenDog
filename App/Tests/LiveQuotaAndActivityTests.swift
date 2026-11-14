@@ -56,6 +56,38 @@ import XCTest
         }
     }
 
+    func testClaudeReadingKeepsAccountScopeCachedSourceAndRetainedValue() throws {
+        let center = QuotaCenter(demoState: .empty)
+        func reading(_ percent: Double, at date: Date, scope: String, cached: Bool = false, warning: ClaudeQuotaIssue? = nil) -> ClaudeQuotaReading {
+            let reset = now.addingTimeInterval(3600)
+            let window = SubscriptionWindowSample(plan: .claude, pool: .plan, scope: "", windowKey: "five_hour", label: "5 小时",
+                cycle: .fiveHours, observedAt: date, resetsAt: reset, durationMinutes: 300, percentUsed: percent)
+            let snap = QuotaSnapshot(observedAt: date, metrics: [QuotaMetric("5 小时", percent, "%", reset)], plan: "Claude Pro", windowSamples: [window])
+            return ClaudeQuotaReading(snapshot: snap, scope: scope, fromClaudeCodeCache: cached, warning: warning)
+        }
+        XCTAssertTrue(QuotaCenter.providerKeys.contains("claude"))
+        XCTAssertEqual(MenuQuotaID(provider: "claude", scope: "s", kind: .window, key: []).tool, .claude)
+        try center.acceptClaude(reading(40, at: now, scope: "scope-a"))
+        XCTAssertEqual(center.lines(for: "claude", now: now).map(\.value), ["40%"])
+        XCTAssertEqual(center.currentSource("claude"), "Claude 官方读数")
+        XCTAssertEqual(center.menuQuotaScope(for: "claude"), "scope-a")
+        XCTAssertTrue(center.windowHistory.contains { $0.scope == "scope-a" && $0.plan == .claude && center.isCurrentObservation($0) })
+        center.rejectDesktop("claude", error: ClaudeQuotaFailure(issue: .network, scope: "scope-a"))
+        XCTAssertEqual(center.displayedSnapshot("claude")?.observedAt, now)
+        XCTAssertEqual(center.displayedIssue("claude")?.label, ClaudeQuotaIssue.network.label)
+        // An older copy from Claude Code does not replace a newer official reading.
+        try center.acceptClaude(reading(10, at: now.addingTimeInterval(-600), scope: "scope-a", cached: true, warning: .expired))
+        XCTAssertEqual(center.lines(for: "claude", now: now).map(\.value), ["40%"])
+        XCTAssertEqual(center.currentSource("claude"), "Claude 官方读数")
+        XCTAssertEqual(center.displayedIssue("claude")?.label, ClaudeQuotaIssue.expired.label)
+        center.rejectDesktop("claude", error: ClaudeQuotaFailure(issue: .expired, scope: "scope-b"))
+        XCTAssertTrue(center.lines(for: "claude", now: now).isEmpty)
+        try center.acceptClaude(reading(55, at: now.addingTimeInterval(60), scope: "scope-b", cached: true))
+        XCTAssertEqual(center.currentSource("claude"), "Claude Code 缓存读数")
+        XCTAssertNil(center.displayedIssue("claude"))
+        XCTAssertEqual(center.lines(for: "claude", now: now).map(\.value), ["55%"])
+    }
+
     func testCursorRetainsOnlyConfirmedSameAccountAndManualBackupIsIndependent() throws {
         let center = QuotaCenter(demoState: .empty)
         try center.keep(QuotaSnapshot(observedAt: now, metrics: [QuotaMetric("manual", 29, "%")]), key: "cursor")

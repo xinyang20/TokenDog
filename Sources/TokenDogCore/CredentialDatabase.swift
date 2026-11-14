@@ -148,6 +148,29 @@ public struct CredentialDatabase: Sendable {
         }
     }
 
+    func claudeAccessToken() throws -> ClaudeAccessToken? {
+        guard let bytes = try read(key: "claude-access-token") else { return nil }
+        return try JSONDecoder().decode(ClaudeAccessToken.self, from: bytes)
+    }
+
+    // A late 401 from another refresh must only evict the token it rejected.
+    func discardClaudeToken(_ token: String) throws {
+        try access(writing: true) { db in
+            let q = try db.prepare("SELECT payload FROM credentials WHERE provider='claude-access-token'")
+            guard try q.next(), let raw = q.text(0) else { return }
+            let stored = Data(base64Encoded: raw).flatMap { try? JSONDecoder().decode(ClaudeAccessToken.self, from: $0) }
+            guard stored == nil || stored?.token == token else { return }
+            try db.run("DELETE FROM credentials WHERE provider='claude-access-token' AND payload=?", [.text(raw)])
+        }
+    }
+
+    func cacheClaudeToken(_ token: ClaudeAccessToken) throws {
+        let payload = try JSONEncoder().encode(token).base64EncodedString()
+        try access(writing: true) { db in
+            try db.run("INSERT OR REPLACE INTO credentials VALUES('claude-access-token',?,0)", [.text(payload)])
+        }
+    }
+
     public func needsLegacyCleanup(_ provider: QuotaProvider) throws -> Bool {
         try access { db in
             let q = try db.prepare("SELECT cleanup FROM credentials WHERE provider=?")

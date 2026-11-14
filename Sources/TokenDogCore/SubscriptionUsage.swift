@@ -2,7 +2,7 @@ import Foundation
 
 public enum SubscriptionPlan: String, Codable, CaseIterable, Sendable {
   case deepSeekAPI, openCodeGo, glmDomestic, glmStart, glmInternational, chatGPT, devin,
-    cursorLegacy, xSubscription, factory
+    cursorLegacy, xSubscription, factory, claude
 }
 
 public enum SubscriptionPool: String, Codable, CaseIterable, Sendable {
@@ -90,7 +90,7 @@ public struct SubscriptionWindowUsage: Sendable {
   }
 
   public var primary: SubscriptionAmounts {
-    [.chatGPT, .devin, .cursorLegacy, .xSubscription, .factory].contains(plan) ? unattributed : confirmed
+    [.chatGPT, .devin, .cursorLegacy, .xSubscription, .factory, .claude].contains(plan) ? unattributed : confirmed
   }
 
   public var status: SubscriptionUsageStatus {
@@ -265,6 +265,11 @@ struct SubscriptionAttribution {
       eligible = "source='codex' AND (channel='openai_unconfirmed' OR channel='unknown')"
       note = String(localized: "Codex 本地记录未区分 ChatGPT 订阅与 OpenAI API 结算，仅显示同期候选用量。", bundle: .module)
       return
+    case .claude:
+      confirmed = "0"
+      eligible = "source='claude' AND channel='claude_unconfirmed'"
+      note = String(localized: "Claude Code 本地记录未区分 Claude 订阅与 API key 结算，仅显示同期候选用量。经第三方推理服务的记录不计入。", bundle: .module)
+      return
     case .devin:
       confirmed = "0"
       eligible = "source IN ('devinCLI','devinDesktop')"
@@ -303,6 +308,7 @@ struct SubscriptionAttribution {
   static let requestMeter = """
     CASE
     WHEN source='zcode' THEN 1
+    WHEN source='claude' THEN 1
     WHEN source='dsh' AND instr(event_facts.id,session_id || '|step|')=1 THEN 1
     WHEN source='codex' AND instr(event_facts.id,session_id || '|response|')=1 THEN 1
     WHEN source='devinCLI' AND instr(event_facts.id,printf('%d:%s:request:',length(CAST(session_id AS BLOB)),session_id))=1 THEN 1

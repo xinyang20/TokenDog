@@ -132,7 +132,8 @@ struct QuotaProblem: Equatable {
 
 @MainActor
 final class QuotaCenter: ObservableObject {
-    static let providerKeys = ["codex", "cursor"] + QuotaProvider.allCases.map(\.rawValue)
+    static let providerKeys = ["codex", "cursor", "claude"] + QuotaProvider.allCases.map(\.rawValue)
+    static let desktopKeys = ["codex", "cursor", "claude"]
     private let visibilityDefaults: UserDefaults?
     @Published private(set) var cardOrder: [String] {
         didSet { visibilityDefaults?.set(cardOrder, forKey: "quota.cardOrder") }
@@ -189,10 +190,15 @@ final class QuotaCenter: ObservableObject {
     @Published var showsManualCursor = false
     @Published private(set) var desktopProblems: [String: QuotaProblem] = [:]
     @Published private(set) var desktopRefreshing: Set<String> = []
-    @Published private(set) var desktopEnabled: Set<String> = ["codex", "cursor"]
+    @Published private(set) var desktopEnabled: Set<String> = Set(QuotaCenter.desktopKeys)
     private var desktopTasks: [String: Task<Void, Never>] = [:]
     private var desktopGenerations: [String: UUID] = [:]
     private let cursorClient = CursorQuotaClient()
+    private let claudeClient = ClaudeQuotaClient()
+    /// The displayed Claude reading is Claude Code's own cached response rather than a fresh request.
+    @Published private(set) var claudeFromCache = false {
+        didSet { if demoState == nil { defaults.set(claudeFromCache, forKey: "quota.claude.fromCache") } }
+    }
     private var codexLiveScope = UUID().uuidString
     var codexWindows: [CodexQuotaWindow] { liveCodex?.windows ?? localCodex?.windows ?? [] }
     @Published private(set) var windowHistory: [SubscriptionWindowRecord] = []
@@ -300,6 +306,7 @@ final class QuotaCenter: ObservableObject {
         minutes = defaults.object(forKey: "quota.interval") as? Int ?? 5
         scopes = defaults.dictionary(forKey: "quota.scopes") as? [String: String] ?? [:]
         desktopEnabled.subtract(defaults.stringArray(forKey: "quota.disabledDesktopSources") ?? [])
+        claudeFromCache = defaults.bool(forKey: "quota.claude.fromCache")
         manualScopes = defaults.dictionary(forKey:"quota.manualWindowScopes") as? [String:String] ?? [:]
         enabled = Set(QuotaProvider.allCases.filter { UserDefaults.standard.bool(forKey: "quota.enabled." + $0.rawValue) })
         for (key, scope) in scopes {
@@ -680,7 +687,7 @@ final class QuotaCenter: ObservableObject {
 
 extension QuotaCenter {
     func setDesktopEnabled(_ key: String, _ value: Bool) {
-        guard demoState == nil, ["codex", "cursor"].contains(key) else { return }
+        guard demoState == nil, Self.desktopKeys.contains(key) else { return }
         if value {
             desktopEnabled.insert(key)
             refreshDesktop(key, allowCredentialPrompt: true)
@@ -688,10 +695,10 @@ extension QuotaCenter {
             desktopEnabled.remove(key)
             cancelDesktop(key)
             if key == "codex" { liveCodex = nil }
-            else { cursorReading = nil }
+            else if key == "cursor" { cursorReading = nil }
             publishHistory()
         }
-        defaults.set(["codex","cursor"].filter { !desktopEnabled.contains($0) }, forKey: "quota.disabledDesktopSources")
+        defaults.set(Self.desktopKeys.filter { !desktopEnabled.contains($0) }, forKey: "quota.disabledDesktopSources")
     }
 
     private func cancelDesktop(_ key: String) {
@@ -728,6 +735,10 @@ extension QuotaCenter {
                     let result = try await CodexLiveQuota.fetch(codexHome: home)
                     guard desktopGenerations[key] == request, !Task.isCancelled else { return }
                     acceptCodex(result)
+                } else if key == "claude" {
+                    let result = try await claudeClient.fetch(allowCredentialPrompt: allowCredentialPrompt)
+                    guard desktopGenerations[key] == request, !Task.isCancelled else { return }
+                    try acceptClaude(result)
                 } else {
                     let result = try await cursorClient.fetch(allowCredentialPrompt: allowCredentialPrompt)
                     guard desktopGenerations[key] == request, !Task.isCancelled else { return }
@@ -757,8 +768,22 @@ extension QuotaCenter {
         publishHistory()
     }
 
+    func acceptClaude(_ result: ClaudeQuotaReading) throws {
+        // A different Claude Code login starts a separate account scope.
+        if scopes["claude"] != result.scope { snapshots["claude"] = nil }
+        let previous = snapshots["claude"]?.observedAt
+        try keep(result.snapshot, key: "claude", scopeOverride: result.scope)
+        if snapshots["claude"]?.observedAt != previous || previous == nil { claudeFromCache = result.fromClaudeCodeCache }
+        if let warning = result.warning { desktopProblems["claude"] = QuotaProblem(warning.label, warning.guidance) }
+        else { desktopProblems.removeValue(forKey: "claude") }
+        publishHistory()
+    }
+
     func rejectDesktop(_ key: String, error: Error) {
-        if let failed = error as? CursorQuotaFailure {
+        if let failed = error as? ClaudeQuotaFailure {
+            if let scope = failed.scope, scope != scopes["claude"] { snapshots["claude"] = nil }
+            desktopProblems[key] = QuotaProblem(failed.issue.label, failed.issue.guidance)
+        } else if let failed = error as? CursorQuotaFailure {
             let previouslyConfirmed = cursorScopeConfirmed
             cursorScopeConfirmed = false
             if let scope = failed.scope, failed.issue.canRetainLast, scope == scopes["cursor.auto"] {
@@ -791,6 +816,7 @@ extension QuotaCenter {
         if key == "factory", let manual = snapshots["factory.manual"],
            snapshots[key] == nil || prefersManualFactory { return manual }
         if key == "codex" { return liveCodex?.snapshot }
+        if key == "claude" { return desktopEnabled.contains(key) || demoState != nil ? snapshots[key] : nil }
         if key == "cursor" {
             if showsManualCursor || !desktopEnabled.contains(key) { return snapshots[key] }
             return cursorReading?.snapshot ?? (demoState != nil && desktopProblems[key] == nil ? snapshots[key] : nil)
@@ -826,6 +852,7 @@ extension QuotaCenter {
         case "codex": return activeCodexScope ?? (demoState != nil ? "demo-local" : nil)
         case "cursor" where !showsManualCursor && desktopEnabled.contains(key) && cursorReading != nil:
             return cursorScopeConfirmed ? cursorReading?.scope : nil
+        case "claude" where !desktopEnabled.contains(key) && demoState == nil: return nil
         default: return scopes[key] ?? (demoState != nil ? "demo" : nil)
         }
     }
@@ -845,6 +872,10 @@ extension QuotaCenter {
         if key == "codex" {
             if liveCodex != nil { return "Codex app-server" }
             return localCodex == nil ? nil : String(localized: "本地会话日志")
+        }
+        if key == "claude" {
+            guard displayedSnapshot(key) != nil else { return nil }
+            return claudeFromCache ? String(localized: "Claude Code 缓存读数") : String(localized: "Claude 官方读数")
         }
         if key == "cursor" {
             if !showsManualCursor, desktopEnabled.contains(key), cursorReading != nil { return String(localized: "Cursor 官方读数") }

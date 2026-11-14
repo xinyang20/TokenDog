@@ -43,7 +43,7 @@ struct QuotaCardDrag {
 enum QuotaClock {
     static func shouldRefreshOnOpen(provider: String, lastAttempt: Date?, now: Date = .now) -> Bool {
         guard let lastAttempt else { return true }
-        let interval: TimeInterval = provider == "devin" || provider == "cursor" ? 300 : 60
+        let interval: TimeInterval = ["devin", "cursor", "claude"].contains(provider) ? 300 : 60
         return now.timeIntervalSince(lastAttempt) > interval
     }
 

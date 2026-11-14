@@ -15,13 +15,14 @@ struct MenuQuotaID: Codable, Hashable {
         case "codex": .codex
         case "cursor": .cursor
         case "factory": .droid
+        case "claude": .claude
         // OpenCode Go is also used by DeepSeek Harness. Its account meter cannot identify a client.
         default: nil
         }
     }
 
     var unavailableTitle: String {
-        let providerName = QuotaProvider(rawValue: provider)?.label ?? provider.capitalized
+        let providerName = QuotaCenter.title(for: provider)
         // The selection may outlive the reading. Never expose the private account scope.
         return String(localized: "\(([providerName] + key.filter { !$0.isEmpty }).joined(separator: " · "))（暂不可用）")
     }

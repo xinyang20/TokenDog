@@ -21,6 +21,7 @@ struct SourceBrandMark: View {
         case .openCode: "ai.opencode.desktop"
         case .zcode: "dev.zcode.app"
         case .dsh: "com.deepseek.dsh"
+        case .claude: "com.anthropic.claudefordesktop"
         }
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else {
             Self.missing.insert(source)

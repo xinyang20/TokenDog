@@ -1,11 +1,12 @@
 import Foundation
 
 public enum SourceKind: String, CaseIterable, Codable, Sendable {
-    case codex, dsh, devinCLI, devinDesktop, openCode, zcode, cursor, droid
+    case codex, dsh, devinCLI, devinDesktop, openCode, zcode, cursor, droid, claude
 
     public var label: String {
         switch self {
         case .droid: "Factory Droid"
+        case .claude: "Claude Code"
         case .codex: "Codex"
         case .dsh: "DeepSeek Harness"
         case .devinCLI: "Devin CLI"
@@ -61,7 +62,8 @@ public struct UsageEvent: Identifiable, Codable, Equatable, Sendable {
                 reasoning: Int? = nil, reportedTotal: Int? = nil, durationMS: Double? = nil,
                 firstTokenMS: Double? = nil, reportedSpeed: Double? = nil,
                 contextTokens: Int? = nil, contextWindow: Int? = nil, turnDurationMS: Int? = nil, turnFirstTokenMS: Int? = nil, turnOutputTokens: Int? = nil, outcome: RequestOutcome? = nil,
-                factoryCredits: Double? = nil, observationStart: Date? = nil, observationEnd: Date? = nil) {
+                factoryCredits: Double? = nil, observationStart: Date? = nil, observationEnd: Date? = nil,
+                cacheWrite1h: Int? = nil, serviceMode: String? = nil) {
         self.id = id
         self.source = source
         self.sessionID = sessionID
@@ -87,11 +89,17 @@ public struct UsageEvent: Identifiable, Codable, Equatable, Sendable {
         self.factoryCredits = factoryCredits
         self.observationStart = observationStart
         self.observationEnd = observationEnd
+        self.cacheWrite1h = cacheWrite1h
+        self.serviceMode = serviceMode
     }
 
     public internal(set) var factoryCredits: Double?
     public internal(set) var observationStart: Date?
     public internal(set) var observationEnd: Date?
+    /// Claude Code reports the one-hour share of cache writes; nil means the split is unknown.
+    public internal(set) var cacheWrite1h: Int?
+    /// Claude premium modes that change the tariff, such as "fast" or "us".
+    public internal(set) var serviceMode: String?
     public var isDroidAggregate: Bool { source == .droid }
 
     // The common ledger includes reasoning in output. Only fold the separate
@@ -162,7 +170,7 @@ public struct UsageEvent: Identifiable, Codable, Equatable, Sendable {
     public static func displayCurrency(source: SourceKind, channel: String) -> String? {
         let code = LedgerVocabulary.channelCodes[channel] ?? channel
         if source == .zcode || code == "deepseek_api" { return "CNY" }
-        if code == "opencode_go" || [.codex,.cursor,.devinCLI,.devinDesktop,.droid,.openCode].contains(source) { return "USD" }
+        if code == "opencode_go" || [.codex,.cursor,.devinCLI,.devinDesktop,.droid,.openCode,.claude].contains(source) { return "USD" }
         return nil
     }
 
@@ -179,6 +187,8 @@ public struct UsageEvent: Identifiable, Codable, Equatable, Sendable {
         case (.cursor, _): "cursor"
         case (.droid, _): "factory_unconfirmed"
         case (.devinCLI, _), (.devinDesktop, _): "devin"
+        case (.claude, "third-party"): "claude_third_party"
+        case (.claude, "anthropic"): "claude_unconfirmed"
         case (.codex, "openai"): "openai_unconfirmed"
         case (_, nil), (_, ""): "unknown"
         default: "other"

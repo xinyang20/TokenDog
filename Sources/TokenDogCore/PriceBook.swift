@@ -244,6 +244,12 @@ public enum PriceBook {
         var inputRate = row.input, outputRate = row.output, readRate = row.read
         var inputFactor = Decimal(1)
         var outputFactor = Decimal(1)
+        let claudeTariff = event.source == .claude && row.rule == "claude-cache"
+        if claudeTariff, let mode = event.serviceMode {
+            if mode.contains("fast") { return (nil, "unpriced_fast_mode") }
+            // US-only inference applies the same multiplier to every token category.
+            if mode.contains("us") { inputFactor = Decimal(string: "1.1")!; outputFactor = inputFactor }
+        }
         switch row.rule {
         // A Cursor usage record can sum several inference calls. When their *total*
         // prompt is below the threshold, each call used the base tariff. Above it
@@ -276,12 +282,17 @@ public enum PriceBook {
         }
         // Devin and Droid meter cache creation without reporting its lifetime.
         // Use a short-duration tariff only when the selected price row provides one.
-        let usesDefault = event.isDroidAggregate || (devin && row.defaultWriteDuration == .fiveMinutes)
-        let defaultTTL = usesDefault && row.write == nil ? row.defaultWriteDuration : nil
-        let writeRate = row.write ?? defaultTTL.map { _ in inputRate * 1.25 }
-        guard write == 0 || writeRate != nil else { return (nil, "missing_write_rate") }
+        // Claude Code reports which cache writes used the one-hour lifetime; an unknown split uses the default.
+        let claudeDefault = claudeTariff && event.cacheWrite1h == nil
+        let usesDefault = event.isDroidAggregate || (devin && row.defaultWriteDuration == .fiveMinutes) || claudeDefault
+        let defaultTTL = usesDefault && row.write == nil ? (claudeDefault ? .fiveMinutes : row.defaultWriteDuration) : nil
+        let writeRate = row.write ?? defaultTTL.map { _ in inputRate * 1.25 } ?? (claudeTariff ? inputRate * 1.25 : nil)
+        let longWrites = event.source == .claude ? min(max(event.cacheWrite1h ?? 0, 0), write) : 0
+        guard longWrites == 0 || claudeTariff else { return (nil, "missing_write_rate") }
+        guard write - longWrites == 0 || writeRate != nil else { return (nil, "missing_write_rate") }
         guard read == 0 || row.read != nil else { return (nil, "missing_read_rate") }
-        let promptCost = Decimal(input) * inputRate + Decimal(read) * (readRate ?? 0) + Decimal(write) * (writeRate ?? 0)
+        let promptCost = Decimal(input) * inputRate + Decimal(read) * (readRate ?? 0)
+            + Decimal(write - longWrites) * (writeRate ?? 0) + Decimal(longWrites) * inputRate * 2
         let amount = (promptCost * inputFactor + Decimal(output) * outputRate * outputFactor) / 1_000_000
         return (MoneyEstimate(amount: amount, currency: row.currency, sourceURL: row.source, effectiveFrom: row.since,
                              inputPerMillion: inputRate * inputFactor, outputPerMillion: outputRate * outputFactor,

@@ -8,12 +8,14 @@ struct QuotaConnections: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.spacing) {
             PageHeading(title: String(localized: "联网额度"), subtitle: String(localized: "手动填写的凭据保存在本机加密凭据库，每个平台可独立关闭。"))
-            ForEach(["codex", "cursor"], id: \.self) { key in
+            ForEach(QuotaCenter.desktopKeys, id: \.self) { key in
                 Card {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(key == "codex" ? String(localized: "Codex 账户") : String(localized: "Cursor 账户")).font(Theme.heading)
-                            Text(key == "codex" ? String(localized: "通过本机 codex app-server 读取当前限额") : String(localized: "首次取得的访问令牌保存在本机加密凭据库，失效后重新读取 Cursor 登录"))
+                            Text(["codex": String(localized: "Codex 账户"), "cursor": String(localized: "Cursor 账户")][key] ?? String(localized: "Claude Code 账户")).font(Theme.heading)
+                            Text(["codex": String(localized: "通过本机 codex app-server 读取当前限额"),
+                                  "cursor": String(localized: "首次取得的访问令牌保存在本机加密凭据库，失效后重新读取 Cursor 登录")][key]
+                                 ?? String(localized: "从钥匙串读取 Claude Code 的访问令牌，仅查询 api.anthropic.com 的订阅额度；令牌保存在本机加密凭据库，不刷新登录"))
                                 .font(Theme.label).foregroundStyle(Theme.muted)
                         }
                         Spacer()

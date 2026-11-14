@@ -12,13 +12,15 @@ enum LedgerVocabulary {
         "invalid_io": "缺有效输入或输出计数", "missing_cache_read": "缺缓存读取计数",
         "missing_cache_write": "缺缓存写入计数", "invalid_cache": "缓存计数无效",
         "inconsistent_total": "分项之和与来源总数不符", "missing_context_tier": "汇总记录缺少单次上下文档位",
-        "missing_write_rate": "缺适用的缓存写入单价或时长", "missing_read_rate": "缺缓存读取单价"
+        "missing_write_rate": "缺适用的缓存写入单价或时长", "missing_read_rate": "缺缓存读取单价",
+        "unpriced_fast_mode": "快速模式单价未收录"
     ]
     static let channels = [
         "glm_cn_coding": "GLM 国内 Coding Plan", "glm_cn_start": "GLM 国内 Start Plan",
         "glm_global_coding": "GLM 国际 Coding Plan", "opencode_go": "OpenCode Go", "deepseek_api": "DeepSeek API",
         "cursor": "Cursor（套餐代际以额度页为准）", "factory_unconfirmed": "Factory Droid（计费池待确认）",
-        "devin": "Devin", "openai_unconfirmed": "OpenAI（付费渠道待确认）", "unknown": "渠道未知", "other": "其他渠道"
+        "devin": "Devin", "claude_unconfirmed": "Claude（订阅或 API 待确认）",
+        "claude_third_party": "Claude 第三方推理服务", "openai_unconfirmed": "OpenAI（付费渠道待确认）", "unknown": "渠道未知", "other": "其他渠道"
     ]
     static let tiers = [
         "official": "官方价目", "manual": "自定义", "public_litellm": "公开价目 · LiteLLM",

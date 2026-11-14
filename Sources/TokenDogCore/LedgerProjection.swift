@@ -3,7 +3,7 @@ import Foundation
 enum LedgerProjection {
   static let unknownHour: Int = -9_000_000_000_000
   static let eventColumns =
-    "source,id,session_id,project,model,provider,event_time,input,output,cache_read,cache_write,reasoning,reported_total,duration_ms,first_token_ms,reported_speed,context_tokens,context_window,turn_duration_ms,turn_first_token_ms,outcome,turn_output_tokens,factory_credits,observation_start,observation_end"
+    "source,id,session_id,project,model,provider,event_time,input,output,cache_read,cache_write,reasoning,reported_total,duration_ms,first_token_ms,reported_speed,context_tokens,context_window,turn_duration_ms,turn_first_token_ms,outcome,turn_output_tokens,factory_credits,observation_start,observation_end,cache_write_1h,service_mode"
   static let metadataColumns =
     "source,id,title,project,project_name,directory,started_at,updated_at,parent_id,role,model,git_origin,git_branch,title_updated_at"
   static let dimensions =
@@ -105,6 +105,8 @@ enum LedgerProjection {
     event.factoryCredits = q.real(22)
     event.observationStart = q.real(23).map(Date.init(timeIntervalSince1970:))
     event.observationEnd = q.real(24).map(Date.init(timeIntervalSince1970:))
+    event.cacheWrite1h = q.integer(25)
+    event.serviceMode = q.text(26)
     return event
   }
 
@@ -129,6 +131,7 @@ enum LedgerProjection {
       .integer(e.reasoning), .integer(e.reportedTotal), .real(e.durationMS), .real(e.firstTokenMS),
       .real(e.reportedSpeed), .integer(e.contextTokens), .integer(e.contextWindow), .integer(e.turnDurationMS), .integer(e.turnFirstTokenMS), .text(e.outcome?.rawValue), .integer(e.turnOutputTokens),
       .real(e.factoryCredits), .real(e.observationStart?.timeIntervalSince1970), .real(e.observationEnd?.timeIntervalSince1970),
+      .integer(e.cacheWrite1h), .text(e.serviceMode),
     ]
   }
   static func metadataBindings(_ m: SessionMetadata) -> [SQLiteValue] {
@@ -251,6 +254,8 @@ final class FactWriter {
     normalized.factoryCredits = e.factoryCredits
     normalized.observationStart = e.observationStart
     normalized.observationEnd = e.observationEnd
+    normalized.cacheWrite1h = e.cacheWrite1h
+    normalized.serviceMode = e.serviceMode
     let hour =
       e.timestamp.flatMap { Int(exactly: floor($0.timeIntervalSince1970 / 3600) * 3600) }
       ?? LedgerProjection.unknownHour

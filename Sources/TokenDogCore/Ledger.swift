@@ -18,7 +18,7 @@ public final class UsageLedger: @unchecked Sendable {
         try readDB.execute("PRAGMA query_only=ON")
         try db.transaction {
             let version = try db.prepare("PRAGMA user_version")
-            guard try version.next(), let value = version.integer(0), value <= 12 else { throw DatabaseError.invalidLedger }
+            guard try version.next(), let value = version.integer(0), value <= 13 else { throw DatabaseError.invalidLedger }
             _ = try version.next()
             if value == 0 {
                 try db.execute("""
@@ -46,6 +46,13 @@ public final class UsageLedger: @unchecked Sendable {
                     """)
             }
             try LedgerProjection.install(db, upgrading: value < 3)
+            if value < 13 {
+                for table in ["events", "event_facts"] {
+                    let existing = try db.columns(in: table)
+                    if !existing.contains("cache_write_1h") { try db.execute("ALTER TABLE \(table) ADD COLUMN cache_write_1h INTEGER") }
+                    if !existing.contains("service_mode") { try db.execute("ALTER TABLE \(table) ADD COLUMN service_mode TEXT") }
+                }
+            }
             if value < 7 {
                 for table in ["events", "event_facts"] {
                     let existing = try db.columns(in: table)
@@ -142,9 +149,9 @@ public final class UsageLedger: @unchecked Sendable {
                     PRAGMA user_version=5;
                     """)
             }
-            if value < 12 {
-                try db.execute("PRAGMA user_version=12")
-                if value > 0 { try LedgerProjection.save(db, "compactAfterMigration", true) }
+            if value < 13 {
+                try db.execute("PRAGMA user_version=13")
+                if value > 0 && value < 12 { try LedgerProjection.save(db, "compactAfterMigration", true) }
             }
         }
         if try LedgerProjection.setting(db, "compactAfterMigration", Bool.self) == true {

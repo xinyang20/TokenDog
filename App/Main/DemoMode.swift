@@ -88,6 +88,14 @@ enum DemoMode {
         events.append(UsageEvent(id: "demo-factory/snapshot/1", source: .droid, sessionID: "demo-factory", project: "TokenDog",
             timestamp: observed, input: 1100, output: 400, cacheRead: 0, cacheWrite: 0, reasoning: 0, reportedTotal: 1500,
             factoryCredits: 0.75, observationStart: started, observationEnd: observed))
+        sessions.append(SessionMetadata(source: .claude, id: "demo-claude", title: String(localized: "核对 Claude Code 缓存写入"),
+            project: "TokenDog", projectName: "TokenDog", directory: "/demo/TokenDog", startedAt: started, updatedAt: observed, gitBranch: "main"))
+        for turn in 0..<3 {
+            events.append(UsageEvent(id: "demo-claude/\(turn)", source: .claude, sessionID: "demo-claude", project: "TokenDog",
+                model: "claude-opus-5", provider: "anthropic", timestamp: observed.addingTimeInterval(Double(turn * 40)),
+                input: 6 + turn, output: 380 + turn * 45, cacheRead: 18_000 + turn * 900, cacheWrite: 900,
+                contextTokens: 18_906 + turn * 901, cacheWrite1h: turn == 0 ? 900 : 0))
+        }
         try ledger.upsert(events)
         for source in SourceKind.allCases {
             let subset = sessions.filter { $0.source == source }

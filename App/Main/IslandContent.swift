@@ -127,7 +127,7 @@ struct IslandContent: View {
                   selected = .quota
                 } label: {
                   HStack(spacing: 4) {
-                    Text(QuotaProvider(rawValue: key)?.label ?? (key == "codex" ? "Codex" : "Cursor")).foregroundStyle(.secondary)
+                    Text(QuotaCenter.title(for: key)).foregroundStyle(.secondary)
                     Text((quotas.displayedIssue(key) == nil ? "" : String(localized: "旧 ")) + line.value).monospacedDigit()
                   }.font(.caption2.weight(.medium))
                 }.buttonStyle(.plain).help(QuotaLabel.display(line.label))
@@ -159,7 +159,7 @@ struct IslandContent: View {
                   HStack(spacing: 6) {
                     ProviderTile(key: key)
                     VStack(alignment: .leading, spacing: 2) {
-                      Text(QuotaProvider(rawValue: key)?.label ?? (key == "codex" ? "Codex" : "Cursor")).font(.headline)
+                      Text(QuotaCenter.title(for: key)).font(.headline)
                       Text(quotas.displayedIssue(key) == nil ? NumberDisplay.shared.quotaLabel : String(localized: "保留的旧值"))
                         .font(.caption2).foregroundStyle(.secondary)
                     }

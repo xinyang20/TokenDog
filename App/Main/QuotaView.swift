@@ -22,6 +22,11 @@ struct QuotaDisplayLine: Identifiable {
 }
 
 extension QuotaCenter {
+    nonisolated static func title(for key: String) -> String {
+        if let provider = QuotaProvider(rawValue: key) { return provider.label }
+        return ["codex": "Codex", "cursor": "Cursor", "claude": "Claude"][key] ?? key.capitalized
+    }
+
     func isUnconfiguredProvider(_ key: String) -> Bool {
         guard let provider = QuotaProvider(rawValue: key) else { return false }
         return !enabled.contains(provider) && !hasStoredConfiguration(provider)
@@ -353,7 +358,7 @@ struct QuotaView: View {
                     } actions: { Button("打开设置") { openSettings() } }
                 } else {
                     if center.snapshots.isEmpty && center.liveCodex == nil && center.localCodex == nil && center.cursorReading == nil {
-                        SectionHeading(title: String(localized: "还没有额度快照"), detail: String(localized: "可立即读取已登录的 Codex 和 Cursor，或连接下方的服务。"))
+                        SectionHeading(title: String(localized: "还没有额度快照"), detail: String(localized: "可立即读取已登录的 Codex、Cursor 和 Claude Code，或连接下方的服务。"))
                     }
                     TimelineView(.periodic(from: .now, by: 60)) { timeline in
                         let providers = center.cardOrder.filter { center.isVisible($0) }
@@ -405,6 +410,7 @@ struct QuotaView: View {
         if let plan = center.displayedSnapshot(key)?.windowSamples?.first?.plan { return plan }
         switch key {
         case "codex": return .chatGPT
+        case "claude": return .claude
         case "cursor": return center.displayedSnapshot(key)?.plan == "The X Subscription" ? .xSubscription : .cursorLegacy
         case "go": return .openCodeGo
         case "factory": return .factory
@@ -445,7 +451,7 @@ struct QuotaView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     ProviderTile(key: key)
-                    Text(provider?.label ?? (key == "cursor" ? "Cursor" : "Codex")).font(Theme.heading); Spacer()
+                    Text(QuotaCenter.title(for: key)).font(Theme.heading); Spacer()
                     Text(presentation.label).font(Theme.small)
                         .foregroundStyle(issue != nil ? Theme.danger : presentation.label == String(localized: "正常") ? Theme.good : Theme.muted)
                         .padding(.horizontal, 7).padding(.vertical, 3).background(Theme.layer, in: Capsule())
@@ -475,7 +481,7 @@ struct QuotaView: View {
                 HStack {
                     let hasWindows = center.menuQuotaScope(for: key).map { !center.visibleWindowSamples(for: key, scope: $0).isEmpty } ?? false
                     if key != "cursor" || !hasWindows {
-                        Button(key == "cursor" ? String(localized: "录入快照") : key == "codex" ? String(localized: "数据来源") : provider.map(center.hasStoredConfiguration) == true ? String(localized: "管理连接") : String(localized: "连接")) {
+                        Button(key == "cursor" ? String(localized: "录入快照") : key == "codex" ? String(localized: "数据来源") : key == "claude" ? String(localized: "联网额度") : provider.map(center.hasStoredConfiguration) == true ? String(localized: "管理连接") : String(localized: "连接")) {
                             if key == "cursor" { cursor = true }
                             else if let provider { connect = provider }
                             else { openSettings() }

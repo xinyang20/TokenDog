@@ -201,9 +201,10 @@ final class HarnessMonitor: ObservableObject {
             "DSH": .dsh, "DeepSeek": .dsh, "opencode": .openCode, "OpenCode": .openCode,
             "devin": .devinCLI, "Devin": .devinDesktop, "Cursor": .cursor, "cursor-agent": .cursor,
             "ZCode": .zcode, "zcode": .zcode, "droid": .droid, "Factory": .droid,
+            "claude": .claude, "Claude": .claude,
         ]
         let applications: [String: SourceKind] = [
-            "com.electron.factory": .droid,
+            "com.electron.factory": .droid, "com.anthropic.claudefordesktop": .claude,
             "com.openai.codex": .codex, "com.deepseek.dsh": .dsh, "ai.opencode.desktop": .openCode,
             "com.exafunction.windsurf": .devinDesktop, "com.todesktop.230313mzl4w4u92": .cursor, "dev.zcode.app": .zcode,
         ]

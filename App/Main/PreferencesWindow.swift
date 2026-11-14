@@ -144,7 +144,7 @@ struct PreferencesWindow: View {
                         ThemedPicker("自动关注的服务", selection: $quotas.pinned,
                                      options: [.init(value: "", title: String(localized: "自动选择"))]
                                         + QuotaProvider.allCases.map { .init(value: $0.rawValue, title: $0.label) }
-                                        + [.init(value: "codex", title: "Codex"), .init(value: "cursor", title: "Cursor")])
+                                        + [.init(value: "codex", title: "Codex"), .init(value: "cursor", title: "Cursor"), .init(value: "claude", title: "Claude")])
                     }
                 }
             }

@@ -9,7 +9,8 @@ import TokenDogCore
             .codex: [0x236EA8, 0x79BEFF], .cursor: [0x191A1D, 0xF3F3F3],
             .devinCLI: [0x83858B, 0xC0C3C9], .devinDesktop: [0x83858B, 0xC0C3C9],
             .dsh: [0x193765, 0x6489C1], .zcode: [0x484C54, 0x858994],
-            .openCode: [0x7952A5, 0xC3A1ED], .droid: [0x96471A, 0xF19859]
+            .openCode: [0x7952A5, 0xC3A1ED], .droid: [0x96471A, 0xF19859],
+            .claude: [0xAD5329, 0xF3A377]
         ]
         XCTAssertEqual(Set(expected.keys), Set(SourceKind.allCases))
         for (source, values) in expected {
