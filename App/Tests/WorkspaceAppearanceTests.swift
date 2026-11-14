@@ -73,7 +73,7 @@ extension XCTestCase {
             appearance.pack = pack
             for dark in [false, true] {
                 appearance.mode = dark ? .dark : .light
-                let mode = (pack == .standard ? "default-" : "absolutely-") + (dark ? "dark" : "light")
+                let mode = (pack == .standard ? "default" : pack.rawValue) + "-" + (dark ? "dark" : "light")
                 for page in Page.allCases {
                     store.page = page
 

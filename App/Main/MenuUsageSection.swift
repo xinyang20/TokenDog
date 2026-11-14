@@ -90,7 +90,7 @@ struct MenuUsageSection: View {
     private func metric(_ title: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(Theme.small).foregroundStyle(Theme.onHero.opacity(0.86))
-            Text(value).font(.system(size: 25, weight: .bold, design: .rounded).monospacedDigit())
+            Text(value).font(.system(size: 25, weight: .bold, design: Theme.numberDesign).monospacedDigit())
                 .foregroundStyle(Theme.onHero).lineLimit(1).minimumScaleFactor(0.65)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

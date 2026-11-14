@@ -2,16 +2,20 @@ import SwiftUI
 import TokenDogCore
 
 enum ThemePack: String, CaseIterable {
-    case standard, absolutely
+    case standard, absolutely, broadsheet, neon, terminal, minimal
     var title: String {
         switch self {
-        case .standard: String(localized: "默认")
+        case .standard: String(localized: "Certainly")
         case .absolutely: String(localized: "Absolutely")
+        case .broadsheet: String(localized: "报刊")
+        case .neon: String(localized: "霓虹")
+        case .terminal: String(localized: "终端")
+        case .minimal: String(localized: "极简")
         }
     }
 }
 enum AccentChoice: String, CaseIterable {
-    case automatic, blue, terracotta, teal, violet, rose, amber
+    case automatic, blue, terracotta, teal, violet, rose, amber, vermilion, green, graphite
     var label: String {
         switch self {
         case .automatic: String(localized: "随主题")
@@ -21,6 +25,9 @@ enum AccentChoice: String, CaseIterable {
         case .violet: String(localized: "紫罗兰")
         case .rose: String(localized: "玫瑰")
         case .amber: String(localized: "琥珀")
+        case .vermilion: String(localized: "朱红")
+        case .green: String(localized: "森绿")
+        case .graphite: String(localized: "石墨")
         }
     }
 }
@@ -75,25 +82,6 @@ enum Theme {
                     blue: CGFloat(value & 255) / 255, alpha: 1)
             })
     }
-    private struct Pair {
-        let standard: Color, absolutely: Color
-        init(_ l: UInt32, _ d: UInt32, _ al: UInt32, _ ad: UInt32) {
-            standard = Theme.color(l, d); absolutely = Theme.color(al, ad)
-        }
-        @MainActor var current: Color { AppearanceSettings.shared.pack == .standard ? standard : absolutely }
-    }
-    private static let backgroundPair = Pair(0xFFFFFF, 0x111720, 0xFAF9F5, 0x141413)
-    @MainActor static var background: Color { backgroundPair.current }
-    private static let surfacePair = Pair(0xFFFFFF, 0x1C2532, 0xFFFEF9, 0x20201E)
-    @MainActor static var surface: Color { surfacePair.current }
-    private static let layerPair = Pair(0xEDF2F8, 0x293545, 0xE8E6DC, 0x30302C)
-    @MainActor static var layer: Color { layerPair.current }
-    private static let borderPair = Pair(0xCED8E5, 0x404E60, 0xD6D2C6, 0x474640)
-    @MainActor static var border: Color { borderPair.current }
-    private static let inkPair = Pair(0x152336, 0xEBF2FC, 0x141413, 0xFAF9F5)
-    @MainActor static var ink: Color { inkPair.current }
-    private static let mutedPair = Pair(0x526276, 0xB5C2D2, 0x615D54, 0xB0AEA5)
-    @MainActor static var muted: Color { mutedPair.current }
     struct AccentPalette {
         let accent, selection, heroStart, heroEnd, heroAccent: Color
         private init(_ light: UInt32, _ dark: UInt32, selection: (UInt32, UInt32),
@@ -106,8 +94,8 @@ enum Theme {
         }
         static let blue = Self(0x2458C6, 0x94B7FF, selection: (0xE4EDFF, 0x273C61),
                                start: (0x122F63, 0x172B4E), end: (0x215297, 0x284574), highlight: 0xBAD7FF)
-        static let terracotta = Self(0x98432D, 0xF5AA8F, selection: (0xF4E2D9, 0x50362D),
-                                     start: (0x472D26, 0x372822), end: (0x774432, 0x57382C), highlight: 0xF6C2A8)
+        static let terracotta = Self(0xA4492B, 0xEC9473, selection: (0xF6E4DA, 0x4E352B),
+                                     start: (0x3D2A23, 0x332620), end: (0x774432, 0x57382C), highlight: 0xF6C2A8)
         static let teal = Self(0x096662, 0x78D6CB, selection: (0xDCF2EE, 0x19433E),
                                start: (0x123936, 0x112F30), end: (0x19615D, 0x184B49), highlight: 0x9CE9DA)
         static let violet = Self(0x6541A8, 0xC8AEFF, selection: (0xEDE6FB, 0x403156),
@@ -116,17 +104,98 @@ enum Theme {
                                start: (0x482536, 0x35232C), end: (0x803951, 0x603047), highlight: 0xFAC9D9)
         static let amber = Self(0x80540B, 0xEBC378, selection: (0xF7ECD6, 0x493C26),
                                 start: (0x40311B, 0x30291F), end: (0x695128, 0x514029), highlight: 0xF4D79A)
+        static let vermilion = Self(0xA8321C, 0xF4917A, selection: (0xF6E0DA, 0x4F2A22),
+                                    start: (0x3A1A13, 0x2E1712), end: (0x7A2A1A, 0x5A2418), highlight: 0xFFC2B3)
+        static let green = Self(0x2F6B2A, 0x8FD18A, selection: (0xE0F0DC, 0x22401F),
+                                start: (0x173418, 0x142A15), end: (0x2D5A2A, 0x254A23), highlight: 0xB8E8B0)
+        static let graphite = Self(0x3A3D42, 0xD5D8DD, selection: (0xE7E8EA, 0x34373C),
+                                   start: (0x1B1C1F, 0x222428), end: (0x34363B, 0x3A3D42), highlight: 0xE6E8EB)
+        static let codex = Self(0x0169CC, 0x4DA3FF, selection: (0xE6F0FB, 0x0F2A47),
+                                start: (0x181818, 0x262626), end: (0x2E2E2E, 0x383838), highlight: 0x8CC4FF)
+        static let neon = Self(0x8A22C9, 0xD59CFF, selection: (0xF1E4FD, 0x3D1F5E),
+                               start: (0x22104A, 0x1B0E3C), end: (0x5B1B7A, 0x4A1866), highlight: 0xF0C8FF)
+        static let phosphor = Self(0x8A5A00, 0xF2B544, selection: (0xF5EAD0, 0x3A2F15),
+                                   start: (0x14181B, 0x1E2428), end: (0x232A2F, 0x2A3238), highlight: 0xF2B544)
+        static let minimal = Self(0x2458C6, 0x8FB2FF, selection: (0xE4EDFF, 0x1D2C4D),
+                                  start: (0x1F4FB8, 0x1D3E8A), end: (0x1F4FB8, 0x1D3E8A), highlight: 0xFFFFFF)
     }
+
+    struct PackStyle {
+        let background, surface, layer, border, ink, muted, rail, good, warning, danger: Color
+        let accent: AccentPalette
+        let titleDesign, numberDesign: Font.Design
+        let radius: CGFloat
+        typealias Tone = (UInt32, UInt32)
+        fileprivate init(background: Tone, surface: Tone, layer: Tone, border: Tone, ink: Tone, muted: Tone, rail: Tone,
+                         good: Tone, warning: Tone, danger: Tone, accent: AccentPalette,
+                         titleDesign: Font.Design, numberDesign: Font.Design, radius: CGFloat) {
+            (self.background, self.surface, self.layer, self.border) = (Theme.color(background.0, background.1),
+                Theme.color(surface.0, surface.1), Theme.color(layer.0, layer.1), Theme.color(border.0, border.1))
+            (self.ink, self.muted, self.rail) = (Theme.color(ink.0, ink.1), Theme.color(muted.0, muted.1), Theme.color(rail.0, rail.1))
+            (self.good, self.warning, self.danger) = (Theme.color(good.0, good.1), Theme.color(warning.0, warning.1), Theme.color(danger.0, danger.1))
+            (self.accent, self.titleDesign, self.numberDesign, self.radius) = (accent, titleDesign, numberDesign, radius)
+        }
+    }
+    private static let certainly = PackStyle(
+        background: (0xFFFFFF, 0x111111), surface: (0xFFFFFF, 0x1A1A1A), layer: (0xF0F0F0, 0x262626),
+        border: (0xDDDDDD, 0x333333), ink: (0x0D0D0D, 0xFCFCFC), muted: (0x5D5D5D, 0xA8A8A8), rail: (0xF5F5F5, 0x0A0A0A),
+        good: (0x266897, 0x92BEDC), warning: (0x965619, 0xF1B879), danger: (0xB33B4A, 0xFF92A1),
+        accent: .codex, titleDesign: .default, numberDesign: .default, radius: 14)
+    private static let absolutely = PackStyle(
+        background: (0xFAF9F5, 0x262624), surface: (0xFFFFFF, 0x30302E), layer: (0xF0EEE6, 0x3A3936),
+        border: (0xDEDCD1, 0x4A4944), ink: (0x141413, 0xFAF9F5), muted: (0x5E5D59, 0xC2C0B6), rail: (0xF5F4ED, 0x1F1E1D),
+        good: (0x586D45, 0xB1C89E), warning: (0x8A521C, 0xEDB977), danger: (0xA03F42, 0xF59896),
+        accent: .terracotta, titleDesign: .serif, numberDesign: .rounded, radius: 15)
+    private static let broadsheet = PackStyle(
+        background: (0xF4EEE1, 0x1A1714), surface: (0xFBF7EE, 0x24201B), layer: (0xEAE2D0, 0x302A23),
+        border: (0xCFC4AE, 0x463E33), ink: (0x1F1A14, 0xF2EADB), muted: (0x5C5246, 0xB8AC98), rail: (0xEDE6D6, 0x14120F),
+        good: (0x2D5A7B, 0x8DB6D6), warning: (0x8C5A12, 0xE3B26A), danger: (0x9B2335, 0xF0948A),
+        accent: .vermilion, titleDesign: .serif, numberDesign: .serif, radius: 4)
+    private static let neon = PackStyle(
+        background: (0xF6F3FF, 0x0B0920), surface: (0xFFFFFF, 0x161230), layer: (0xECE6FB, 0x221C45),
+        border: (0xD3C9F0, 0x3A3170), ink: (0x1A1433, 0xF4F1FF), muted: (0x5A5378, 0xB4ACD6), rail: (0xEFEAFD, 0x080616),
+        good: (0x1F6FA8, 0x7CC4FF), warning: (0x8F5A00, 0xFFC46B), danger: (0xB0245E, 0xFF8FB8),
+        accent: .neon, titleDesign: .rounded, numberDesign: .rounded, radius: 18)
+    private static let terminal = PackStyle(
+        background: (0xF5F3EC, 0x0D1012), surface: (0xFCFBF7, 0x14181B), layer: (0xE8E4D8, 0x1E2428),
+        border: (0xCBC5B5, 0x2E363E), ink: (0x1C2024, 0xE7E3D4), muted: (0x545C63, 0x93A0AA), rail: (0xECE9DF, 0x090B0D),
+        good: (0x2E7D32, 0x7FD99A), warning: (0x9A5B13, 0xF29C6B), danger: (0xB3261E, 0xFF8F86),
+        accent: .phosphor, titleDesign: .monospaced, numberDesign: .monospaced, radius: 6)
+    private static let minimal = PackStyle(
+        background: (0xFFFFFF, 0x000000), surface: (0xFFFFFF, 0x0E0F11), layer: (0xF2F3F5, 0x1B1C1F),
+        border: (0xD9DCE1, 0x2A2C31), ink: (0x111316, 0xF5F6F7), muted: (0x5E636B, 0x9EA3AB), rail: (0xF7F8F9, 0x08090A),
+        good: (0x266897, 0x92BEDC), warning: (0x965619, 0xF1B879), danger: (0xB33B4A, 0xFF92A1),
+        accent: .minimal, titleDesign: .rounded, numberDesign: .rounded, radius: 12)
+    static func style(for pack: ThemePack) -> PackStyle {
+        switch pack {
+        case .standard: certainly
+        case .absolutely: absolutely
+        case .broadsheet: broadsheet
+        case .neon: neon
+        case .terminal: terminal
+        case .minimal: minimal
+        }
+    }
+    @MainActor private static var current: PackStyle { style(for: AppearanceSettings.shared.pack) }
+    @MainActor static var background: Color { current.background }
+    @MainActor static var surface: Color { current.surface }
+    @MainActor static var layer: Color { current.layer }
+    @MainActor static var border: Color { current.border }
+    @MainActor static var ink: Color { current.ink }
+    @MainActor static var muted: Color { current.muted }
 
     @MainActor static func palette(for choice: AccentChoice) -> AccentPalette {
         switch choice {
-        case .automatic: AppearanceSettings.shared.pack == .standard ? .blue : .terracotta
+        case .automatic: current.accent
         case .blue: .blue
         case .terracotta: .terracotta
         case .teal: .teal
         case .violet: .violet
         case .rose: .rose
         case .amber: .amber
+        case .vermilion: .vermilion
+        case .green: .green
+        case .graphite: .graphite
         }
     }
     @MainActor private static var palette: AccentPalette { palette(for: AppearanceSettings.shared.accentChoice) }
@@ -135,14 +204,10 @@ enum Theme {
     @MainActor static var heroStart: Color { palette.heroStart }
     @MainActor static var heroEnd: Color { palette.heroEnd }
     @MainActor static var heroAccent: Color { palette.heroAccent }
-    private static let railPair = Pair(0xF4F7FB, 0x151E2A, 0xF3F1E9, 0x191918)
-    @MainActor static var rail: Color { railPair.current }
-    private static let goodPair = Pair(0x266897, 0x92BEDC, 0x586D45, 0xB1C89E)
-    @MainActor static var good: Color { goodPair.current }
-    private static let warningPair = Pair(0x965619, 0xF1B879, 0x8A521C, 0xEDB977)
-    @MainActor static var warning: Color { warningPair.current }
-    private static let dangerPair = Pair(0xB33B4A, 0xFF92A1, 0xA03F42, 0xF59896)
-    @MainActor static var danger: Color { dangerPair.current }
+    @MainActor static var rail: Color { current.rail }
+    @MainActor static var good: Color { current.good }
+    @MainActor static var warning: Color { current.warning }
+    @MainActor static var danger: Color { current.danger }
     static let onHero = Color.white
     static let notchSurface = Color.black
     static let notchAccent = Color.white
@@ -151,10 +216,14 @@ enum Theme {
         color(0xAD652D, 0xEDB07E), color(0x7860A5, 0xC2A6EB),
         color(0x93812B, 0xD6CA76), color(0xAD5466, 0xF0A3B7),
         color(0x426E7C, 0x8FBBC9), color(0x637C3C, 0xB9D886)]
-    static let spacing: CGFloat = 16, padding: CGFloat = 18, pagePadding: CGFloat = 24, radius: CGFloat = 15
-    static let title = Font.system(size: 27, weight: .bold, design: .rounded)
+    static let spacing: CGFloat = 16, padding: CGFloat = 18, pagePadding: CGFloat = 24
+    @MainActor static var radius: CGFloat { current.radius }
+    @MainActor static var numberDesign: Font.Design { current.numberDesign }
+    @MainActor static var title: Font {
+        .system(size: 27, weight: current.titleDesign == .serif ? .semibold : .bold, design: current.titleDesign)
+    }
     static let heading = Font.system(size: 15, weight: .semibold)
-    static let bigNumber = Font.system(size: 28, weight: .semibold, design: .rounded).monospacedDigit()
+    @MainActor static var bigNumber: Font { .system(size: 28, weight: .semibold, design: current.numberDesign).monospacedDigit() }
     static let label = Font.system(size: 12)
     static let small = Font.system(size: 11)
     static let mono = Font.system(size: 11, design: .monospaced)
@@ -391,7 +460,7 @@ struct MetricRibbon: View {
                         .background(Theme.selection, in: RoundedRectangle(cornerRadius: 8))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(item.label).font(Theme.small).foregroundStyle(Theme.muted)
-                        Text(item.value).font(.system(size: 18, weight: .semibold, design: .rounded)).monospacedDigit()
+                        Text(item.value).font(.system(size: 18, weight: .semibold, design: Theme.numberDesign)).monospacedDigit()
                             .foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).help(item.help.isEmpty ? item.value : item.help)

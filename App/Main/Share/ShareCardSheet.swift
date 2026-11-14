@@ -64,7 +64,7 @@ struct ShareCardSheet: View {
                 choices(ShareCardSize.allCases, selection: $options.size) { $0.title }
             }
             labeled(String(localized: "强调色")) {
-                HStack(spacing: 8) {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(28), spacing: 6), count: 7), alignment: .leading, spacing: 6) {
                     ForEach(ShareAccent.allCases, id: \.self) { accent in swatch(accent) }
                 }
             }

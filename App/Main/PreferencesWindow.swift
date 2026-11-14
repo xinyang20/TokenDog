@@ -69,11 +69,16 @@ struct PreferencesWindow: View {
                 Card {
                     @Bindable var appearance = AppearanceSettings.shared
                     VStack(alignment: .leading, spacing: 12) {
-                        Picker("主题包", selection: $appearance.pack) {
-                            ForEach(ThemePack.allCases, id: \.self) { Text($0.title).tag($0) }
-                        }.pickerStyle(.segmented)
-                        HStack(spacing: 8) {
-                            Text("主题色")
+                        Text("主题包")
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                            ForEach(ThemePack.allCases, id: \.self) { pack in
+                                ThemePackTile(pack: pack, accent: appearance.accentChoice == .automatic ? Theme.style(for: pack).accent
+                                                : Theme.palette(for: appearance.accentChoice),
+                                              selected: appearance.pack == pack) { appearance.pack = pack }
+                            }
+                        }
+                        Text("主题色")
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 6)], alignment: .leading, spacing: 6) {
                             ForEach(AccentChoice.allCases, id: \.self) { choice in
                                 let selected = appearance.accentChoice == choice
                                 Button { appearance.accentChoice = choice } label: {
@@ -83,9 +88,9 @@ struct PreferencesWindow: View {
                                             .overlay {
                                                 if selected { Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.surface) }
                                             }
-                                        Text(choice.label).font(Theme.small)
+                                        Text(choice.label).font(Theme.small).lineLimit(1).minimumScaleFactor(0.8)
                                     }
-                                    .padding(.vertical, 4).frame(minWidth: 44)
+                                    .padding(.vertical, 4).frame(maxWidth: .infinity)
                                     .background(selected ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: 7))
                                     .contentShape(Rectangle())
                                 }.buttonStyle(.plain).accessibilityLabel(choice.label)
@@ -218,5 +223,46 @@ struct PreferencesWindow: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.spacing) { content() }.padding(Theme.pagePadding).frame(maxWidth: .infinity, alignment: .leading)
         }.background(Theme.background)
+    }
+}
+
+private struct ThemePackTile: View {
+    let pack: ThemePack
+    let accent: Theme.AccentPalette
+    let selected: Bool
+    let action: () -> Void
+    var body: some View {
+        let style = Theme.style(for: pack)
+        let corner = min(style.radius, 12) / 3
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 0) {
+                    style.rail.frame(width: 20)
+                    Rectangle().fill(style.border).frame(width: 1)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Capsule().fill(style.ink).frame(width: 48, height: 5)
+                        Capsule().fill(style.muted).frame(width: 30, height: 4)
+                        HStack(spacing: 5) {
+                            RoundedRectangle(cornerRadius: corner)
+                                .fill(LinearGradient(colors: [accent.heroStart, accent.heroEnd], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                .overlay(alignment: .bottomLeading) { Capsule().fill(accent.heroAccent).frame(width: 16, height: 3).padding(4) }
+                            RoundedRectangle(cornerRadius: corner).fill(style.surface)
+                                .overlay { RoundedRectangle(cornerRadius: corner).strokeBorder(style.border, lineWidth: 1) }
+                                .overlay(alignment: .bottomLeading) { Capsule().fill(accent.accent).frame(width: 16, height: 3).padding(4) }
+                        }.frame(height: 22)
+                    }.padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(height: 64).background(style.background)
+                .clipShape(RoundedRectangle(cornerRadius: 7))
+                .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(style.border, lineWidth: 1) }
+                Text(pack.title).font(.system(size: 13, weight: selected ? .semibold : .regular, design: style.titleDesign))
+                    .foregroundStyle(selected ? Theme.accent : Theme.ink).lineLimit(1).padding(.leading, 2)
+            }
+            .padding(6)
+            .background(selected ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: 10))
+            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(selected ? Theme.accent : .clear, lineWidth: 1.5) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel(pack.title).accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

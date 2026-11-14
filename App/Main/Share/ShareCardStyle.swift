@@ -24,7 +24,7 @@ enum ShareCardSize: String, CaseIterable, Codable, Sendable {
 }
 
 enum ShareAccent: String, CaseIterable, Codable, Sendable {
-    case style, blue, terracotta, teal, violet, rose, amber
+    case style, blue, terracotta, teal, violet, rose, amber, vermilion, green, graphite
     var title: String {
         switch self {
         case .style: String(localized: "风格默认")
@@ -34,17 +34,23 @@ enum ShareAccent: String, CaseIterable, Codable, Sendable {
         case .violet: String(localized: "紫罗兰")
         case .rose: String(localized: "玫瑰")
         case .amber: String(localized: "琥珀")
+        case .vermilion: String(localized: "朱红")
+        case .green: String(localized: "森绿")
+        case .graphite: String(localized: "石墨")
         }
     }
     var hues: (light: UInt32, dark: UInt32)? {
         switch self {
         case .style: nil
         case .blue: (0x2458C6, 0x94B7FF)
-        case .terracotta: (0x98432D, 0xF5AA8F)
+        case .terracotta: (0xA4492B, 0xEC9473)
         case .teal: (0x096662, 0x78D6CB)
         case .violet: (0x6541A8, 0xC8AEFF)
         case .rose: (0x99375C, 0xF3A4BD)
         case .amber: (0x80540B, 0xEBC378)
+        case .vermilion: (0xA8321C, 0xF4917A)
+        case .green: (0x2F6B2A, 0x8FD18A)
+        case .graphite: (0x3A3D42, 0xD5D8DD)
         }
     }
 }

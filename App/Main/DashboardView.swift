@@ -203,7 +203,7 @@ struct UsageSummaryBanner: View {
                     Label("总 Token", systemImage: "waveform.path.ecg").font(Theme.label.weight(.semibold)).foregroundStyle(Theme.heroAccent)
                     Button { showsExactTokens.toggle() } label: {
                         Text(showsExactTokens && data.totals.known > 0 ? data.totals.tokens.formatted(.number.locale(AppLanguage.locale)) : data.totals.tokenText)
-                            .font(.system(size: 43, weight: .bold, design: .rounded))
+                            .font(.system(size: 43, weight: .bold, design: Theme.numberDesign))
                             .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5).foregroundStyle(Theme.onHero)
                     }.buttonStyle(.plain).help(showsExactTokens ? String(localized: "切回自动单位") : String(localized: "查看完整 Token 数"))
                 }
@@ -256,7 +256,7 @@ struct UsageSummaryBanner: View {
     private func fact(_ title: String, _ value: String, detail: String, help: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title).font(Theme.small).foregroundStyle(Theme.onHero.opacity(0.83))
-            Text(value).font(.system(size: 21, weight: .semibold, design: .rounded)).monospacedDigit().lineLimit(1)
+            Text(value).font(.system(size: 21, weight: .semibold, design: Theme.numberDesign)).monospacedDigit().lineLimit(1)
                 .minimumScaleFactor(0.65).foregroundStyle(Theme.onHero).help(help ?? value)
             Text(detail).font(Theme.small).foregroundStyle(Theme.onHero.opacity(0.78)).lineLimit(1).help(detail)
         }.frame(maxWidth: .infinity, alignment: .leading)

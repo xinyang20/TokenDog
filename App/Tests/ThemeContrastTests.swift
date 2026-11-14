@@ -9,7 +9,7 @@ import XCTest
             var body: some View {
                 HStack(spacing: 0) {
                     Theme.background
-                    ForEach([0xFFFFFF, 0xFAF9F5, 0x141413, 0x111720], id: \.self) { rgb in
+                    ForEach([0xFFFFFF, 0xFAF9F5, 0x262624, 0x111111, 0xF4EEE1, 0x0B0920, 0x0D1012, 0x000000], id: \.self) { rgb in
                         Color(.sRGB, red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255)
                     }
                 }
@@ -19,13 +19,14 @@ import XCTest
         let pack = appearance.pack, mode = appearance.mode
         defer { appearance.pack = pack; appearance.mode = mode }
         let host = NSHostingView(rootView: Sample())
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 100, height: 100),
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 180, height: 100),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = host
         window.orderBack(nil)
         defer { window.orderOut(nil); window.contentView = nil }
         for (theme, style, swatch) in [(ThemePack.standard, DisplayAppearance.light, 1),
-                                          (.absolutely, .light, 2), (.absolutely, .dark, 3), (.standard, .dark, 4)] {
+                                          (.absolutely, .light, 2), (.absolutely, .dark, 3), (.standard, .dark, 4),
+                                          (.broadsheet, .light, 5), (.neon, .dark, 6), (.terminal, .dark, 7), (.minimal, .dark, 8)] {
             appearance.pack = theme
             appearance.mode = style
             try await Task.sleep(for: .milliseconds(150))
@@ -34,7 +35,7 @@ import XCTest
             host.cacheDisplay(in: host.bounds, to: bitmap)
             // Compare with a known sRGB swatch in the same backing bitmap and display profile.
             func pixel(_ index: Int) throws -> NSColor {
-                try XCTUnwrap(bitmap.colorAt(x: (2 * index + 1) * bitmap.pixelsWide / 10,
+                try XCTUnwrap(bitmap.colorAt(x: (2 * index + 1) * bitmap.pixelsWide / 18,
                     y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB))
             }
             let actual = try pixel(0), expected = try pixel(swatch)
