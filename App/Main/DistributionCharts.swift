@@ -83,6 +83,10 @@ enum DonutHit {
     }
 }
 
+private extension View {
+    func withoutInheritedAnimation() -> some View { transaction { $0.animation = nil } }
+}
+
 struct DistributionCard: View {
     let title: String
     let groups: [LedgerGroup]
@@ -161,6 +165,7 @@ struct DistributionCard: View {
                     .opacity(hovered == nil || hovered?.id == slice.id ? 1 : 0.45)
             }
             .chartLegend(.hidden)
+            .withoutInheritedAnimation()
             .frame(width: 150, height: 150)
             .overlay {
                 if let lead {
@@ -325,7 +330,7 @@ struct CompositionCard: View {
         HStack(spacing: 18) {
             Chart(parts, id: \.0) { part in
                 SectorMark(angle: .value("Token", part.1), innerRadius: .ratio(0.6), angularInset: 1).foregroundStyle(part.2).cornerRadius(2)
-            }.chartLegend(.hidden).frame(width: 100, height: 100)
+            }.chartLegend(.hidden).withoutInheritedAnimation().frame(width: 100, height: 100)
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(parts, id: \.0) { part in
                     HStack {

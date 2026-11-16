@@ -157,6 +157,42 @@ import XCTest
         XCTAssertEqual(compositionHeights.count, 1, "切换构成样式不应改变卡片高度：\(compositionHeights)")
     }
 
+    func testDonutSurvivesLosingSlicesWhileAnimationIsRunning() async throws {
+        let key = "dashboard.chart.model"
+        let saved = DemoMode.defaults.string(forKey: key)
+        defer { DemoMode.defaults.set(saved, forKey: key) }
+        DemoMode.defaults.set(DistributionChart.donut.rawValue, forKey: key)
+        func group(_ name: String, _ tokens: Int) -> LedgerGroup {
+            var totals = LedgerTotals()
+            totals.tokens = tokens
+            return LedgerGroup(displayName: name, key: name, totals: totals, sessionCount: 1, lastActive: nil,
+                               mainModel: nil, sources: [], unpricedReasons: [:])
+        }
+        struct Harness: View {
+            @ObservedObject var box: Box<[LedgerGroup]>
+            var body: some View {
+                DistributionCard(title: "模型分布", groups: box.value, dimension: .model,
+                                 total: box.value.reduce(0) { $0 + $1.totals.tokens }) { _ in }
+                    .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
+        }
+        let month = [group("alpha", 600), group("bravo", 300), group("charlie", 100)]
+        let box = Box(month)
+        let window = show(Harness(box: box), size: CGSize(width: 560, height: 300))
+        defer { window.orderOut(nil); window.contentView = nil }
+        try await Task.sleep(for: .milliseconds(300))
+        for _ in 0..<3 {
+            withAnimation(.linear(duration: 1)) { box.objectWillChange.send() }
+            try await Task.sleep(for: .milliseconds(80))
+            box.value = Array(month.prefix(1))
+            try await Task.sleep(for: .milliseconds(250))
+            box.value = month
+            try await Task.sleep(for: .milliseconds(1100))
+        }
+        try save(XCTUnwrap(window.contentView), "distribution-donut-after-animation")
+        XCTAssertEqual(box.value.count, 3, "时段切换的动画期间少了几块，环形图仍应正常显示")
+    }
+
     func testTreemapCoversAreaProportionallyAndDonutHitsSlices() {
         let values = [50.0, 25, 15, 10]
         let bounds = CGRect(x: 0, y: 0, width: 400, height: 200)
