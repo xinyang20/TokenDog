@@ -210,7 +210,6 @@ enum Theme {
     @MainActor static var danger: Color { current.danger }
     static let onHero = Color.white
     static let notchSurface = Color.black
-    static let notchAccent = Color.white
     static let colors: [Color] = [
         color(0x316E99, 0x80C0EC), color(0x007D5C, 0x64D4AF),
         color(0xAD652D, 0xEDB07E), color(0x7860A5, 0xC2A6EB),
@@ -505,16 +504,17 @@ extension View {
 
 struct ProviderTile: View {
     let key: String
+    var size: CGFloat = 32
     var body: some View {
         switch key {
-        case "factory": SourceBrandMark(source: .droid, size: 32)
-        case "codex": SourceBrandMark(source: .codex, size: 32)
-        case "cursor": SourceBrandMark(source: .cursor, size: 32)
-        case "claude": SourceBrandMark(source: .claude, size: 32)
-        case "go": SourceBrandMark(source: .openCode, size: 32)
-        case "devin": SourceBrandMark(source: .devinDesktop, size: 32)
-        case "deepSeek": SourceBrandMark(source: nil, wordmark: "DS", size: 32)
-        default: SourceBrandMark(source: nil, wordmark: "GLM", size: 32)
+        case "factory": SourceBrandMark(source: .droid, size: size)
+        case "codex": SourceBrandMark(source: .codex, size: size)
+        case "cursor": SourceBrandMark(source: .cursor, size: size)
+        case "claude": SourceBrandMark(source: .claude, size: size)
+        case "go": SourceBrandMark(source: .openCode, size: size)
+        case "devin": SourceBrandMark(source: .devinDesktop, size: size)
+        case "deepSeek": SourceBrandMark(source: .dsh, wordmark: "DS", size: size)
+        default: SourceBrandMark(source: .zcode, wordmark: "GLM", size: size)
         }
     }
 }

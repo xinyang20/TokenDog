@@ -127,7 +127,22 @@ struct CursorPreference: Codable {
         didSet {
             DemoMode.defaults.set(islandEnabled, forKey: "islandEnabled")
             updateActivityObservation()
+            reloadMenuTotals()
         }
+    }
+    @Published private var savedIslandConfiguration: IslandConfiguration
+    var islandConfiguration: IslandConfiguration {
+        get { savedIslandConfiguration }
+        set {
+            guard newValue != savedIslandConfiguration else { return }
+            savedIslandConfiguration = newValue
+            newValue.save(to: DemoMode.defaults)
+            updateActivityObservation()
+            reloadMenuTotals()
+        }
+    }
+    private var surfaceMetrics: [MenuMetricChoice] {
+        (menuBarEnabled ? menuConfiguration.metrics : []) + (islandEnabled ? islandConfiguration.metrics : [])
     }
     let query: ViewQueries
     let scans = ScanCoordinator()
@@ -148,6 +163,7 @@ struct CursorPreference: Codable {
         menuBarEnabled = defaults.bool(forKey: "menuBarEnabled")
         savedMenuConfiguration = .load(from: defaults)
         islandEnabled = defaults.bool(forKey: "islandEnabled")
+        savedIslandConfiguration = .load(from: defaults) { QuotaCenter.shared.firstTrackedPercentID(at: .now) }
         updateActivityObservation()
         cursorUserDirectory = defaults.string(forKey: "cursorUserDirectory").map { URL(fileURLWithPath: $0) }
         if let data = defaults.data(forKey: "cursorPreference") { cursorPreference = try? JSONDecoder().decode(CursorPreference.self, from: data) }
@@ -170,7 +186,7 @@ struct CursorPreference: Codable {
 
     private func updateActivityObservation() {
         var rateSources = Set<SourceKind>()
-        for metric in menuBarEnabled ? menuConfiguration.metrics : [] {
+        for metric in surfaceMetrics {
             guard case let .speed(source) = metric else { continue }
             if let source { rateSources.insert(source) }
             else { rateSources.formUnion(SourceKind.allCases) }
@@ -179,8 +195,7 @@ struct CursorPreference: Codable {
     }
 
     private func reloadMenuTotals() {
-        let metrics = menuBarEnabled ? menuConfiguration.metrics : []
-        menuTotals.reload(service: queryService, metrics: metrics, revision: revision)
+        menuTotals.reload(service: queryService, metrics: surfaceMetrics, revision: revision)
         scans.harnessMonitor.reloadCursorOutput(from: queryService)
     }
 

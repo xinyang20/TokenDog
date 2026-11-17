@@ -80,10 +80,7 @@ private struct MenuFavoriteQuotaRow: View {
     @State private var hovering = false
     @FocusState private var detailFocused: Bool
 
-    private var color: Color {
-        guard let percent = line.usedPercent else { return Theme.muted }
-        return percent < 70 ? Theme.good : percent < 90 ? Theme.warning : Theme.danger
-    }
+    private var color: Color { line.levelColor }
 
     private var compactValue: String {
         line.usedPercent.map(QuotaCenter.percentText) ?? line.value

@@ -32,18 +32,6 @@ struct IslandDisplaySelection {
   }
 }
 
-enum IslandMetric: String, CaseIterable {
-  case today, cost, speed, quota
-    var title: String {
-        switch self {
-        case .today: String(localized: "今日 token")
-        case .cost: String(localized: "API 估值")
-        case .speed: String(localized: "最近速度")
-        case .quota: String(localized: "订阅额度")
-        }
-    }
-}
-
 struct IslandWings: Equatable {
   var left: CGFloat
   var right: CGFloat
@@ -59,32 +47,55 @@ struct IslandLayout: Equatable {
 
   let leftWing: CGFloat
   let rightWing: CGFloat
+  let compactLeft: CGFloat
+  let compactRight: CGFloat
   static let shoulder: CGFloat = 12
+  static let bleed: CGFloat = 24
+  static let maxBody: CGFloat = 400
 
   init(screen: CGRect, topInset: CGFloat, left: CGRect?, right: CGRect?, expanded: Bool,
-       preferredWing: CGFloat = 56, preferredRightWing: CGFloat? = nil, bodyHeight: CGFloat = 275, shape: IslandShape = .automatic, menuInset: CGFloat = 0) {
+       preferredWing: CGFloat = 56, preferredRightWing: CGFloat? = nil, bodyHeight: CGFloat = 300, shape: IslandShape = .automatic, menuInset: CGFloat = 0) {
     let notch = topInset > 0 && left != nil && right != nil
-    pill = shape == .pill || (shape == .automatic && !notch)
-    let topMargin = pill ? max(topInset, menuInset) + 6 : 0
+    let capsule = shape == .pill || (shape == .automatic && !notch)
+    pill = capsule
+    let topMargin = capsule ? max(topInset, menuInset) + 6 : 0
     let leftEdge = left?.maxX ?? screen.midX
     let rightEdge = right?.minX ?? screen.midX
-    let center = notch && !pill ? (leftEdge + rightEdge) / 2 : screen.midX
-    gap = notch && !pill ? max(0, rightEdge - leftEdge) + 4 : 0
-    barHeight = pill ? 32 : max(26, topInset)
-    let leading = min(175, max(46, preferredWing))
-    let trailing = min(175, max(46, preferredRightWing ?? preferredWing))
+    let center = notch && !capsule ? (leftEdge + rightEdge) / 2 : screen.midX
+    gap = notch && !capsule ? max(0, rightEdge - leftEdge) + 4 : 0
+    barHeight = capsule ? 32 : max(26, topInset)
+    func wing(_ preferred: CGFloat) -> CGFloat { capsule && preferred <= 0 ? 0 : min(175, max(46, preferred)) }
+    let leading = wing(preferredWing)
+    let trailing = wing(preferredRightWing ?? preferredWing)
     compactWidth = min(screen.width, gap + leading + trailing)
     let width = min(screen.width, max(450, compactWidth))
-    let height = min(max(0, screen.height - topMargin), barHeight + 385)
-    frame = CGRect(
-      x: min(max(screen.minX, center - width / 2), screen.maxX - width),
-      y: screen.maxY - topMargin - height, width: width, height: height)
+    let height = min(max(0, screen.height - topMargin), barHeight + Self.maxBody)
+    let side = Self.bleed
+    let top = min(topMargin, side)
+    let x = min(max(screen.minX, center - width / 2), screen.maxX - width)
+    frame = CGRect(x: x - side, y: screen.maxY - topMargin - height - side, width: width + 2 * side, height: height + side + top)
     let visibleWidth = expanded ? width : compactWidth
     let visibleHeight = expanded ? min(height, barHeight + bodyHeight) : min(height, barHeight)
-    let origin = expanded ? 0 : min(max(0, center - frame.minX - leading - gap / 2), width - visibleWidth)
-    visibleRect = CGRect(x: origin, y: height - visibleHeight, width: visibleWidth, height: visibleHeight)
-    leftWing = max(0, min(visibleWidth - gap, center - frame.minX - origin - gap / 2))
+    let origin = expanded ? 0 : min(max(0, center - x - leading - gap / 2), width - visibleWidth)
+    visibleRect = CGRect(x: side + origin, y: side + height - visibleHeight, width: visibleWidth, height: visibleHeight)
+    leftWing = max(0, min(visibleWidth - gap, center - x - origin - gap / 2))
     rightWing = max(0, visibleWidth - leftWing - gap)
+    compactLeft = min(leading, leftWing)
+    compactRight = min(trailing, rightWing)
+  }
+}
+
+struct IslandSwipe {
+  private var travel: CGFloat = 0
+  private var fired = false
+
+  mutating func turn(deltaX: CGFloat, deltaY: CGFloat, began: Bool, phased: Bool, momentum: Bool, precise: Bool) -> Int? {
+    if began || !phased { travel = 0; fired = false }
+    guard !momentum, !fired, abs(deltaX) > abs(deltaY) else { return nil }
+    travel += deltaX
+    guard abs(travel) >= (precise ? 30 : 1) else { return nil }
+    fired = true
+    return travel < 0 ? 1 : -1
   }
 }
 
@@ -92,7 +103,10 @@ struct IslandLayout: Equatable {
 struct IslandContour: Shape {
   var pill = false
   func path(in rect: CGRect) -> Path {
-    if pill { return RoundedRectangle(cornerRadius: min(rect.height / 2, 22), style: .continuous).path(in: rect) }
+    if pill {
+      let radius = min(rect.height / 2, 22)
+      return RoundedRectangle(cornerRadius: radius, style: rect.height > 2 * radius ? .continuous : .circular).path(in: rect)
+    }
     let r = min(10, rect.height / 3)
     var path = Path()
     path.move(to: CGPoint(x: rect.minX, y: rect.minY))
@@ -157,28 +171,39 @@ private final class IslandPanel: NSPanel {
 @MainActor final class IslandController: ObservableObject {
   @Published private(set) var expanded = false
   @Published private(set) var layout: IslandLayout?
-  private var preferredWings = IslandWings(left: 56, right: 56)
+  private(set) var wings = IslandWings(left: 56, right: 56)
+  private var bodyHeight: CGFloat = 300
   private var panel: IslandPanel?
   private var hitView: IslandHitView?
-  private var onExpand: (() -> Void)?
   private var onOpen: (() -> Void)?
+  private var onSettings: (() -> Void)?
   private weak var harnessMonitor: HarnessMonitor?
   private var observers: [(NotificationCenter, NSObjectProtocol)] = []
   private var monitors: [Any] = []
   private var screen: NSScreen?
-  private var focusTimer: Timer?
+  private var hover: Timer?
+  private var held = false
+  private var darkPanel: Bool?
+  private var swipe = IslandSwipe()
+  var onSwipe: ((Int) -> Void)?
   private var displayShape = IslandShape.automatic
 
   func setShape(_ shape: IslandShape) { displayShape = shape; updateGeometry() }
   private let pointerLocation: () -> NSPoint
+  private let expandDelay: TimeInterval
+  private let collapseDelay: TimeInterval
 
-  init(pointerLocation: @escaping () -> NSPoint = { NSEvent.mouseLocation }) {
+  init(pointerLocation: @escaping () -> NSPoint = { NSEvent.mouseLocation },
+       expandDelay: TimeInterval = 0.15, collapseDelay: TimeInterval = 0.25) {
     self.pointerLocation = pointerLocation
+    self.expandDelay = expandDelay
+    self.collapseDelay = collapseDelay
   }
 
-  func configure(enabled: Bool, store: DesktopStore, quotas: QuotaCenter = .shared, onOpen: @escaping () -> Void) {
+  func configure(enabled: Bool, store: DesktopStore, quotas: QuotaCenter = .shared, onOpen: @escaping () -> Void,
+                 onSettings: @escaping () -> Void = {}) {
     self.onOpen = onOpen
-    onExpand = { [weak store, weak quotas] in if let quotas { store?.refreshOpenedSurface(quotas: quotas) } }
+    self.onSettings = onSettings
     harnessMonitor = enabled ? store.scans.harnessMonitor : nil
     guard enabled else {
       if panel != nil { disable() }
@@ -251,11 +276,31 @@ private final class IslandPanel: NSPanel {
     {
       monitors.append(local)
     }
+    if let scroll = NSEvent.addLocalMonitorForEvents(
+      matching: .scrollWheel,
+      handler: { [weak self] event in
+        MainActor.assumeIsolated { self?.scrolled(event) }
+        return event
+      })
+    {
+      monitors.append(scroll)
+    }
+    // Keyboard focus can move between windows of the same foreground application.
+    if let click = NSEvent.addGlobalMonitorForEvents(
+      matching: .leftMouseUp,
+      handler: { [weak self] _ in
+        MainActor.assumeIsolated { if NSScreen.screens.count > 1 { self?.updateScreen() } }
+      })
+    {
+      monitors.append(click)
+    }
   }
 
   private func disable() {
-    focusTimer?.invalidate()
-    focusTimer = nil
+    hover?.invalidate()
+    hover = nil
+    held = false
+    darkPanel = nil
     for (center, token) in observers { center.removeObserver(token) }
     observers.removeAll()
     for token in monitors { NSEvent.removeMonitor(token) }
@@ -267,22 +312,13 @@ private final class IslandPanel: NSPanel {
     screen = nil
     expanded = false
     onOpen = nil
+    onSettings = nil
+    onSwipe = nil
   }
 
   private func updateScreen() {
     guard let panel else { return }
     let screens = NSScreen.screens
-    if screens.count > 1, focusTimer == nil {
-      // Keyboard focus can move between windows of the same foreground application.
-      let timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-        MainActor.assumeIsolated { self?.updateScreen() }
-      }
-      timer.tolerance = 0.2
-      focusTimer = timer
-    } else if screens.count < 2 {
-      focusTimer?.invalidate()
-      focusTimer = nil
-    }
     let bounds = screens.map { screen in
       let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
       return id.map { CGDisplayBounds($0.uint32Value) } ?? .zero
@@ -300,12 +336,12 @@ private final class IslandPanel: NSPanel {
     guard let index = IslandDisplaySelection.index(screens: bounds, separateSpaces: NSScreen.screensHaveSeparateSpaces,
         frontWindow: normalWindows.first { $0.pid == front }?.rect, fallback: fallback) else { panel.orderOut(nil); return }
     let chosen = screens[index]
-    if screen != chosen { expanded = false }
+    if screen != chosen { collapse() }
     screen = chosen
     let foremost = normalWindows.first { $0.rect.intersects(bounds[index]) }
     if foremost?.rect == bounds[index] || (foremost?.pid == front && NSApp.currentSystemPresentationOptions.contains(.fullScreen) && foremost?.rect.contains(CGPoint(x: bounds[index].midX, y: bounds[index].minY)) == true) {
       panel.orderOut(nil)
-      expanded = false
+      collapse()
       return
     }
     updateGeometry()
@@ -313,14 +349,34 @@ private final class IslandPanel: NSPanel {
     pointerChanged()
   }
 
+  private func scrolled(_ event: NSEvent) {
+    guard expanded, event.window === panel else { return }
+    let momentum = !event.momentumPhase.isEmpty
+    if let step = swipe.turn(deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY, began: event.phase == .began,
+                             phased: !event.phase.isEmpty || momentum, momentum: momentum,
+                             precise: event.hasPreciseScrollingDeltas) {
+      onSwipe?(step)
+    }
+  }
+
+  private func collapse() {
+    hover?.invalidate()
+    hover = nil
+    expanded = false
+  }
+
   private func updateGeometry() {
     guard let screen, let panel, let hitView else { return }
     let layout = IslandLayout(
       screen: screen.frame, topInset: screen.safeAreaInsets.top, left: screen.auxiliaryTopLeftArea,
-      right: screen.auxiliaryTopRightArea, expanded: expanded, preferredWing: preferredWings.left,
-      preferredRightWing: preferredWings.right, shape: displayShape,
+      right: screen.auxiliaryTopRightArea, expanded: expanded, preferredWing: wings.left,
+      preferredRightWing: wings.right, bodyHeight: bodyHeight, shape: displayShape,
       menuInset: max(0, screen.frame.maxY - screen.visibleFrame.maxY))
     if self.layout != layout { self.layout = layout }
+    if darkPanel != !layout.pill {
+      darkPanel = !layout.pill
+      panel.appearance = layout.pill ? nil : NSAppearance(named: .darkAqua)
+    }
     if panel.frame != layout.frame { panel.setFrame(layout.frame, display: true) }
     hitView.activeRect = layout.visibleRect
   }
@@ -329,22 +385,64 @@ private final class IslandPanel: NSPanel {
 
   func pointerChanged(at location: NSPoint) {
     guard let panel, let hitView, panel.isVisible else { return }
-    let local = panel.convertPoint(fromScreen: location)
-    let inside = hitView.interactive(local)
-    if expanded != inside {
-      expanded = inside
-      if inside { harnessMonitor?.refreshProcesses(); onExpand?() }
-      updateGeometry()
+    let inside = hitView.interactive(panel.convertPoint(fromScreen: location))
+    if panel.ignoresMouseEvents == inside { panel.ignoresMouseEvents = !inside }
+    if !inside { held = false }
+    let wanted = inside && !held
+    guard wanted != expanded else {
+      hover?.invalidate()
+      hover = nil
+      return
     }
-    let passthrough = !hitView.interactive(local)
+    let delay = wanted ? expandDelay : collapseDelay
+    guard delay > 0 else { setExpanded(wanted, at: location); return }
+    guard hover == nil else { return }
+    let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated { self?.settle() }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    hover = timer
+  }
+
+  private func settle() {
+    hover = nil
+    guard let panel, let hitView, panel.isVisible else { return }
+    let location = pointerLocation()
+    let inside = hitView.interactive(panel.convertPoint(fromScreen: location))
+    if !inside { held = false }
+    setExpanded(inside && !held, at: location)
+  }
+
+  private func setExpanded(_ value: Bool, at location: NSPoint) {
+    guard let panel, let hitView, expanded != value else { return }
+    expanded = value
+    if value { harnessMonitor?.refreshProcesses() }
+    updateGeometry()
+    let passthrough = !hitView.interactive(panel.convertPoint(fromScreen: location))
     if panel.ignoresMouseEvents != passthrough { panel.ignoresMouseEvents = passthrough }
   }
 
   func fitWings(_ widths: IslandWings) {
-    guard widths != preferredWings else { return }
-    preferredWings = widths
+    guard widths != wings else { return }
+    wings = widths
     updateGeometry()
   }
 
-  func openMain() { onOpen?() }
+  func fitBody(_ height: CGFloat) {
+    let fitted = min(IslandLayout.maxBody, height.rounded(.up))
+    guard fitted > 0, fitted != bodyHeight else { return }
+    bodyHeight = fitted
+    updateGeometry()
+    pointerChanged()
+  }
+
+  private func dismiss() {
+    hover?.invalidate()
+    hover = nil
+    held = true
+    setExpanded(false, at: pointerLocation())
+  }
+
+  func openMain() { dismiss(); onOpen?() }
+  func openSettings() { dismiss(); onSettings?() }
 }

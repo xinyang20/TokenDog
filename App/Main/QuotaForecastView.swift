@@ -14,10 +14,11 @@ private func number(_ value: Double) -> String {
 }
 
 extension QuotaForecast {
-    @MainActor var color: Color {
-        if case .pace(let pace) = self, let end = pace.average.exhaustion, end < pace.reset { return Theme.warning }
-        return Theme.muted
+    var exhaustsEarly: Bool {
+        if case .pace(let pace) = self, let end = pace.average.exhaustion, end < pace.reset { return true }
+        return false
     }
+    @MainActor var color: Color { exhaustsEarly ? Theme.warning : Theme.muted }
 
     fileprivate static func summary(_ projection: Projection, reset: Date, now: Date) -> String {
         if let end = projection.exhaustion, end < reset {
@@ -41,6 +42,12 @@ extension QuotaForecast {
         case .unavailable(.unused): String(localized: "尚无消耗")
         case .unavailable(.exhausted): String(localized: "已用完")
         }
+    }
+
+    func brief(now: Date) -> String {
+        guard case .pace(let pace) = self, let end = pace.average.exhaustion, end < pace.reset else { return summary(now: now) }
+        if end <= now { return String(localized: "已用完") }
+        return String(localized: "约 \(QuotaClock.remaining(until: end, now: now))后用完")
     }
 }
 struct ForecastBar: View {

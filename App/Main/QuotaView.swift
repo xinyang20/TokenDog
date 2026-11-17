@@ -198,16 +198,20 @@ extension QuotaCenter {
     }
 }
 
+extension QuotaDisplayLine {
+    @MainActor var levelColor: Color {
+        guard let percentage = usedPercent else { return Theme.muted }
+        return percentage < 70 ? Theme.good : percentage < 90 ? Theme.warning : Theme.danger
+    }
+}
+
 struct MeterLine: View {
     let item: QuotaDisplayLine
     var now: Date = .now
     var showsObservation = false
     var center: QuotaCenter = .shared
     var retained = false
-    private var level: Color {
-        guard let percentage = item.usedPercent else { return Theme.muted }
-        return percentage < 70 ? Theme.good : percentage < 90 ? Theme.warning : Theme.danger
-    }
+    private var level: Color { item.levelColor }
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack { Text(QuotaLabel.display(item.label)); Spacer(); Text(item.value).monospacedDigit().fontWeight(.semibold) }.font(Theme.label)

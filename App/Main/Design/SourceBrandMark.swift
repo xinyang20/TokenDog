@@ -24,13 +24,19 @@ struct SourceBrandMark: View {
         case .dsh: "com.deepseek.dsh"
         case .claude: ""
         }
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) ?? Self.applicationOnDisk(bundle) else {
             Self.missing.insert(source)
             return nil
         }
         let icon = NSWorkspace.shared.icon(forFile: url.path)
         Self.images[source] = icon
         return icon
+    }
+
+    private static func applicationOnDisk(_ bundle: String) -> URL? {
+        let folders = [URL(fileURLWithPath: "/Applications"), FileManager.default.homeDirectoryForCurrentUser.appending(path: "Applications")]
+        return folders.lazy.flatMap { (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? [] }
+            .first { $0.pathExtension == "app" && Bundle(url: $0)?.bundleIdentifier == bundle }
     }
 
     var body: some View {

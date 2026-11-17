@@ -151,3 +151,10 @@ extension QuotaCenter {
         }
     }
 }
+
+extension QuotaCenter {
+    func firstTrackedPercentID(at now: Date) -> MenuQuotaID? {
+        let available = menuQuotaOptions(at: now).filter { $0.percentText != nil }.map(\.id)
+        return trackedMenuQuotas?.first(where: available.contains) ?? available.first
+    }
+}

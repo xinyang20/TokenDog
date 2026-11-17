@@ -57,9 +57,10 @@ extension XCTestCase {
             store.menuConfiguration = originalMenu
         }
         store.menuConfiguration = .init(icon: .paw, stacked: true, first: .tokens(.today, .dsh), second: .dollars(.week, .cursor))
-        let previousRightMetric = DemoMode.defaults.object(forKey: "islandRightMetric")
-        DemoMode.defaults.set(IslandMetric.speed.rawValue, forKey: "islandRightMetric")
-        defer { DemoMode.defaults.set(previousRightMetric, forKey: "islandRightMetric") }
+        let previousIsland = store.islandConfiguration, islandWasEnabled = store.islandEnabled
+        store.islandEnabled = true
+        store.islandConfiguration = .init(left: .tokens(.today, nil), right: .speed(nil))
+        defer { store.islandConfiguration = previousIsland; store.islandEnabled = islandWasEnabled }
 
         let quotas = QuotaCenter(demoState: .ready)
         let appearance = AppearanceSettings.shared
@@ -86,7 +87,7 @@ extension XCTestCase {
                 try await capture(PreferencesWindow(store: store, section: .display), name: mode + "-menu-settings", size: nil, dark: dark)
                 try await capture(StatusPanel(store: store, quotas: quotas), name: mode + "-menu", size: nil, dark: dark)
                 var pointer = NSPoint.zero
-                let island = IslandController(pointerLocation: { pointer })
+                let island = IslandController(pointerLocation: { pointer }, expandDelay: 0, collapseDelay: 0)
                 store.scans.harnessMonitor.configure(watching: true, sources: [.dsh], demo: true)
                 XCTAssertEqual(store.scans.live.compactValue, "48 tok/s")
                 let previousWindows = Set(NSApp.windows.map(ObjectIdentifier.init))
@@ -98,10 +99,11 @@ extension XCTestCase {
                 })
                 let content = try XCTUnwrap(panel.contentView)
                 panel.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-                pointer = NSPoint(x: panel.frame.midX, y: panel.frame.maxY - 6)
+                let surface = try XCTUnwrap(island.layout).surface
+                pointer = NSPoint(x: surface.midX, y: surface.maxY - 6)
                 island.pointerChanged()
                 XCTAssertTrue(island.expanded)
-                try await Task.sleep(for: .milliseconds(260))
+                try await Task.sleep(for: .milliseconds(700))
                 XCTAssertTrue(island.expanded)
                 try attach(content, name: mode + "-pill")
             }

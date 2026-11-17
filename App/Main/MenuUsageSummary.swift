@@ -61,3 +61,11 @@ struct MenuUsageSummary {
         trend = window.bins.map { Bin(date: $0.start, tokens: byDate[$0.start]) }
     }
 }
+
+extension MenuUsageSummary {
+    static func load(_ window: MenuUsageWindow, from service: TokenDogService) async throws -> Self {
+        let usage = try await service.periodUsage(.init(interval: window.interval), bucket: window.bucket.ledger,
+                                                  timeZone: window.calendar.timeZone)
+        return Self(window: window, usage: usage)
+    }
+}

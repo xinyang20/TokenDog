@@ -115,19 +115,21 @@ struct MenuLabel: View {
     private func label(at date: Date, options: [MenuQuotaOption]) -> some View {
         let config = store.menuConfiguration
         let metrics = config.metrics
-        let readings = metrics.map { reading($0, options: options, at: date) }
+        let readings = metrics.map { store.metricReading($0, options: options, at: date, paired: metrics.count > 1) }
         let labels = MenuStatusReading.labels(for: metrics, readings: readings)
         let description = MenuStatusReading.fullDescription(for: readings)
         let icon = MenuStatusArtwork.image(icon: config.icon, readings: labels, stacked: config.stacked)
         return Image(nsImage: icon).accessibilityLabel(description).help(description)
     }
+}
 
-    private func reading(_ metric: MenuMetricChoice, options: [MenuQuotaOption], at now: Date) -> MenuStatusReading {
+extension DesktopStore {
+    func metricReading(_ metric: MenuMetricChoice, options: [MenuQuotaOption], at now: Date, paired: Bool) -> MenuStatusReading {
         let source = metric.tool?.label ?? String(localized: "全部工具")
         switch metric {
         case let .tokens(period, tool), let .dollars(period, tool):
             let key = MenuStatusTotals.Key(period, source: tool, now: now, calendar: .current)
-            let totals = key.flatMap { store.menuTotals.values[$0] }
+            let totals = key.flatMap { menuTotals.values[$0] }
             let isDollars: Bool
             if case .dollars = metric { isDollars = true } else { isDollars = false }
             let text: String
@@ -136,11 +138,11 @@ struct MenuLabel: View {
             } else {
                 text = totals?.tokenText ?? "—"
             }
-            let periodLabel = period == .week ? String(localized: "7日 ") : (store.menuConfiguration.metrics.count > 1 ? String(localized: "今 ") : "")
+            let periodLabel = period == .week ? String(localized: "7日 ") : (paired ? String(localized: "今 ") : "")
             let full = source + " " + period.title + (isDollars ? String(localized: " API 等价值 ") : String(localized: " Token 用量 ")) + text
             return .init(short: text == "—" ? text : periodLabel + text, description: full, scope: source)
         case .speed(let tool):
-            let rates = store.scans.harnessMonitor.menuRates
+            let rates = scans.harnessMonitor.menuRates
             let active = tool.map { rates[$0] } ?? rates.values.max { $0.date < $1.date }
             let value = ShortFormat.speed(active?.value)
             return .init(short: value, description: String(localized: "\(source) 当前输出速度 \(value)"), scope: source)

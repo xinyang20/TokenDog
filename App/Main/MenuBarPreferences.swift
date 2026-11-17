@@ -79,3 +79,39 @@ struct MenuBarConfiguration: Codable, Equatable {
         }
     }
 }
+
+struct IslandConfiguration: Codable, Equatable {
+    var left: MenuMetricChoice? = .tokens(.today, nil)
+    var right: MenuMetricChoice? = .dollars(.today, nil)
+
+    var metrics: [MenuMetricChoice] { [left, right].compactMap { $0 } }
+
+    private static let key = "island.configuration.v1"
+    private static let legacyKeys = ["islandLeftMetric", "islandRightMetric"]
+
+    static func load(from defaults: UserDefaults, quota: () -> MenuQuotaID? = { nil }) -> Self {
+        if let data = defaults.data(forKey: key),
+           let stored = try? JSONDecoder().decode(Self.self, from: data) {
+            return stored
+        }
+        let fallback = Self()
+        func legacy(_ name: String, _ standard: MenuMetricChoice?) -> MenuMetricChoice? {
+            switch defaults.string(forKey: name) {
+            case "today": .tokens(.today, nil)
+            case "cost": .dollars(.today, nil)
+            case "speed": .speed(nil)
+            case "quota": quota().map(MenuMetricChoice.percent) ?? .tokens(.today, nil)
+            default: standard
+            }
+        }
+        let migrated = Self(left: legacy(legacyKeys[0], fallback.left), right: legacy(legacyKeys[1], fallback.right))
+        if legacyKeys.contains(where: { defaults.object(forKey: $0) != nil }) { migrated.save(to: defaults) }
+        return migrated
+    }
+
+    func save(to defaults: UserDefaults) {
+        if let data = try? JSONEncoder().encode(self) {
+            defaults.set(data, forKey: Self.key)
+        }
+    }
+}

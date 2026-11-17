@@ -5,8 +5,6 @@ import TokenDogCore
 struct PreferencesWindow: View {
     @ObservedObject var store: DesktopStore
     @ObservedObject private var quotas = QuotaCenter.shared
-    @AppStorage("islandLeftMetric", store: DemoMode.defaults) private var leftMetric = IslandMetric.today
-    @AppStorage("islandRightMetric", store: DemoMode.defaults) private var rightMetric = IslandMetric.cost
     @AppStorage("islandShape", store: DemoMode.defaults) private var islandShape = IslandShape.automatic
     @AppStorage("selectorGlassMode", store: DemoMode.defaults) private var glassMode = SelectorGlassMode.system
     @AppStorage("selectorTransparency", store: DemoMode.defaults) private var glassTransparency = 0.65
@@ -130,8 +128,11 @@ struct PreferencesWindow: View {
                         Toggle("显示灵动岛", isOn: $store.islandEnabled)
                         if store.islandEnabled {
                             ThemedPicker("形状", selection: $islandShape, values: IslandShape.allCases) { $0.title }
-                            ThemedPicker("左侧", selection: $leftMetric, values: IslandMetric.allCases) { $0.title }
-                            ThemedPicker("右侧", selection: $rightMetric, values: IslandMetric.allCases) { $0.title }
+                            let options = quotas.menuQuotaOptions(at: .now)
+                            HStack(alignment: .top, spacing: 20) {
+                                MenuMetricSlot(title: String(localized: "左侧"), choice: $store.islandConfiguration.left, options: options)
+                                MenuMetricSlot(title: String(localized: "右侧"), choice: $store.islandConfiguration.right, options: options)
+                            }
                         }
                     }
                 }
@@ -191,7 +192,7 @@ struct PreferencesWindow: View {
                 Card { LanguagePreference() }
                 Card {
                     VStack(alignment: .leading, spacing: 4) {
-                        Toggle("打开主窗口、菜单栏面板或灵动岛时刷新", isOn: $store.refreshOnOpen)
+                        Toggle("打开主窗口或菜单栏面板时刷新", isOn: $store.refreshOnOpen)
                         Text("按平台分别计时：Devin 和 Cursor 超过 5 分钟，其他平台超过 1 分钟时刷新。").font(Theme.small).foregroundStyle(Theme.muted)
                     }
                 }

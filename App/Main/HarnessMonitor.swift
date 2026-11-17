@@ -10,6 +10,7 @@ final class HarnessMonitor: ObservableObject {
         let detail: String
         let compactValue: String
         var measuredRate: Double? = nil
+        var active = false
         static let idle = Self(headline: String(localized: "暂无活动"), detail: String(localized: "等待已启用工具的活动"), compactValue: String(localized: "待机"))
     }
     @Published private(set) var display = Display.idle
@@ -49,7 +50,7 @@ final class HarnessMonitor: ObservableObject {
             menuRates = demo && watching && menuRateSources.contains(.dsh) ? [.dsh: .init(value: 48, date: .now)] : [:]
             running = []
             display = demo && watching
-                ? Display(headline: String(localized: "DeepSeek Harness · 活动中"), detail: String(localized: "最近请求 48 tok/s · 演示"), compactValue: "48 tok/s", measuredRate: 48)
+                ? Display(headline: String(localized: "DeepSeek Harness · 活动中"), detail: String(localized: "最近请求 48 tok/s · 演示"), compactValue: "48 tok/s", measuredRate: 48, active: true)
                 : .idle
             return
         }
@@ -141,17 +142,17 @@ final class HarnessMonitor: ObservableObject {
         }
         if let current = recent.max(by: { $0.observedAt < $1.observedAt }) {
             if current.phase == .running {
-                return Display(headline: String(localized: "\(current.source.label) · 任务进行中"), detail: String(localized: "等待本轮输出计量"), compactValue: String(localized: "运行中"))
+                return Display(headline: String(localized: "\(current.source.label) · 任务进行中"), detail: String(localized: "等待本轮输出计量"), compactValue: String(localized: "运行中"), active: true)
             }
             let speed = current.speed.map { ShortFormat.speed($0) }
             if let throughput = current.recentThroughput {
                 let pace = ShortFormat.speed(throughput)
                 return Display(headline: String(localized: "\(current.source.label) · 刚更新用量"), detail: String(localized: "近期输出吞吐 \(pace)"),
-                               compactValue: pace, measuredRate: throughput)
+                               compactValue: pace, measuredRate: throughput, active: true)
             }
             return Display(headline: String(localized: "\(current.source.label) · 刚更新用量"),
                            detail: speed.map { String(localized: "最近请求 \($0)") } ?? String(localized: "来源尚未报告请求速度"),
-                           compactValue: speed ?? String(localized: "有活动"), measuredRate: current.speed)
+                           compactValue: speed ?? String(localized: "有活动"), measuredRate: current.speed, active: true)
         }
         if let openTurn = samples.filter({ $0.phase == .running && running.contains($0.source) && $0.observedAt <= now })
             .max(by: { $0.observedAt < $1.observedAt }) {

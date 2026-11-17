@@ -96,6 +96,11 @@ enum QuotaClock {
         guard reset > now else { return String(localized: "\(stamp) 已重置，等待新数据") }
         return String(localized: "\(remaining(until: reset, now: now))后重置 · \(stamp)")
     }
+
+    static func resetCountdown(_ reset: Date, now: Date, calendar: Calendar = .current) -> String {
+        guard reset > now else { return resetDescription(reset, now: now, calendar: calendar) }
+        return String(localized: "\(remaining(until: reset, now: now))后重置")
+    }
 }
 
 struct AdaptiveCardGrid: Layout {

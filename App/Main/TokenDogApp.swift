@@ -23,6 +23,7 @@ struct TokenDogApp: App {
     @AppStorage("islandShape", store: DemoMode.defaults) private var islandShape = IslandShape.automatic
     @StateObject private var store = DesktopStore()
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 #if DEBUG
     @Environment(\.self) private var testSceneEnvironment
 #endif
@@ -51,11 +52,13 @@ struct TokenDogApp: App {
             }
             .onChange(of: islandShape, initial: true) { store.island.setShape(islandShape) }
             .onChange(of: store.islandEnabled, initial: true) {
-                store.island.configure(enabled: store.islandEnabled, store: store) {
-                    store.page = .dashboard
+                store.island.configure(enabled: store.islandEnabled, store: store, onOpen: {
                     openWindow(id: "dashboard")
                     NSApp.activate(ignoringOtherApps: true)
-                }
+                }, onSettings: {
+                    openSettings()
+                    NSApp.activate(ignoringOtherApps: true)
+                })
             }
         MenuBarExtra(isInserted: menuBarInsertion) { StatusPanel(store: store).environment(\.locale, AppLanguage.locale) } label: { MenuLabel(store: store) }
             .menuBarExtraStyle(.window)

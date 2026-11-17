@@ -27,12 +27,15 @@ struct MenuBarSettings: View {
                 }
                 Divider()
                 HStack(alignment: .top, spacing: 20) {
-                    slot(String(localized: "第一项"), choice: $store.menuConfiguration.first, options: options)
-                    slot(String(localized: "第二项"), choice: $store.menuConfiguration.second, options: options)
+                    MenuMetricSlot(title: String(localized: "第一项"), choice: $store.menuConfiguration.first, options: options)
+                    MenuMetricSlot(title: String(localized: "第二项"), choice: $store.menuConfiguration.second, options: options)
                 }
                 Divider()
                 HStack {
-                    Text("展开页关注的额度").font(Theme.label.weight(.semibold))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("关注的额度").font(Theme.label.weight(.semibold))
+                        Text("菜单栏面板和灵动岛共用").font(Theme.small).foregroundStyle(Theme.muted)
+                    }
                     Spacer()
                     Toggle("自动选择", isOn: Binding(get: { quotas.trackedMenuQuotas == nil }, set: {
                         quotas.setTrackedMenuQuotas($0 ? nil : [])
@@ -65,11 +68,17 @@ struct MenuBarSettings: View {
         .toggleStyle(.checkbox).tint(Theme.accent)
         .disabled(selected.count >= 3 && !selected.contains(id))
     }
+}
 
-    private func slot(_ title: String, choice: Binding<MenuMetricChoice?>, options: [MenuQuotaOption]) -> some View {
+struct MenuMetricSlot: View {
+    let title: String
+    @Binding var choice: MenuMetricChoice?
+    let options: [MenuQuotaOption]
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(Theme.label.weight(.semibold)).foregroundStyle(Theme.ink)
-            MenuMetricSettings(choice: choice, options: options)
+            MenuMetricSettings(choice: $choice, options: options)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
