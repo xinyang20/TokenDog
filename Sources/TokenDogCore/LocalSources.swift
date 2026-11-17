@@ -111,12 +111,12 @@ public actor TokenDogService {
                     let base = try Self.stamp(file, source: source.kind)
                     guard source.kind == .droid else { return base }
                     let log = try DroidFiles.transcript(file, source: source).map { try Self.stamp($0, source: .droid) }
-                    return try ["droid-v2", base, indexReceipt(), log ?? ""].joined(separator: "|")
+                    return try ["droid-v3", base, indexReceipt(), log ?? ""].joined(separator: "|")
                 }
                 let before = try stamp()
                 // A file may be selected directly and later under a containing directory.
                 // Usage stays deduplicated, but each selected scope needs its own quota observations.
-                let receipt = before.hasPrefix("quota-v4:")
+                let receipt = before.hasPrefix("quota-v5:")
                     ? before + "|" + source.url.resolvingSymlinksInPath().standardizedFileURL.path : before
                 let previousStamp = try ledger.stamp(for: key)
                 let reapplyDatabase = source.kind == .openCode && file.pathExtension == "db" && legacyOpenCodeChanged
@@ -220,7 +220,7 @@ public actor TokenDogService {
             let config = file.deletingLastPathComponent().appending(path:"config.toml")
             result += try FileManager.default.fileExists(atPath:config.path) ? ":" + part(config) : ":no-config"
         }
-        if source == .codex && SourceLocator.codexStateVersion(file) == nil { return "quota-v4:" + result }
+        if source == .codex && SourceLocator.codexStateVersion(file) == nil { return "quota-v5:" + result }
         // A new prefix makes the next scan read the file again with the current reader.
         if [.dsh, .devinCLI].contains(source) { return "analytics-v2:" + result }
         if [.openCode, .zcode].contains(source) { return "analytics-v1:" + result }

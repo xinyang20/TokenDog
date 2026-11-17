@@ -13,7 +13,7 @@ enum LedgerVocabulary {
         "missing_cache_write": "缺缓存写入计数", "invalid_cache": "缓存计数无效",
         "inconsistent_total": "分项之和与来源总数不符", "missing_context_tier": "汇总记录缺少单次上下文档位",
         "missing_write_rate": "缺适用的缓存写入单价或时长", "missing_read_rate": "缺缓存读取单价",
-        "unpriced_fast_mode": "快速模式单价未收录"
+        "unpriced_fast_mode": "快速模式单价未收录", "unknown_service_tier": "未识别的服务档位"
     ]
     static let channels = [
         "glm_cn_coding": "GLM 国内 Coding Plan", "glm_cn_start": "GLM 国内 Start Plan",
@@ -27,7 +27,14 @@ enum LedgerVocabulary {
         "public_modelsdev": "公开价目 · models.dev", "public_openrouter": "公开价目 · OpenRouter",
         "official_cache_5m": "官方价目 · 缓存写入按默认 5 分钟估算",
         "official_cache_30m": "官方价目 · 缓存写入按默认 30 分钟估算",
-        "official_base_context": "官方价目 · 汇总记录按基础上下文档估算"
+        "official_base_context": "官方价目 · 汇总记录按基础上下文档估算",
+        "official_fast_2x": "官方价目 · 快速模式按标准价 2 倍推算",
+        "official_cache_5m_fast_2x": "官方价目 · 缓存写入按默认 5 分钟估算 · 快速模式按标准价 2 倍推算",
+        "official_cache_30m_fast_2x": "官方价目 · 缓存写入按默认 30 分钟估算 · 快速模式按标准价 2 倍推算",
+        "manual_fast_2x": "自定义 · 快速模式按标准价 2 倍推算",
+        "public_litellm_fast_2x": "公开价目 · LiteLLM · 快速模式按标准价 2 倍推算",
+        "public_modelsdev_fast_2x": "公开价目 · models.dev · 快速模式按标准价 2 倍推算",
+        "public_openrouter_fast_2x": "公开价目 · OpenRouter · 快速模式按标准价 2 倍推算"
     ]
     static let reasonCodes = invert(reasons), channelCodes = invert(channels), tierCodes = invert(tiers)
     static func invert(_ mapping: [String: String]) -> [String: String] {

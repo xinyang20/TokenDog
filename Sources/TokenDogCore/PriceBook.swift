@@ -8,8 +8,14 @@ public enum CacheWriteDefault: Int, Codable, CaseIterable, Sendable {
 
     public static func notes(in money: [MoneyBucket]) -> [String] {
         let tiers = Set(money.map { LedgerVocabulary.tierCodes[$0.tier] ?? $0.tier })
-        return allCases.filter { tiers.contains($0.tierCode) }.map(\.label)
+        return allCases.filter { tiers.contains($0.tierCode) || tiers.contains($0.tierCode + SpeedDefault.suffix) }.map(\.label)
     }
+}
+
+/// A Fast request whose tariff publishes no Fast rate is estimated at twice the standard rate.
+public enum SpeedDefault {
+    static let suffix = "_fast_2x"
+    public static var label: String { String(localized: "快速模式按标准价 2 倍推算", bundle: .module) }
 }
 
 /// Estimates that rest on a default tariff tier because the source did not record the tier it used.
@@ -18,8 +24,10 @@ public enum TariffDefault {
     public static var baseContextLabel: String { String(localized: "汇总记录按基础上下文档估算", bundle: .module) }
 
     public static func notes(in money: [MoneyBucket]) -> [String] {
-        let base = money.contains { (LedgerVocabulary.tierCodes[$0.tier] ?? $0.tier) == baseContextTier }
-        return CacheWriteDefault.notes(in: money) + (base ? [baseContextLabel] : [])
+        let codes = money.map { LedgerVocabulary.tierCodes[$0.tier] ?? $0.tier }
+        let base = codes.contains(baseContextTier)
+        let speed = codes.contains { $0.hasSuffix(SpeedDefault.suffix) }
+        return CacheWriteDefault.notes(in: money) + (base ? [baseContextLabel] : []) + (speed ? [SpeedDefault.label] : [])
     }
 
     public static func applies(to tier: String) -> Bool {
@@ -30,13 +38,16 @@ public enum TariffDefault {
 public struct MoneyEstimate: Equatable, Sendable {
     public var tier: String { LedgerVocabulary.tierLabel(tierCode) }
     var tierCode: String {
-        if sourceURL.scheme == "tokendog" { return "manual" }
-        switch PriceFeed.allCases.first(where: { $0.url == sourceURL }) {
-        case .liteLLM: return "public_litellm"
-        case .modelsDev: return "public_modelsdev"
-        case .openRouter: return "public_openrouter"
-        case nil: return usesBaseContext ? TariffDefault.baseContextTier : cacheWriteDefault?.tierCode ?? "official"
+        let code: String
+        if sourceURL.scheme == "tokendog" { code = "manual" } else {
+            switch PriceFeed.allCases.first(where: { $0.url == sourceURL }) {
+            case .liteLLM: code = "public_litellm"
+            case .modelsDev: code = "public_modelsdev"
+            case .openRouter: code = "public_openrouter"
+            case nil: code = usesBaseContext ? TariffDefault.baseContextTier : cacheWriteDefault?.tierCode ?? "official"
+            }
         }
+        return speedDefault ? code + SpeedDefault.suffix : code
     }
     public let amount: Decimal
     public let currency: String
@@ -49,6 +60,8 @@ public struct MoneyEstimate: Equatable, Sendable {
     public let isCarriedForward: Bool
     public let cacheWriteDefault: CacheWriteDefault?
     public let usesBaseContext: Bool
+    /// The rates are twice the standard tariff because no Fast rate is published for it.
+    public var speedDefault = false
 }
 
 struct PriceRow: Codable, Equatable, Sendable {
@@ -62,9 +75,14 @@ struct PriceRow: Codable, Equatable, Sendable {
     let write: Decimal?
     let rule: String?
     var defaultWriteDuration: CacheWriteDefault?
+    /// Published Fast and Ultrafast rates as multiples of every standard rate of the row.
+    var fast: Decimal?
+    var ultrafast: Decimal?
+    /// The tariff publishes no Fast rate above its long-context threshold.
+    var fastShortContext: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case models, currency, source, since, input, output, read, write, rule
+        case models, currency, source, since, input, output, read, write, rule, fast, ultrafast, fastShortContext
         // Retain the key used by bundled and persisted catalogs.
         case defaultWriteDuration = "droidWriteDefault"
     }
@@ -94,7 +112,7 @@ public enum PriceBook {
         return URL.applicationSupportDirectory.appending(path: "TokenDog/price-updates.json")
     }()
     static let updates = PriceUpdates(official: prices, url: historyURL)
-    static let rulesVersion = "2026.11.r5.2"
+    static let rulesVersion = "2026.11.r5.3"
     public static var catalogVersion: String { rulesVersion + "/" + updates.version }
     public static var catalogModels: [String] { updates.models }
     public static func rates(model: String, asOf time: Date = .now, provider: String? = nil, source recordedSource: SourceKind? = nil) -> MoneyEstimate? {
@@ -145,6 +163,8 @@ public enum PriceBook {
                 candidates.append(String(name[..<slot.lowerBound]))
             }
             if let known = candidates.first(where: { !$0.contains("/") && catalog.official[$0] != nil }) { model = known }
+            else if let known = candidates.compactMap({ $0.hasSuffix("-fast") ? String($0.dropLast("-fast".count)) : nil })
+                .first(where: { !$0.contains("/") && catalog.official[$0] != nil }) { model = known + "-fast" }
         }
         guard model != "codex-auto-review" else { return (nil, "unreported_review_model") }
         let route = event.provider?.lowercased() ?? (event.source == .devinDesktop ? "devin" : nil)
@@ -162,41 +182,73 @@ public enum PriceBook {
         if ["cursor auto","auto","adaptive","summarizer","compactor","grok-bot-default","grok-bot-automation","grok-bot-cua"].contains(base) {
             return (nil, "unresolved_route")
         }
+        // Codex records the service tier a request ran at, Claude Code its speed.
+        var speed: SpeedRequest?
+        switch event.source {
+        case .codex:
+            switch event.serviceMode {
+            case nil: break
+            case "fast": speed = SpeedRequest(tier: .fast, inferable: false)
+            case "ultrafast": speed = SpeedRequest(tier: .ultrafast, inferable: false)
+            default: return (nil, "unknown_service_tier")
+            }
+        case .claude where event.serviceMode?.split(separator: "+").contains("fast") == true:
+            speed = SpeedRequest(tier: .fast, inferable: true)
+        default: break
+        }
         // Devin appends the reasoning effort to the model it ran. Effort changes how many tokens
         // a request uses, not what a token costs, so the bare model's tariff applies when the
         // full name has none of its own. The ledger keeps the full name.
-        let names = [base] + (allowed == "devin" ? [withoutEffort(base)].compactMap { $0 } : [])
+        func names(_ name: String) -> [String] { [name] + (allowed == "devin" ? [withoutEffort(name)].compactMap { $0 } : []) }
         let preferred = event.displayCurrency ?? "USD"
-        var firstReason: String?
-        func tryRows(_ rows: [PriceRow], _ name: String) -> (estimate: MoneyEstimate?, reason: String)? {
-            guard !rows.isEmpty else { return nil }
-            let result = valuation(event, model: name, provider: route, using: rows, referenceRate: referenceRate)
-            if result.estimate != nil { return result }
-            if firstReason == nil { firstReason = result.reason }
-            switch result.reason {
-            case "missing_write_rate", "missing_read_rate", "missing_rate": return nil
-            default: return result
-            }
-        }
-        for name in names {
-            for key in [allowed.map { $0 + "/" + name }, name].compactMap({ $0 }) {
-                guard let official = catalog.official[key] else { continue }
-                for currency in [preferred, preferred == "USD" ? "CNY" : "USD"] {
-                    if let result = tryRows(official.filter { $0.currency == currency }, name) { return result }
+        func search(_ names: [String], speed: SpeedRequest?) -> (estimate: MoneyEstimate?, reason: String, matched: Bool) {
+            var firstReason: String?
+            func tryRows(_ rows: [PriceRow], _ name: String) -> (estimate: MoneyEstimate?, reason: String, matched: Bool)? {
+                guard !rows.isEmpty else { return nil }
+                let result = valuation(event, model: name, provider: route, using: rows, referenceRate: referenceRate, speed: speed)
+                if result.estimate != nil { return (result.estimate, result.reason, true) }
+                if firstReason == nil { firstReason = result.reason }
+                switch result.reason {
+                case "missing_write_rate", "missing_read_rate", "missing_rate": return nil
+                default: return (result.estimate, result.reason, true)
                 }
             }
-        }
-        let provider = ["cursor","devin","opencode-go"].contains(route ?? "") ? allowed : route
-        let extra = names.map { (name: $0, rows: catalog.candidates(model: $0, provider: provider)) }
-        for (name, rows) in extra {
-            if let result = tryRows(rows.filter(\.isManual), name) { return result }
-        }
-        for feed in PriceFeed.allCases {
-            for (name, rows) in extra {
-                if let result = tryRows(rows.filter { $0.source == feed.url }, name) { return result }
+            for name in names {
+                for key in [allowed.map { $0 + "/" + name }, name].compactMap({ $0 }) {
+                    guard let official = catalog.official[key] else { continue }
+                    for currency in [preferred, preferred == "USD" ? "CNY" : "USD"] {
+                        if let result = tryRows(official.filter { $0.currency == currency }, name) { return result }
+                    }
+                }
             }
+            let provider = ["cursor","devin","opencode-go"].contains(route ?? "") ? allowed : route
+            let extra = names.map { (name: $0, rows: catalog.candidates(model: $0, provider: provider)) }
+            for (name, rows) in extra {
+                if let result = tryRows(rows.filter(\.isManual), name) { return result }
+            }
+            for feed in PriceFeed.allCases {
+                for (name, rows) in extra {
+                    if let result = tryRows(rows.filter { $0.source == feed.url }, name) { return result }
+                }
+            }
+            return (nil, firstReason ?? valuation(event, model: names[0], provider: route, using: []).reason, firstReason != nil)
         }
-        return (nil, firstReason ?? valuation(event, model: base, provider: route, using: []).reason)
+        let direct = search(names(base), speed: speed)
+        // Factory and Devin name a Fast variant by appending "-fast". Without a tariff of its
+        // own, the variant uses the standard model's Fast rate, or twice its standard rate.
+        if direct.estimate == nil, !direct.matched, [.droid, .devinCLI, .devinDesktop].contains(event.source),
+           base.hasSuffix("-fast"), base.count > "-fast".count {
+            let standard = search(names(String(base.dropLast("-fast".count))), speed: SpeedRequest(tier: .fast, inferable: true))
+            if standard.matched { return (standard.estimate, standard.reason) }
+        }
+        return (direct.estimate, direct.reason)
+    }
+
+    struct SpeedRequest {
+        enum Tier { case fast, ultrafast }
+        let tier: Tier
+        /// Whether twice the standard rate stands in for a Fast rate the tariff does not publish.
+        let inferable: Bool
     }
 
     static func withoutEffort(_ model: String) -> String? {
@@ -232,7 +284,8 @@ public enum PriceBook {
         return valuation(event, model: canonicalModel(model), provider: event.provider, using: rows).estimate
     }
 
-    private static func valuation(_ event: UsageEvent, model: String, provider: String?, using rows: [PriceRow], referenceRate: Bool = false) -> (estimate: MoneyEstimate?, reason: String) {
+    private static func valuation(_ event: UsageEvent, model: String, provider: String?, using rows: [PriceRow], referenceRate: Bool = false,
+                                  speed: SpeedRequest? = nil) -> (estimate: MoneyEstimate?, reason: String) {
         guard let time = event.timestamp else { return (nil, "missing_time") }
         guard let row = rate(for: model, provider: provider, at: time, rows: rows) else {
             switch model {
@@ -278,10 +331,9 @@ public enum PriceBook {
         var outputFactor = Decimal(1)
         var usesBaseContext = false
         let claudeTariff = event.source == .claude && row.rule == "claude-cache"
-        if claudeTariff, let mode = event.serviceMode {
-            if mode.contains("fast") { return (nil, "unpriced_fast_mode") }
-            // US-only inference applies the same multiplier to every token category.
-            if mode.contains("us") { inputFactor = Decimal(string: "1.1")!; outputFactor = inputFactor }
+        // US-only inference applies the same multiplier to every token category.
+        if claudeTariff, event.serviceMode?.split(separator: "+").contains("us") == true {
+            inputFactor = Decimal(string: "1.1")!; outputFactor = inputFactor
         }
         switch row.rule {
         // A Cursor usage record can sum several inference calls. When their *total*
@@ -315,6 +367,22 @@ public enum PriceBook {
             }
         default: break
         }
+        // A published Fast or Ultrafast rate is a multiple of the standard rate of the same
+        // context tier, so it stacks with the long-context premium.
+        var speedDefault = false
+        if let speed {
+            let published = speed.tier == .fast ? row.fast : row.ultrafast
+            let factor: Decimal
+            if let published {
+                if row.fastShortContext == true, prompt > 272_000 { return (nil, "unpriced_fast_mode") }
+                factor = published
+            } else if speed.inferable, speed.tier == .fast {
+                factor = 2
+                speedDefault = true
+            } else { return (nil, "unpriced_fast_mode") }
+            inputFactor *= factor
+            outputFactor *= factor
+        }
         // Only Claude Code reports how long a cache write lives. Every other record with cache
         // creation, and a Claude Code record without that split, uses the tariff's default
         // lifetime, which is its lowest creation price.
@@ -333,7 +401,7 @@ public enum PriceBook {
                              inputPerMillion: inputRate * inputFactor, outputPerMillion: outputRate * outputFactor,
                              cacheReadPerMillion: readRate.map { $0 * inputFactor }, cacheWritePerMillion: writeRate.map { $0 * inputFactor },
                              isCarriedForward: row.since > time, cacheWriteDefault: write > 0 ? defaultTTL : nil,
-                             usesBaseContext: usesBaseContext), "")
+                             usesBaseContext: usesBaseContext, speedDefault: speedDefault), "")
     }
 }
 

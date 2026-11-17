@@ -37,6 +37,6 @@ TokenDog 是个人开源项目，只满足项目负责人的自用需求，不�
 - Factory Droid 本地读取所选目录内的会话累计设置、配对消息和会话索引。Factory 额度使用用户主动输入的 API Key，只向 `https://api.factory.ai` 发送普通 Bearer GET。允许的路径为 `/api/billing/limits`、`/api/app/auth/me` 和旧账期的 `/api/organization/subscription/usage?useCache=true`。禁止跨域重定向、发现其他应用的凭据、读取 WorkOS 状态及模拟网页客户端标头。
 - 以上例外均由项目负责人单独授权，不得推广到其他平台或其他接口。
 - 仅为能够独立验证的指标声明支持。将实际 token、API 等价估算、服务商账单、订阅额度分别记录。缺字段、未授权、无订阅、版本不兼容和数据陈旧应有可区分的状态。
-- 估值默认档：来源没有记录缓存写入时长时，一律按该价目的默认时长计价，即最低的缓存创建单价（Anthropic 为 5 分钟，其余取官方默认），并在价目层级注明。Devin 的模型名带推理强度后缀（`-minimal`、`-low`、`-medium`、`-high`、`-xhigh`、`-max`），估价时用去掉后缀的模型名匹配价目，账本保留原名。Cursor 的 Grok 4.7 汇总记录超过长上下文阈值时按基础档估算并注明。
+- 估值默认档：来源没有记录缓存写入时长时，一律按该价目的默认时长计价，即最低的缓存创建单价（Anthropic 为 5 分钟，其余取官方默认），并在价目层级注明。Devin 的模型名带推理强度后缀（`-minimal`、`-low`、`-medium`、`-high`、`-xhigh`、`-max`），估价时用去掉后缀的模型名匹配价目，账本保留原名。Cursor 的 Grok 4.7 汇总记录超过长上下文阈值时按基础档估算并注明。快速档：Codex 的 `priority`/`ultrafast` 档位只按 OpenAI 公开的 Fast/Ultrafast 价目估算，未公开的不估值，无档位记录的按标准价；Factory Droid、Devin 的 `-fast` 变体和 Claude Code 快速模式在没有明确 fast 价目时按标准价 2 倍推算，并在价目层级注明。
 - 来源把为零的分项省略时按 0 入账，不留成未知：Devin CLI 计量中为 null 的缓存分项、Cursor 用量缓存 JSON 省略的字段和不按 token 计量的调用、DSH 总数已被其余分项用尽时的缓存分项。Cursor CSV 的空单元格仍为未知。
 - 项目沟通及新增说明文档使用简体中文，保留技术标识原文。验证以可复核的原始计数、命令结果和验收样例为依据。

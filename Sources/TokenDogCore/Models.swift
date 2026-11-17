@@ -98,7 +98,7 @@ public struct UsageEvent: Identifiable, Codable, Equatable, Sendable {
     public internal(set) var observationEnd: Date?
     /// Claude Code reports the one-hour share of cache writes; nil means the split is unknown.
     public internal(set) var cacheWrite1h: Int?
-    /// Claude premium modes that change the tariff, such as "fast" or "us".
+    /// Premium modes that change the tariff: Claude "fast" or "us", Codex "fast" or "ultrafast".
     public internal(set) var serviceMode: String?
     public var isDroidAggregate: Bool { source == .droid }
 

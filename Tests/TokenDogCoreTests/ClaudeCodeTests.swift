@@ -81,7 +81,7 @@ struct ClaudeCodeTests {
     event.serviceMode = "us"
     #expect(PriceBook.codedValuation(event, catalog: catalog).estimate?.amount == Decimal(string: "0.040975")!)
     event.serviceMode = "fast"
-    #expect(PriceBook.codedValuation(event, catalog: catalog).reason == "unpriced_fast_mode")
+    #expect(PriceBook.codedValuation(event, catalog: catalog).estimate?.amount == Decimal(string: "0.0745")!)
     let fable = UsageEvent(id: "f", source: .claude, sessionID: "s", model: "claude-fable-5-1", provider: "third-party",
                            timestamp: time, input: 1_000_000, output: 0, cacheRead: 1_000_000, cacheWrite: 0)
     #expect(PriceBook.codedValuation(fable, catalog: catalog).estimate?.amount == Decimal(string: "10.25")!)

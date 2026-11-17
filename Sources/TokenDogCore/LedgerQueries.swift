@@ -506,7 +506,7 @@ extension UsageLedger {
             inputPerMillion: s.input, outputPerMillion: s.output, cacheReadPerMillion: s.read,
             cacheWritePerMillion: s.write,
             isCarriedForward: status == .carried, cacheWriteDefault: s.cacheWriteDefault,
-            usesBaseContext: s.baseContext == true)
+            usesBaseContext: s.baseContext == true, speedDefault: s.speedDefault == true)
         }
         result.append(
           LedgerDetail(

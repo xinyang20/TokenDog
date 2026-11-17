@@ -113,6 +113,8 @@ struct DroidObservation {
     let routed: String?
     let route: String?
     let effort: String?
+    /// Each assistant reply that names a model or could have used one, with the time it was logged.
+    let replies: [(time: Date?, model: String?)]
 
     init(file: URL, source: LocalSource, index: [String: LogFields]) throws {
         let input = try DroidMeter.read(file)
@@ -127,6 +129,7 @@ struct DroidObservation {
         var models = Set<String>()
         var unnamed = false
         var sawToolEcho = false
+        var replies: [(time: Date?, model: String?)] = []
         if let transcript = DroidFiles.transcript(file, source: source) {
             try LineStream.read(transcript) { bytes, complete in
                 guard let row = try? JSONSerialization.jsonObject(with: bytes) as? LogFields else {
@@ -140,10 +143,15 @@ struct DroidObservation {
                 }
                 if let time { end = max(end ?? time, time) }
                 if row.string("type") == "message", let message = row.field("message"), message.string("role") == "assistant" {
-                    if let name = message.string("modelId"), name != "auto" { models.insert(name) }
-                    else if row.string("id")?.hasPrefix("repl-tool-call:") == true {
+                    if let name = message.string("modelId"), name != "auto" {
+                        models.insert(name)
+                        replies.append((time, name))
+                    } else if row.string("id")?.hasPrefix("repl-tool-call:") == true {
                         sawToolEcho = true
-                    } else { unnamed = true }
+                    } else {
+                        unnamed = true
+                        replies.append((time, nil))
+                    }
                 }
             }
         }
@@ -151,16 +159,9 @@ struct DroidObservation {
         routed = settings.field("effectiveFactoryRouterModel")?.string("modelId")
         route = settings.string("providerLock")
         effort = settings.string("reasoningEffort")
-        if models.count == 1, !unnamed, let observed = models.first {
-            if let configured, configured.lowercased().hasPrefix("custom:"), !observed.lowercased().hasPrefix("custom:") {
-                // Some replies identify the API model rather than the Factory slot.
-                // Keep the custom identity only when the identifiers agree.
-                let slot = String(configured.dropFirst(7)).lowercased()
-                let underlying = slot.replacingOccurrences(of: #"-[0-9]+$"#, with: "", options: .regularExpression)
-                let name = PriceBook.canonicalModel(observed)
-                model = name == slot || name == underlying ? configured : nil
-            } else { model = observed }
-        } else { model = nil }
+        self.replies = replies
+        let configured = settings.string("model")
+        model = models.count == 1 && !unnamed ? models.first.flatMap { Self.identity($0, configured: configured) } : nil
         hasToolEchoes = sawToolEcho
         let directory = cwd ?? entry?.string("cwd")
         var resolver = ProjectResolver()
@@ -170,6 +171,29 @@ struct DroidObservation {
         metadata = SessionMetadata(source: .droid, id: id, title: entry?.string("title"),
             project: project.key, projectName: project.name, directory: directory, startedAt: start,
             updatedAt: end ?? modified, model: models.count > 1 ? "多个模型" : model)
+    }
+
+    private static func identity(_ observed: String, configured: String?) -> String? {
+        guard let configured, configured.lowercased().hasPrefix("custom:"), !observed.lowercased().hasPrefix("custom:") else { return observed }
+        // Some replies identify the API model rather than the Factory slot.
+        // Keep the custom identity only when the identifiers agree.
+        let slot = String(configured.dropFirst(7)).lowercased()
+        let underlying = slot.replacingOccurrences(of: #"-[0-9]+$"#, with: "", options: .regularExpression)
+        let name = PriceBook.canonicalModel(observed)
+        return name == slot || name == underlying ? configured : nil
+    }
+
+    /// The model of a delta in a session that switched models: the one model named by every
+    /// reply logged after the earlier reading and by this one. Droid saves the meter a few
+    /// milliseconds after the reply it counts, so a reply at the lower bound belongs to the
+    /// earlier delta. A reply without a time could belong to any delta.
+    func model(after lower: Date, through upper: Date) -> String? {
+        guard lower < upper, !replies.contains(where: { $0.time == nil }) else { return nil }
+        let inside = replies.filter { $0.time.map { $0 > lower && $0 <= upper } == true }
+        guard !inside.isEmpty, inside.allSatisfy({ $0.model != nil }) else { return nil }
+        let names = Set(inside.compactMap(\.model))
+        guard names.count == 1, let observed = names.first else { return nil }
+        return Self.identity(observed, configured: configured)
     }
 }
 
@@ -306,6 +330,27 @@ extension UsageLedger {
                         """, [.text(model), .text(id), .text(id + "/snapshot/1"), .real(observation.measuredAt.timeIntervalSince1970)])
                     changes[.droid, default: []].insert(id)
                 }
+                // Deltas booked before per-interval attribution kept no model when the session
+                // switched models. Give each one the model its own interval resolves to.
+                if observation.model == nil, observation.replies.contains(where: { $0.model != nil }) {
+                    let unattributed = try db.statement("""
+                        SELECT id,observation_start,observation_end FROM events WHERE source='droid' AND session_id=? AND model IS NULL
+                        AND observation_start IS NOT NULL AND observation_end IS NOT NULL
+                        AND (input>0 OR output>0 OR cache_read>0 OR cache_write>0 OR reasoning>0
+                             OR reported_total>0 OR factory_credits>0)
+                        """, [.text(id)])
+                    var resolved: [(String, String)] = []
+                    while try unattributed.next() {
+                        guard let row = unattributed.text(0), let start = unattributed.real(1), let end = unattributed.real(2),
+                              let model = observation.model(after: Date(timeIntervalSince1970: start), through: Date(timeIntervalSince1970: end))
+                        else { continue }
+                        resolved.append((row, model))
+                    }
+                    for (row, model) in resolved {
+                        try db.run("UPDATE events SET model=? WHERE source='droid' AND id=?", [.text(model), .text(row)])
+                    }
+                    if !resolved.isEmpty { changes[.droid, default: []].insert(id) }
+                }
                 var events: [UsageEvent] = []
                 if now != before {
                     let expanded = before.map { old in
@@ -318,8 +363,10 @@ extension UsageLedger {
                     let lower = expanded || reconciliation ? nil : old?.measuredAt ?? start
                     let bounded = lower.map { $0 <= observation.measuredAt } == true
                     func delta(_ key: String) -> Int? { now.counters[key].map { $0 - (before?.counters[key] ?? 0) } }
+                    let model = expanded || reconciliation ? nil : observation.model
+                        ?? (bounded ? lower.flatMap { observation.model(after: $0, through: observation.measuredAt) } : nil)
                     var event = UsageEvent(id: id + "/snapshot/" + String(revision), source: .droid, sessionID: id,
-                        model: expanded || reconciliation ? nil : observation.model, provider: observation.route, timestamp: bounded ? observation.measuredAt : nil,
+                        model: model, provider: observation.route, timestamp: bounded ? observation.measuredAt : nil,
                         input: delta("inputTokens"), output: delta("outputTokens"), cacheRead: delta("cacheReadTokens"),
                         cacheWrite: delta("cacheCreationTokens"), reasoning: delta("thinkingTokens"), reportedTotal: now.total.map { $0 - booked })
                     event.factoryCredits = now.credits.map { $0 - (before?.credits ?? 0) }

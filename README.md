@@ -36,11 +36,13 @@ open build/Xcode/Build/Products/Release/TokenDog.app
 - 来源没有记录缓存写入时长时，按该模型价目的默认时长计价，也就是最低的缓存创建单价：Claude 模型按 5 分钟，GPT-5.6 及之后的 GPT 模型按 30 分钟。Claude Code 记录了 5 分钟和 1 小时的拆分时，按拆分计价。价目既没有写入单价也没有默认时长的模型，有缓存写入的记录不估值。
 - Devin 的模型名带推理强度后缀，例如 `claude-fable-5-2-xhigh`。推理强度不改变每 token 单价，估价时按去掉后缀的模型匹配价目，列表仍显示原名。
 - Cursor 的一条用量记录可能合并多次调用。Grok 4.7 的记录超过长上下文阈值时按基础档估算。
+- Codex 的 Fast（日志记为 `priority`）和 Ultrafast 档位读自会话日志的 `thread_settings_applied`，在线程内持续有效，直到下一次设置改为其他档位。估值使用 OpenAI 公开的 Fast、Ultrafast 价目，并与长上下文档叠加；没有公开该档价目的模型不估值。没有档位记录的请求按标准价估算。
+- Factory Droid 和 Devin 的 Fast 变体在模型名后加 `-fast`。该变体没有自己的价目时，使用标准模型公开的 Fast 价目；标准模型也没有时，按标准价的 2 倍推算并注明。Claude Code 的快速模式同样按 2 倍推算。
 - Devin CLI、Cursor 用量缓存和 DSH 省略的缓存读写按 0 记录，Cursor 中不按 token 计量的调用记为 0 token。
 
 ## Factory Droid
 
-在「设置 → 数据来源」启用 Factory Droid，默认读取 `~/.factory/sessions`，也可以选择迁移后的目录。CLI 和桌面端共用会话 ID。同一会话的累计快照只记增量；优先使用来源总数，否则按 tokscale 的 Droid 口径合计输入、输出、缓存读、缓存写和推理五项。分项不全时保留未知。会话详情展示原始计数，统一账本的输出包含推理。Factory 点数（FSC）独立记录。首次发现的跨日累计保留在全部用量中，日期图只纳入能归到该日的观测。
+在「设置 → 数据来源」启用 Factory Droid，默认读取 `~/.factory/sessions`，也可以选择迁移后的目录。CLI 和桌面端共用会话 ID。同一会话的累计快照只记增量；优先使用来源总数，否则按 tokscale 的 Droid 口径合计输入、输出、缓存读、缓存写和推理五项。分项不全时保留未知。会话详情展示原始计数，统一账本的输出包含推理。Factory 点数（FSC）独立记录。首次发现的跨日累计保留在全部用量中，日期图只纳入能归到该日的观测。会话中途切换模型（包括切换到 `-fast` 变体）时，每段增量按其观测区间内的回复认定模型；一段增量跨越了切换时不归属任何模型。
 
 「设置 → 联网额度 → Factory Droid」支持填写个人 Factory API Key 或手动记录官方页面的读数。新制账户按服务返回的 Standard、Droid Core 池查看 5 小时、7 天和 30 天窗口；旧制账户按账期查看 Standard、Premium。Extra Usage 余额单独显示美元。窗口内可核对服务商读数和同期本地活动，只有来源明确的金额才显示。以 `custom:` 开头的模型通过自接 API 使用，其本地用量保留在账本中，并从 Factory 订阅窗口统计中排除。API 权限取决于实际账户。
 
@@ -50,7 +52,7 @@ open build/Xcode/Build/Products/Release/TokenDog.app
 
 Claude Code 默认只保留 30 天的会话转录（设置项 `cleanupPeriodDays`）。TokenDog 读到过的记录会一直保留在本机账本，原文件被删除或被压缩后也不会减少。在 TokenDog 读取之前就已删除的日期，只能从 Claude Code 自己的 `stats-cache.json` 恢复：按日、按模型的输入加输出合计按该模型累计的输入输出比例拆分，缓存读写只有按模型的累计总量，作为无日期记录计入全部用量。这些记录归在「stats-cache」会话下，没有项目和请求数，也不估算 API 等价值；已有转录的日期不会再从它导入。
 
-经第三方推理服务的记录（入口以 `-3p` 结尾，或来自 Claude Desktop 第三方推理模式的 `Claude-3p` 目录）单独归入「Claude 第三方推理服务」渠道，其余记录标为「Claude（订阅或 API 待确认）」。API 等价值按 Anthropic 官方价目估算，缓存写入按记录的 5 分钟或 1 小时时长分别计价，缺少拆分时按 5 分钟估算并标明；快速模式不估值，美国区域推理按 1.1 倍计价。
+经第三方推理服务的记录（入口以 `-3p` 结尾，或来自 Claude Desktop 第三方推理模式的 `Claude-3p` 目录）单独归入「Claude 第三方推理服务」渠道，其余记录标为「Claude（订阅或 API 待确认）」。API 等价值按 Anthropic 官方价目估算，缓存写入按记录的 5 分钟或 1 小时时长分别计价，缺少拆分时按 5 分钟估算并标明；快速模式按标准价的 2 倍推算并标明，美国区域推理按 1.1 倍计价。
 
 「额度」页的 Claude 卡片显示 5 小时、本周和按模型的周窗口，启用额外用量时另显示已用额和月上限，套餐名取自 Claude Code 的登录信息，不显示邮箱。读取时从钥匙串取 Claude Code 的访问令牌，只查询 `api.anthropic.com` 的用量接口，不读取刷新令牌，也不刷新登录。自动读取默认关闭，请先在「设置 → 联网额度」开启，第一次读取需要在「额度」点「立即刷新」并在系统对话框中允许，令牌随后保存在本机加密凭据库；令牌过期时请在 Claude Code 中重新登录。Claude Code 自己缓存的读数不到三分钟时直接使用，联网失败时显示该缓存及其读取时间。订阅窗口的同期本地用量不含第三方推理服务的记录。来源图标使用 Anthropic 标志（矢量取自 Simple Icons，CC0-1.0；商标归 Anthropic 所有）。
 

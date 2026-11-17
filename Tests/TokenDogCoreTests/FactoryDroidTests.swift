@@ -124,7 +124,7 @@ struct FactoryDroidTests {
         try legacy.db.execute("""
             UPDATE events SET model=NULL;
             UPDATE sessions SET model=NULL;
-            UPDATE scan_progress SET stamp=substr(stamp,length('droid-v2|')+1);
+            UPDATE scan_progress SET stamp=substr(stamp,length('droid-v3|')+1);
             """)
         try legacy.rebuildAllFacts()
         #expect(try await service.details(source: .droid).first?.event.model == nil)
@@ -140,6 +140,49 @@ struct FactoryDroidTests {
         #expect(try await service.refresh(source).imported == 1)
         #expect(try await service.sessions().first?.metadata.model == nil)
         #expect(try await service.details(source: .droid).first { $0.event.total == 10 }?.event.model == nil)
+    }
+
+    @Test func switchedModelsAreAttributedPerObservedIntervalAndOldDeltasAreRepaired() async throws {
+        let root = try directory()
+        defer { try? fm.removeItem(at: root) }
+        let database = root.appending(path: "ledger.sqlite")
+        let service = try TokenDogService(databaseURL: database)
+        let source = LocalSource(kind: .droid, url: root)
+        let file = root.appending(path: "sessions/test/s.settings.json")
+        let transcript = file.deletingLastPathComponent().appending(path: "s.jsonl")
+        try fm.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let stamp = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        var lines = [#"{"type":"session_start","id":"s","timestamp":"\#(stamp.format(epoch))","cwd":"/synthetic/project"}"#]
+        // Droid saves the meter a few milliseconds after the reply it counts.
+        func turn(_ models: [(String, Double)], meter: Int) async throws {
+            for (model, offset) in models {
+                lines.append(#"{"type":"message","timestamp":"\#(stamp.format(epoch.addingTimeInterval(offset)))","message":{"role":"assistant","modelId":"\#(model)"}}"#)
+            }
+            try Data(lines.joined(separator: "\n").utf8).write(to: transcript)
+            try write(sample(meter), to: file, at: epoch.addingTimeInterval(models.last!.1 + 0.004))
+            #expect(try await service.refresh(source).imported == 1)
+        }
+        try await turn([("claude-opus-5-5", 10)], meter: 100)
+        try await turn([("claude-opus-5-5-fast", 20)], meter: 160)
+        // One reading that spans a switch cannot say which model used its tokens.
+        try await turn([("claude-opus-5-5", 30), ("claude-opus-5-5-fast", 40)], meter: 200)
+        func models() async throws -> [Int: String] {
+            Dictionary(uniqueKeysWithValues: try await service.details(source: .droid).compactMap { row in
+                row.event.total.map { ($0, row.event.model ?? "") }
+            })
+        }
+        let expected = [100: "claude-opus-5-5", 60: "claude-opus-5-5-fast", 40: ""]
+        #expect(try await models() == expected)
+        #expect(try await service.sessions().first?.metadata.model == "多个模型")
+        let fast = try #require(try await service.details(source: .droid).first { $0.event.total == 60 })
+        #expect(fast.estimate?.speedDefault == true)
+
+        let legacy = try UsageLedger(url: database)
+        try legacy.db.execute("UPDATE events SET model=NULL; UPDATE scan_progress SET stamp='droid-v2|old'")
+        try legacy.rebuildAllFacts()
+        #expect(try await models().values.allSatisfy(\.isEmpty))
+        #expect(try await service.refresh(source).imported == 0)
+        #expect(try await models() == expected)
     }
 
     @Test func divergentCopiesAreHeldUntilTheyAgree() async throws {

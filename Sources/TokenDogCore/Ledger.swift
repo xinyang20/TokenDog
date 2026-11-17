@@ -107,9 +107,9 @@ public final class UsageLedger: @unchecked Sendable {
             let catalog = PriceBook.updates.snapshot()
             let stored = try LedgerProjection.setting(db, "catalog", String.self)
             let storedRules = stored?.components(separatedBy: "/").first
-            // Rules r5.2 only add estimates to records that r5.1 left unpriced, so a ledger on
-            // r5.1 re-evaluates those records instead of rebuilding every fact.
-            let addsEstimatesOnly = storedRules == "2026.11.r5.1" && PriceBook.rulesVersion == "2026.11.r5.2"
+            // Rules r5.2 and r5.3 only add estimates to records that earlier r5 rules left unpriced,
+            // so such a ledger re-evaluates those records instead of rebuilding every fact.
+            let addsEstimatesOnly = ["2026.11.r5.1", "2026.11.r5.2"].contains(storedRules) && PriceBook.rulesVersion == "2026.11.r5.3"
             if value < 10 || (storedRules != PriceBook.rulesVersion && !addsEstimatesOnly) {
                 try rebuildAllFacts()
             } else {

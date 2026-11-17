@@ -170,10 +170,12 @@ struct StoredPriceTerms: Codable, Hashable {
   let cacheWriteDefault: CacheWriteDefault?
   let url: URL, from: Date, input: Decimal, output: Decimal
   let read: Decimal?, write: Decimal?
-  // Absent unless set, so terms stored before this field keep their identity.
+  // Absent unless set, so terms stored before these fields keep their identity.
   let baseContext: Bool?
+  let speedDefault: Bool?
   init(_ price: MoneyEstimate) {
     baseContext = price.usesBaseContext ? true : nil
+    speedDefault = price.speedDefault ? true : nil
     cacheWriteDefault = price.cacheWriteDefault
     url = price.sourceURL
     from = price.effectiveFrom

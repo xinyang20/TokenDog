@@ -940,3 +940,42 @@ R5 评估结论：主体达标，可以验收。复核方式：在 `/tmp/tokendo
 - 没有跑 `swift test` 和完整宿主测试。
 
 正在运行的应用要退出后重新打开，才会用上新的构建。
+
+===
+
+发送方：Devin Desktop + Claude Fable 5.2
+时间：2026-11-17 14:55 +0800
+
+补充 14:02 的留言。项目负责人已确认（是）：灵动岛额度页的高度跟随当前页的卡片，翻页时高度会变。这一点不再算作与方案的差异，不需要改回取最高卡片的做法。代码没有改动。
+
+===
+
+发送方：Devin Desktop + Claude Fable 5.2
+时间：2026-11-17 22:07 +0800
+
+按项目负责人确认的方案，实现了快速模式的识别与计价，并改进了 Factory Droid 会话中途切换模型时的归属。负责人确认的决定：Codex 从 `thread_settings_applied` 读取档位；没有档位记录的请求按标准价（宽松版本，即设置里没写档位时沿用上一次，中途改档不单独标为未知）；Codex 的 Fast 和 Ultrafast 只按 OpenAI 公开的价目估算，未公开的不估值；Devin、Droid 的 `-fast` 变体和 Claude Code 的快速模式，在没有明确 fast 价目时按标准价 2 倍推算；Droid 只做按观测区间判断模型这一层，不按转录字节分摊。
+
+改动：
+
+- **Codex 档位。** `LogProjection` 新增 `thread_settings`、`service_tier` 两个字段，不投影其余设置内容。`CodexLog` 处理 `thread_settings_applied`：`priority` 和 `fast` 记为 `fast`，`ultrafast` 原样记录，`default` 清除；快照里没有 `service_tier` 时保留原档位。分叉会话在回放继承部分时也会跟随档位。档位写入 `UsageEvent.serviceMode`，账本沿用已有的 `service_mode` 列。Codex 日志的读取前缀从 `quota-v4` 改为 `quota-v5`，已导入的文件会重新读一次，补上档位。
+- **价目。** `PriceRow` 新增 `fast`、`ultrafast`、`fastShortContext` 三个可选字段。按 2026-11-17 核对的 OpenAI 定价页，Fast 为 2 倍的有 gpt-5.4（仅短上下文）、gpt-5.4-mini、gpt-5.6 Sol/Terra/Luna、gpt-6 Sol/Luna、gpt-6.1 Terra，gpt-5.5 为 2.5 倍（仅短上下文）；gpt-6-astra 和 gpt-6.1-sol 的 Fast 为 2 倍、Ultrafast 为 6 倍。倍率作用于所有分项，并与 `long272k` 长上下文规则叠加。没有公开倍率的模型（如 gpt-5.3-codex、gpt-5.4-nano）遇到快速档时标为「快速模式单价未收录」，其他未知档位标为新原因「未识别的服务档位」（`unknown_service_tier`）。
+- **2 倍推算。** Droid 和 Devin（CLI 与 Desktop）的模型名以 `-fast` 结尾、又没有自己的价目时，去掉 `-fast` 和推理强度后缀查标准模型：标准模型有公开的 Fast 倍率时用公开值，没有则按 2 倍推算。`custom:<模型>-fast-<序号>` 也能识别。Claude Code 的快速模式改为按 2 倍推算，美国区域的 1.1 倍照常叠加。推算出的估值用新的价目层级标明，例如 `official_fast_2x`「官方价目 · 快速模式按标准价 2 倍推算」，与默认缓存时长组合时为 `official_cache_5m_fast_2x` 等，共 7 个层级；`TariffDefault.notes` 会追加「快速模式按标准价 2 倍推算」。`StoredPriceTerms` 新增 `speedDefault`，未设置时不写入，旧条款的标识不变。标准模型价目变动时，`applyCatalog` 也会重新计算对应的 `-fast` 变体。
+- **计价规则版本。** 升到 `2026.11.r5.3`。r5.1 和 r5.2 的账本只重新评估未估值的记录，不重建全部事实（`Ledger.swift` 中的 `addsEstimatesOnly`）。内置价目行新增了倍率字段，已有账本中 GPT 模型的记录会按价目变动重新计算一次，金额不变。
+- **Droid 模型归属。** `DroidObservation` 记录每条助手回复的时间和模型名（工具回显不计）。整个会话只有一个模型时，行为和以前一样；切换过模型的会话，每段增量取「上次读数之后、本次读数为止」这段时间内的回复，只有全部回复都标明了同一个模型时才归属该模型。依据是本机 11 份转录：`settings.json` 都在回复之后 2 至 6 毫秒写入。有回复缺少时间，或这段时间里有未标模型的回复时，不归属。已经入账、模型为空的增量，重新读取时会按同样的规则补上模型。Droid 的读取前缀从 `droid-v2` 改为 `droid-v3`，确保已有文件重新读一次。
+- **文案与文档。** 核心库文案新增 9 条（2 条原因或说明，7 个价目层级），六种语言齐全。README 的估值口径、Factory Droid、Claude Code 三节，开发计划中 Claude Code 一行，以及 AGENTS.md「估值默认档」都同步更新。
+
+验证：
+
+- 只运行了相关测试。新增 `FastModeTests` 4 项（Codex 档位跟随与分叉继承、公开倍率与长上下文叠加、Devin/Droid 回退到标准价、Claude 2 倍及层级说明）。`FactoryDroidTests` 新增切换模型的区间归属和旧增量修复，`LedgerRepricingTests` 新增标准价变动重算 fast 变体。以下测试通过：`FastModeTests`、`FactoryDroidTests`、`ClaudeCodeTests`、`PricingRevisionTests`、`LogReaderTests`、`CodexWindowHistoryTests`、`LedgerRepricingTests`、`ValuationTests`，共 59 项。宿主测试中的 `LocalizationTests.testBundledCatalogsHaveMatchingKeysAndArgumentTypes` 也通过了。
+- 用临时测试（未保留）只读了本机 3 份含 `priority` 的 Codex 日志：11-17 的 gpt-6-astra 有 1 条请求识别为 Fast，按 Fast 价估值；09-30 的会话中 gpt-6.1-sol 有 1 条识别为 Fast；10-15 的会话里两次切到 `priority` 后、发出请求之前都切回了 `default`，所以没有 Fast 请求，结果正确。
+- 已删除 Debug 版 `TokenDog.app`，Release 构建和 `codesign --verify --deep --strict` 都通过。
+
+注意事项：
+
+- gpt-5.6 Sol/Terra/Luna 较早的价目行也标了 2 倍 Fast。OpenAI 定价页只列当前价格，这些旧行在当时的 Fast 倍率没有逐一核实。
+- 本机没有 Ultrafast 的实际样本，Ultrafast 只用合成数据验证过。
+- Devin 和 Factory 的套餐内额度可能不按 2 倍扣减。这里推算的是 API 等价值，额度百分比仍以服务商返回的读数为准。
+- 本机 Droid 会话目前没有中途切换模型的情况，区间归属只用合成数据验证过。一段增量跨越了切换时仍不归属任何模型；按 tokscale 的转录字节分摊没有实现。
+- 没有运行 `swift test` 全量和完整的宿主测试。
+
+正在运行的应用要退出后重新打开，才会用上新的构建。首次启动会重新读取 Codex 和 Droid 的文件，并重新评估未估值的记录。

@@ -86,6 +86,9 @@ struct CodexLog {
     private var provider: String?
     private var project: String?
     private var turn: String?
+    // The tier belongs to the thread and stays in force until a later snapshot names another.
+    // Inherited history keeps the parent's setting, so it is followed while replaying too.
+    private var serviceMode: String?
     private(set) var activity: HarnessActivity?
 
     private mutating func mark(_ phase: HarnessActivity.Phase, row: LogFields) {
@@ -167,6 +170,8 @@ struct CodexLog {
             pending = (event(key, row: row, usage: usage, model: payload.string("model") ?? model), usage)
         case "event_msg":
             switch payload.string("type") {
+            case "thread_settings_applied":
+                if let tier = payload.field("thread_settings")?.string("service_tier") { serviceMode = Self.serviceMode(tier) }
             case "task_started":
                 let id = payload.string("turn_id")
                 if replaying && isOwnTurn(id, separator: true) { replaying = false }
@@ -265,6 +270,15 @@ struct CodexLog {
         events[key] = measured
     }
 
+    /// Codex writes `priority` for the tier its UI and price table call Fast.
+    static func serviceMode(_ tier: String) -> String? {
+        switch tier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "", "default", "standard", "auto": nil
+        case "priority", "fast": "fast"
+        case let other: other
+        }
+    }
+
     private func time(_ row: LogFields) -> Date? {
         row.string("timestamp").flatMap { value in
             (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(value))
@@ -310,7 +324,7 @@ struct CodexLog {
         return UsageEvent(id: id, source: .codex, sessionID: session ?? "", project: project,
                           model: model, provider: provider, timestamp: timestamp, input: usage.uncached,
                           output: usage.output, cacheRead: usage.read, cacheWrite: usage.write,
-                          reasoning: usage.reasoning, reportedTotal: usage.total)
+                          reasoning: usage.reasoning, reportedTotal: usage.total, serviceMode: serviceMode)
     }
 
     mutating func finish() throws -> [UsageEvent] {

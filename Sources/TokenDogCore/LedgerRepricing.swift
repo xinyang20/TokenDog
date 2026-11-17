@@ -107,6 +107,17 @@ extension UsageLedger {
             }
             // Devin model names carry a reasoning effort that price lookup sets aside.
             matching.formUnion(models.filter { PriceBook.withoutEffort($0) == last })
+            // A Factory or Devin Fast variant without a tariff of its own uses the standard model's.
+            matching.formUnion(models.filter { key in
+                var name = key
+                if name.hasPrefix("custom:") {
+                    name.removeFirst("custom:".count)
+                    if let slot = name.range(of: #"-[0-9]+$"#, options: .regularExpression) { name.removeSubrange(slot) }
+                }
+                guard name.hasSuffix("-fast") else { return false }
+                let standard = String(name.dropLast("-fast".count))
+                return standard == last || PriceBook.withoutEffort(standard) == last
+            })
             for model in matching.intersection(models) {
                 var predicates = ["f.model_key=?", "h.model_key=?"]
                 var params: [SQLiteValue] = [.text(model), .text(model)]

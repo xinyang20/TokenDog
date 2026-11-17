@@ -65,7 +65,7 @@ struct CodexWindowHistoryTests {
         try store.db.execute("DELETE FROM codex_quota_windows WHERE observed_at < (SELECT max(observed_at) FROM codex_quota_windows)")
         #expect(try await service.codexQuotaHistory().compactMap(\.usedPercent) == [2])
         let event = UsageEvent(id: "existing", source: .codex, sessionID: "mine", input: 13, output: 3)
-        let fingerprint = current.prefix(while: { $0 != "|" }).dropFirst("quota-v4:".count)
+        let fingerprint = current.prefix(while: { $0 != "|" }).dropFirst("quota-v5:".count)
         try store.upsert([event], fileKey: key, stamp: "v2:" + fingerprint)
         let backfill = try await service.refresh(source)
         #expect(backfill.filesRead == 1 && backfill.imported == 0)

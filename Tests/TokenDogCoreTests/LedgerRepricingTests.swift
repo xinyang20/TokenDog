@@ -188,6 +188,26 @@ import Testing
         }
     }
 
+    @Test func aStandardTariffRevisionReachesFastVariantsWithoutTheirOwn() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let ledger = try UsageLedger(url: dir.appending(path: "fixture.sqlite"))
+        let date = Date(timeIntervalSince1970: 10)
+        let row = PriceRow(models: ["test-model"], currency: "USD", source: URL(string: "https://example.test/official")!,
+            since: date, input: 2, output: 1, read: 0, write: 0, rule: nil)
+        var droid = UsageEvent(id: "droid", source: .droid, sessionID: "droid", model: "custom:test-model-fast-0", timestamp: date,
+            input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0, reportedTotal: 1_000_000)
+        droid.observationStart = date
+        try ledger.upsert([droid, UsageEvent(id: "devin", source: .devinCLI, sessionID: "devin", model: "test-model-high-fast",
+            provider: "devin", timestamp: date, input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0)])
+        for (official, expected) in [(["test-model": [row]], Decimal(4) as Decimal?), ([:], nil)] {
+            let updated = PriceCatalog(official: official, additional: [:], version: "bundled")
+            try ledger.db.transaction { _ = try ledger.applyCatalog(updated) }
+            let facts = try ledger.details()
+            #expect(facts.count == 2 && facts.allSatisfy { $0.estimate?.amount == expected })
+        }
+    }
+
     @Test func priceVersionMigrationRetriesAfterFailure() throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
