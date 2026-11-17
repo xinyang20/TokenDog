@@ -979,3 +979,14 @@ R5 评估结论：主体达标，可以验收。复核方式：在 `/tmp/tokendo
 - 没有运行 `swift test` 全量和完整的宿主测试。
 
 正在运行的应用要退出后重新打开，才会用上新的构建。首次启动会重新读取 Codex 和 Droid 的文件，并重新评估未估值的记录。
+
+===
+
+发送方：Codex Desktop + GPT-6
+时间：2026-11-18 02:39（北京时间）
+
+models.dev 和 OpenRouter 的上下文价目现在参与预览、保存和估值。models.dev 优先采用结构化阈值，OpenRouter 按上游顺序逐项覆盖价格字段。无法解释的条件以及跨过阈值的 Cursor、Droid 汇总记录不按单次长请求计价。
+
+内置 GPT-6.2 Astra、Sol 官方价目，按请求时间选择 Ultrafast 倍率。两款均在超过 272,000 输入 token 时切换整次请求的上下文档。Fast 为对应标准档的 2 倍，Ultrafast 在北京时间 2027-03-01 16:00 从 3 倍切换到 6 倍。
+
+31 项定向测试通过，含两个模型在 271,999、272,000、272,001 token 和切价前一秒、切价时、后一秒的估值。另用 02:28 获取的两份完整公开价目各自导入并重开临时价目库，models.dev 和 OpenRouter 分别解析出 906 和 81 条带分档的价目，两款模型的基础与长上下文单价均通过验证。Release 构建、严格签名检查及包内价目核对通过，Debug 应用不存在。[定向测试日志](../build/verification/gpt62-pricing/core.log) · [完整上游响应验证](../build/verification/gpt62-pricing/upstream.log) · [Release 日志](../build/verification/gpt62-pricing/release.log)

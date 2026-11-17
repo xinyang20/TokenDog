@@ -20,6 +20,84 @@ struct PriceUpdateTests {
         }
     }
 
+    @Test func publicContextTiersPersistAndRepriceAtThePublishedThreshold() throws {
+        let samples: [(PriceFeed, String)] = [
+            (.modelsDev, """
+                {"openai":{"models":{"sample":{"cost":{"input":8,"output":40,"cache_read":0.4,"cache_write":10,
+                "tiers":[{"tier":{"type":"context","size":272000},"input":16,"output":60,"cache_read":0.8,"cache_write":20}],
+                "context_over_200k":{"input":16,"output":60}}}}}}
+                """),
+            (.openRouter, """
+                {"data":[{"id":"openai/sample","pricing":{"prompt":"0.000008","completion":"0.000040","input_cache_read":"0.0000004","input_cache_write":"0.000010",
+                "overrides":[{"min_prompt_tokens":272000,"prompt":"0.000016","completion":"0.000060","input_cache_read":"0.0000008","input_cache_write":"0.000020"}]}}]}
+                """)
+        ]
+        let date = Date()
+        for (feed, json) in samples {
+            let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let url = dir.appending(path: "prices.json")
+            let store = PriceUpdates(official: [], url: url)
+            let rows = try PublicPrices.parse(Data(json.utf8), source: feed, effectiveFrom: date)
+            let preview = try store.preview(rows, uncoveredOnly: true)
+            #expect(preview.changes.count == 1)
+            try store.apply(preview)
+            let reopened = PriceUpdates(official: [], url: url)
+            #expect(try reopened.preview(rows).changes.isEmpty)
+            let catalog = reopened.snapshot()
+            func quote(_ prompt: Int, source: SourceKind = .codex) -> (estimate: MoneyEstimate?, reason: String) {
+                let event = UsageEvent(id: "q", source: source, sessionID: "s", model: "sample", provider: "openai",
+                                       timestamp: date, input: prompt - 3, output: 10, cacheRead: 2, cacheWrite: 1)
+                return PriceBook.codedValuation(event, catalog: catalog)
+            }
+            for prompt in [200_001, 271_999, 272_000, 272_001] {
+                let estimate = try #require(quote(prompt).estimate)
+                let long = prompt > 272_000
+                #expect(estimate.inputPerMillion == (long ? 16 : 8))
+                #expect(estimate.outputPerMillion == (long ? 60 : 40))
+                #expect(estimate.cacheReadPerMillion == (long ? 0.8 : 0.4))
+                #expect(estimate.cacheWritePerMillion == (long ? 20 : 10))
+                #expect(estimate.sourceURL == feed.url)
+            }
+            #expect(quote(272_000, source: .cursor).estimate != nil)
+            #expect(quote(272_001, source: .cursor).reason == "missing_context_tier")
+            let updated = json.replacingOccurrences(of: "272000", with: "300000")
+            let revision = try PublicPrices.parse(Data(updated.utf8), source: feed, effectiveFrom: date.addingTimeInterval(1))
+            let change = try #require(reopened.preview(revision).changes.first)
+            #expect(change.summary.contains(300_000.formatted()))
+        }
+    }
+
+    @Test func openRouterOverridesInheritByFieldInFeedOrder() throws {
+        let json = """
+            {"data":[{"id":"test/model","pricing":{"prompt":"0.000001","completion":"0.000002","input_cache_read":"0.000001",
+            "overrides":[{"min_prompt_tokens":200,"completion":"0.000005","prompt":"0.000004"},
+                         {"min_prompt_tokens":100,"prompt":"0.000003","input_cache_read":"0"}]}}]}
+            """
+        let row = try #require(PublicPrices.parse(Data(json.utf8), source: .openRouter, effectiveFrom: .now).first)
+        let middle = row.rates(forPrompt: 200), high = row.rates(forPrompt: 201)
+        #expect(middle.input == 3 && middle.output == 2 && middle.read == 0)
+        #expect(high.input == 3 && high.output == 5 && high.read == 0)
+    }
+
+    @Test func unsupportedConditionsAndMalformedTiersNeverBecomeFlatPrices() throws {
+        for entry in [
+            #"{"min_prompt_tokens":100,"utc_start":400,"prompt":"1"}"#,
+            #"{"min_prompt_tokens":true,"prompt":"1"}"#,
+            #"{"min_prompt_tokens":100.5,"prompt":"1"}"#,
+            #"{"min_prompt_tokens":100,"prompt":"bad"}"#
+        ] {
+            let json = #"{"data":[{"id":"invalid","pricing":{"prompt":"1","completion":"2","overrides":[\#(entry)]}}]}"#
+            #expect(throws: (any Error).self) { try PublicPrices.parse(Data(json.utf8), source: .openRouter, effectiveFrom: .now) }
+        }
+        let legacy = #"{"p":{"models":{"m":{"cost":{"input":1,"output":2,"context_over_200k":{"input":3,"output":4}}}}}}"#
+        let row = try #require(PublicPrices.parse(Data(legacy.utf8), source: .modelsDev, effectiveFrom: .now).first)
+        #expect(row.rates(forPrompt: 200_000).input == 1)
+        #expect(row.rates(forPrompt: 200_001).input == 3)
+        let invalid = legacy.replacingOccurrences(of: #""context_over_200k""#, with: #""tiers":[{"tier":{"type":"time","size":1}}],"context_over_200k""#)
+        #expect(throws: (any Error).self) { try PublicPrices.parse(Data(invalid.utf8), source: .modelsDev, effectiveFrom: .now) }
+    }
+
     @Test func nonMutatingPreviewProtectedAliasesAndAtomicHistory() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

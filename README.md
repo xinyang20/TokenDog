@@ -36,7 +36,9 @@ open build/Xcode/Build/Products/Release/TokenDog.app
 - 来源没有记录缓存写入时长时，按该模型价目的默认时长计价，也就是最低的缓存创建单价：Claude 模型按 5 分钟，GPT-5.6 及之后的 GPT 模型按 30 分钟。Claude Code 记录了 5 分钟和 1 小时的拆分时，按拆分计价。价目既没有写入单价也没有默认时长的模型，有缓存写入的记录不估值。
 - Devin 的模型名带推理强度后缀，例如 `claude-fable-5-2-xhigh`。推理强度不改变每 token 单价，估价时按去掉后缀的模型匹配价目，列表仍显示原名。
 - Cursor 的一条用量记录可能合并多次调用。Grok 4.7 的记录超过长上下文阈值时按基础档估算。
+- models.dev 和 OpenRouter 的公开价目支持按请求输入量分档。输入量含缓存读取和写入。Cursor 或 Droid 的汇总记录超过分档阈值时，因缺少单次请求的输入量，公开分档价目无法给出估值。
 - Codex 的 Fast（日志记为 `priority`）和 Ultrafast 档位读自会话日志的 `thread_settings_applied`，在线程内持续有效，直到下一次设置改为其他档位。估值使用 OpenAI 公开的 Fast、Ultrafast 价目，并与长上下文档叠加；没有公开该档价目的模型不估值。没有档位记录的请求按标准价估算。
+- GPT-6.2 Astra 和 Sol 的输入量超过 272,000 token 时，整次请求的输入与缓存单价乘 2，输出单价乘 1.5。Fast 是对应上下文标准价的 2 倍，Ultrafast 首发为 3 倍，自北京时间 2027 年 3 月 1 日 16:00 起为 6 倍。[OpenAI 官方价目](https://developers.openai.com/api/docs/pricing)
 - Factory Droid 和 Devin 的 Fast 变体在模型名后加 `-fast`。该变体没有自己的价目时，使用标准模型公开的 Fast 价目；标准模型也没有时，按标准价的 2 倍推算并注明。Claude Code 的快速模式同样按 2 倍推算。
 - Devin CLI、Cursor 用量缓存和 DSH 省略的缓存读写按 0 记录，Cursor 中不按 token 计量的调用记为 0 token。
 

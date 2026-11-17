@@ -68,6 +68,34 @@ struct FastModeTests {
     #expect(quote("gpt-6-astra", "flex").reason == "unknown_service_tier")
   }
 
+  @Test func gpt62OfficialContextAndPacificUltrafastBoundaries() throws {
+    let before = try instant("2027-02-28T23:59:59-08:00")
+    let cutover = try instant("2027-03-01T00:00:00-08:00")
+    let models: [(String, Decimal, Decimal, Decimal, Decimal)] = [
+      ("gpt-6.2-astra", 8, 0.4, 10, 40), ("gpt-6.2-sol", 2, 0.1, 2.5, 10)
+    ]
+    for (model, input, read, write, output) in models {
+      for time in [before, cutover, cutover.addingTimeInterval(1)] {
+        let modes: [(String?, Decimal)] = [(nil, 1), ("fast", 2), ("ultrafast", time < cutover ? 3 : 6)]
+        for (mode, speed) in modes {
+          for prompt in [271_999, 272_000, 272_001] {
+            let event = UsageEvent(id: "q", source: .codex, sessionID: "s", model: model, provider: "openai",
+                                   timestamp: time, input: prompt - 3, output: 10, cacheRead: 2, cacheWrite: 1, serviceMode: mode)
+            let estimate = try #require(PriceBook.codedValuation(event, catalog: catalog).estimate)
+            let inputFactor = speed * (prompt > 272_000 ? 2 : 1)
+            let outputFactor = speed * (prompt > 272_000 ? Decimal(1.5) : 1)
+            #expect(estimate.inputPerMillion == input * inputFactor)
+            #expect(estimate.cacheReadPerMillion == read * inputFactor)
+            #expect(estimate.cacheWritePerMillion == write * inputFactor)
+            #expect(estimate.outputPerMillion == output * outputFactor)
+            let promptCost = (Decimal(prompt - 3) * input + 2 * read + write) * inputFactor
+            #expect(estimate.amount == (promptCost + 10 * output * outputFactor) / 1_000_000)
+          }
+        }
+      }
+    }
+  }
+
   @Test func factoryAndDevinFastVariantsFallBackToTheStandardTariff() throws {
     let date = try instant("2026-11-14T12:00:00Z")
     func devin(_ model: String, input: Int = 1_000_000) -> MoneyEstimate? {

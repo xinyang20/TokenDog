@@ -64,6 +64,15 @@ public struct MoneyEstimate: Equatable, Sendable {
     public var speedDefault = false
 }
 
+/// A matching entry replaces only its published fields. Later matches win per field.
+struct ContextPriceTier: Codable, Equatable, Sendable {
+    let above: Int
+    let input: Decimal?
+    let output: Decimal?
+    let read: Decimal?
+    let write: Decimal?
+}
+
 struct PriceRow: Codable, Equatable, Sendable {
     let models: [String]
     let currency: String
@@ -80,9 +89,21 @@ struct PriceRow: Codable, Equatable, Sendable {
     var ultrafast: Decimal?
     /// The tariff publishes no Fast rate above its long-context threshold.
     var fastShortContext: Bool?
+    var contextTiers: [ContextPriceTier]?
+
+    func rates(forPrompt prompt: Decimal) -> (input: Decimal, output: Decimal, read: Decimal?, write: Decimal?) {
+        var rates = (input: input, output: output, read: read, write: write)
+        for tier in contextTiers ?? [] where prompt > Decimal(tier.above) {
+            rates.input = tier.input ?? rates.input
+            rates.output = tier.output ?? rates.output
+            rates.read = tier.read ?? rates.read
+            rates.write = tier.write ?? rates.write
+        }
+        return rates
+    }
 
     enum CodingKeys: String, CodingKey {
-        case models, currency, source, since, input, output, read, write, rule, fast, ultrafast, fastShortContext
+        case models, currency, source, since, input, output, read, write, rule, fast, ultrafast, fastShortContext, contextTiers
         // Retain the key used by bundled and persisted catalogs.
         case defaultWriteDuration = "droidWriteDefault"
     }
@@ -326,7 +347,12 @@ public enum PriceBook {
         guard write >= 0, read >= 0 else { return (nil, "invalid_cache") }
         let prompt = Decimal(input) + Decimal(read) + Decimal(write)
         if let total = event.reportedTotal, prompt + Decimal(output) != Decimal(total) { return (nil, "inconsistent_total") }
-        var inputRate = row.input, outputRate = row.output, readRate = row.read
+        if (event.isDroidAggregate || event.source == .cursor),
+           row.contextTiers?.contains(where: { prompt > Decimal($0.above) }) == true {
+            return (nil, "missing_context_tier")
+        }
+        let rates = row.rates(forPrompt: prompt)
+        var inputRate = rates.input, outputRate = rates.output, readRate = rates.read
         var inputFactor = Decimal(1)
         var outputFactor = Decimal(1)
         var usesBaseContext = false
@@ -387,13 +413,13 @@ public enum PriceBook {
         // creation, and a Claude Code record without that split, uses the tariff's default
         // lifetime, which is its lowest creation price.
         let knownSplit = claudeTariff && event.cacheWrite1h != nil
-        let defaultTTL: CacheWriteDefault? = row.write == nil && !knownSplit
+        let defaultTTL: CacheWriteDefault? = rates.write == nil && !knownSplit
             ? row.defaultWriteDuration ?? (claudeTariff ? .fiveMinutes : nil) : nil
-        let writeRate = row.write ?? (knownSplit || defaultTTL != nil ? inputRate * 1.25 : nil)
+        let writeRate = rates.write ?? (knownSplit || defaultTTL != nil ? inputRate * 1.25 : nil)
         let longWrites = event.source == .claude ? min(max(event.cacheWrite1h ?? 0, 0), write) : 0
         guard longWrites == 0 || claudeTariff else { return (nil, "missing_write_rate") }
         guard write - longWrites == 0 || writeRate != nil else { return (nil, "missing_write_rate") }
-        guard read == 0 || row.read != nil else { return (nil, "missing_read_rate") }
+        guard read == 0 || readRate != nil else { return (nil, "missing_read_rate") }
         let promptCost = Decimal(input) * inputRate + Decimal(read) * (readRate ?? 0)
             + Decimal(write - longWrites) * (writeRate ?? 0) + Decimal(longWrites) * inputRate * 2
         let amount = (promptCost * inputFactor + Decimal(output) * outputRate * outputFactor) / 1_000_000

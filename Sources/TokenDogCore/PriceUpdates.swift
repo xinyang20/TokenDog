@@ -21,9 +21,14 @@ public struct PriceChange: Identifiable, Sendable {
 
     public var summary: String {
         func label(_ price: PriceRow) -> String {
-            let read = price.read?.formatted() ?? String(localized: "未知", bundle: .module)
-            let write = price.write?.formatted() ?? String(localized: "未知", bundle: .module)
-            return String(localized: "\(price.currency) 输入 \(price.input.formatted())，输出 \(price.output.formatted())，缓存读 \(read)，写 \(write)", bundle: .module)
+            func rates(_ prompt: Decimal) -> String {
+                let rates = price.rates(forPrompt: prompt)
+                let read = rates.read?.formatted() ?? String(localized: "未知", bundle: .module)
+                let write = rates.write?.formatted() ?? String(localized: "未知", bundle: .module)
+                return String(localized: "\(price.currency) 输入 \(rates.input.formatted())，输出 \(rates.output.formatted())，缓存读 \(read)，写 \(write)", bundle: .module)
+            }
+            let thresholds = Set((price.contextTiers ?? []).map(\.above)).sorted()
+            return ([rates(0)] + thresholds.map { "> \($0.formatted()) tokens · \(rates(Decimal($0) + 1))" }).joined(separator: "\n")
         }
         let from = old.map(label) ?? String(localized: "无价目", bundle: .module)
         return String(localized: "\(from) → \(label(row))（每百万 token）", bundle: .module)
@@ -120,7 +125,7 @@ final class PriceUpdates: @unchecked Sendable {
                 let old = rows[model]?.filter { $0.since <= row.since && $0.source == row.source }.max { $0.since < $1.since }
                 if let old, old.input == row.input, old.output == row.output, old.read == row.read,
                    old.write == row.write, old.source == row.source, old.currency == row.currency,
-                   old.rule == row.rule { continue }
+                   old.rule == row.rule, old.contextTiers == row.contextTiers { continue }
                 changes.append(PriceChange(id: model, row: row, old: old))
             }
             return PricePreview(changes: changes.sorted { $0.id < $1.id }, protectedCount: protectedCount, generation: generation)
@@ -185,32 +190,89 @@ public extension PriceBook {
 }
 
 enum PublicPrices {
+    private static func rate(_ raw: Any?, scale: Decimal) -> Decimal? {
+        guard let raw else { return nil }
+        let text: String
+        if let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
+            text = number.stringValue
+        } else if let string = raw as? String { text = string } else { return nil }
+        guard let finite = Double(text), finite.isFinite, finite >= 0,
+              var amount = Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")), !amount.isNaN else { return nil }
+        amount *= scale
+        return amount.isNaN ? nil : amount
+    }
+
+    private static func threshold(_ raw: Any?) -> Int? {
+        guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              let value = Int(exactly: number), value >= 0 else { return nil }
+        return value
+    }
+
+    private static func contextTier(_ entry: [String: Any], above: Int, source: PriceFeed) -> ContextPriceTier? {
+        let router = source == .openRouter
+        let keys = router ? ["prompt", "completion", "input_cache_read", "input_cache_write"] : ["input", "output", "cache_read", "cache_write"]
+        let rates = keys.map { rate(entry[$0], scale: router ? 1_000_000 : 1) }
+        guard rates.contains(where: { $0 != nil }),
+              zip(keys, rates).allSatisfy({ key, value in entry[key] == nil || value != nil }) else { return nil }
+        // TokenDog includes reasoning in output. Only a shared output rate is representable.
+        if let reasoning = entry["reasoning"] {
+            guard let output = rates[1], rate(reasoning, scale: 1) == output else { return nil }
+        }
+        return ContextPriceTier(above: above, input: rates[0], output: rates[1], read: rates[2], write: rates[3])
+    }
+
+    private static func modelsDevTiers(_ cost: [String: Any]) -> [ContextPriceTier]? {
+        guard !cost.keys.contains(where: { $0.hasPrefix("context_over") && $0 != "context_over_200k" }),
+              let entries = (cost["tiers"] ?? []) as? [[String: Any]] else { return nil }
+        if entries.isEmpty {
+            guard let legacy = cost["context_over_200k"] else { return [] }
+            guard let fields = legacy as? [String: Any],
+                  let tier = contextTier(fields, above: 200_000, source: .modelsDev) else { return nil }
+            return [tier]
+        }
+        // v1 also publishes the first structured tier under the legacy 200k key,
+        // even for a different threshold. Use the structured size when available.
+        var tiers: [ContextPriceTier] = []
+        var thresholds = Set<Int>()
+        let fields: Set<String> = ["tier", "input", "output", "cache_read", "cache_write", "reasoning", "input_audio", "output_audio"]
+        for entry in entries {
+            guard fields.isSuperset(of: entry.keys),
+                  let condition = entry["tier"] as? [String: Any], condition.count == 2,
+                  condition["type"] as? String == "context", let size = threshold(condition["size"]),
+                  thresholds.insert(size).inserted,
+                  let tier = contextTier(entry, above: size, source: .modelsDev) else { return nil }
+            tiers.append(tier)
+        }
+        return tiers.sorted { $0.above < $1.above }
+    }
+
+    private static func openRouterTiers(_ raw: Any?) -> [ContextPriceTier]? {
+        guard let entries = (raw ?? []) as? [[String: Any]] else { return nil }
+        // Other conditions (such as UTC time windows) cannot be evaluated as context thresholds.
+        let fields: Set<String> = ["min_prompt_tokens", "prompt", "completion", "input_cache_read", "input_cache_write",
+                                   "input_cache_write_1h", "audio", "input_audio_cache"]
+        var tiers: [ContextPriceTier] = []
+        for entry in entries {
+            guard fields.isSuperset(of: entry.keys), let size = threshold(entry["min_prompt_tokens"]),
+                  let tier = contextTier(entry, above: size, source: .openRouter) else { return nil }
+            tiers.append(tier)
+        }
+        return tiers
+    }
+
     static func parse(_ data: Data, source: PriceFeed, effectiveFrom: Date) throws -> [PriceRow] {
         guard let catalog = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw PriceUpdateError.noPrices
         }
         var prices: [String: PriceRow] = [:]
-        func rate(_ raw: Any?, scale: Decimal) -> Decimal? {
-            guard let raw else { return nil }
-            let text: String
-            if let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
-                text = number.stringValue
-            } else if let string = raw as? String { text = string } else { return nil }
-            guard let finite = Double(text), finite.isFinite, finite >= 0,
-                  var amount = Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")), !amount.isNaN else { return nil }
-            amount *= scale
-            return amount.isNaN ? nil : amount
-        }
-        func add(_ name: String, _ input: Any?, _ output: Any?, _ read: Any?, _ write: Any?, scale: Decimal) {
+        func add(_ name: String, _ input: Any?, _ output: Any?, _ read: Any?, _ write: Any?, scale: Decimal, tiers: [ContextPriceTier] = []) {
             let id = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard !id.isEmpty, id.count <= 256, let input = rate(input, scale: scale),
                   let output = rate(output, scale: scale) else { return }
             prices[id] = PriceRow(models: [id], currency: "USD", source: source.url, since: effectiveFrom,
                                   input: input, output: output, read: rate(read, scale: scale),
-                                  write: rate(write, scale: scale), rule: nil)
+                                  write: rate(write, scale: scale), rule: nil, contextTiers: tiers.isEmpty ? nil : tiers)
         }
-        // Each feed expresses prices in different units. Complex tier tables
-        // cannot be represented by one flat rate and are left unpriced.
         switch source {
         case .liteLLM:
             for (id, value) in catalog {
@@ -226,19 +288,20 @@ enum PublicPrices {
                 guard let details = value as? [String: Any], let models = details["models"] as? [String: Any] else { continue }
                 for (key, value) in models {
                     guard let entry = value as? [String: Any], let cost = entry["cost"] as? [String: Any],
-                          (cost["tiers"] as? [Any] ?? []).isEmpty,
-                          !cost.keys.contains(where: { $0.contains("context_over") }) else { continue }
+                          let tiers = modelsDevTiers(cost) else { continue }
+                    if !tiers.isEmpty, let reasoning = cost["reasoning"],
+                       rate(reasoning, scale: 1) != rate(cost["output"], scale: 1) { continue }
                     let model = entry["id"] as? String ?? key
                     let id = model.hasPrefix(provider + "/") ? model : provider + "/" + model
-                    add(id, cost["input"], cost["output"], cost["cache_read"], cost["cache_write"], scale: 1)
+                    add(id, cost["input"], cost["output"], cost["cache_read"], cost["cache_write"], scale: 1, tiers: tiers)
                 }
             }
         case .openRouter:
             for entry in catalog["data"] as? [[String: Any]] ?? [] {
                 guard let id = entry["id"] as? String, let price = entry["pricing"] as? [String: Any],
-                      (price["overrides"] as? [Any] ?? []).isEmpty,
-                      rate(price["request"], scale: 1) ?? 0 == 0 else { continue }
-                add(id, price["prompt"], price["completion"], price["input_cache_read"], price["input_cache_write"], scale: 1_000_000)
+                      let tiers = openRouterTiers(price["overrides"]),
+                      price["request"] == nil || rate(price["request"], scale: 1) == 0 else { continue }
+                add(id, price["prompt"], price["completion"], price["input_cache_read"], price["input_cache_write"], scale: 1_000_000, tiers: tiers)
             }
         }
         guard !prices.isEmpty else { throw PriceUpdateError.noPrices }
