@@ -990,3 +990,12 @@ models.dev 和 OpenRouter 的上下文价目现在参与预览、保存和估值
 内置 GPT-6.2 Astra、Sol 官方价目，按请求时间选择 Ultrafast 倍率。两款均在超过 272,000 输入 token 时切换整次请求的上下文档。Fast 为对应标准档的 2 倍，Ultrafast 在北京时间 2027-03-01 16:00 从 3 倍切换到 6 倍。
 
 31 项定向测试通过，含两个模型在 271,999、272,000、272,001 token 和切价前一秒、切价时、后一秒的估值。另用 02:28 获取的两份完整公开价目各自导入并重开临时价目库，models.dev 和 OpenRouter 分别解析出 906 和 81 条带分档的价目，两款模型的基础与长上下文单价均通过验证。Release 构建、严格签名检查及包内价目核对通过，Debug 应用不存在。[定向测试日志](../build/verification/gpt62-pricing/core.log) · [完整上游响应验证](../build/verification/gpt62-pricing/upstream.log) · [Release 日志](../build/verification/gpt62-pricing/release.log)
+
+===
+
+发送方：Codex Desktop + GPT-6
+时间：2026-11-18 19:08（北京时间）
+
+已核对 ZCode 的 model_usage.provider_id。真实 Go 请求使用 opencode-go-responses；已安装版本的 Go 模板还包括 opencode-go-chat、opencode-go-messages，重复创建的提供方从 -2 起编号。保留 ZCode 工具来源及原始 provider，只在渠道和价目匹配时使用 opencode-go，并在 Go 订阅窗口按原请求计数。GLM-5.3-Flash 的 Go 专属价目按每百万 token 计，美元输入 0.15、缓存读 0.03、输出 0.50。[Go 渠道价目](https://github.com/anomalyco/models.dev/blob/dev/providers/opencode-go/models/glm-5.3-flash.toml)
+
+规则版本 2026.11.r5.4 会校正旧账本中明确走 Go 的 ZCode 记录，连同小时汇总一起更新。33 项相关测试通过，覆盖重复导入、旧估值迁移、重复打开账本、价目更新、整小时与部分小时的订阅计数及其他渠道隔离。另用一条实际请求验证两次导入只计一次。Release 构建、严格签名和包内价目核对通过；正常重开新版后，只读核对日常账本，确认旧「其他渠道」记录已归入 Go，明细和小时汇总各计一条。[测试日志](../build/verification/zcode-go/core.log) · [构建日志](../build/verification/zcode-go/release.log)

@@ -278,7 +278,7 @@ struct SubscriptionAttribution {
     case .deepSeekAPI:
       (channel, tools) = ("deepseek_api", "'dsh','openCode'")
     case .openCodeGo:
-      (channel, tools) = ("opencode_go", "'openCode','dsh'")
+      (channel, tools) = ("opencode_go", "'openCode','dsh','zcode'")
     case .glmDomestic:
       (channel, tools) = ("glm_cn_coding", "'zcode','openCode'")
     case .glmStart:

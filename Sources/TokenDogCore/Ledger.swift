@@ -107,13 +107,21 @@ public final class UsageLedger: @unchecked Sendable {
             let catalog = PriceBook.updates.snapshot()
             let stored = try LedgerProjection.setting(db, "catalog", String.self)
             let storedRules = stored?.components(separatedBy: "/").first
-            // Rules r5.2 and r5.3 only add estimates to records that earlier r5 rules left unpriced,
-            // so such a ledger re-evaluates those records instead of rebuilding every fact.
-            let addsEstimatesOnly = ["2026.11.r5.1", "2026.11.r5.2"].contains(storedRules) && PriceBook.rulesVersion == "2026.11.r5.3"
-            if value < 10 || (storedRules != PriceBook.rulesVersion && !addsEstimatesOnly) {
+            let needsEarlierEstimates = ["2026.11.r5.1", "2026.11.r5.2"].contains(storedRules)
+            let migrateZCodeGo = (needsEarlierEstimates || storedRules == "2026.11.r5.3") && PriceBook.rulesVersion == "2026.11.r5.4"
+            if value < 10 || (storedRules != PriceBook.rulesVersion && !migrateZCodeGo) {
                 try rebuildAllFacts()
             } else {
-                if addsEstimatesOnly { try repriceUnpricedFacts() }
+                if needsEarlierEstimates { try repriceUnpricedFacts() }
+                if migrateZCodeGo {
+                    // Some records already have a generic estimate. Rebuild both the channel
+                    // and the amount from the original event, keeping its (source, id) key.
+                    let writer = try FactWriter(db)
+                    try streamRows("WHERE source='zcode' AND provider LIKE 'opencode-go%'", []) { event in
+                        if event.billingChannelCode == "opencode_go" { try writer.write(event) }
+                    }
+                    try LedgerProjection.flush(db)
+                }
                 if !repairedDroid.isEmpty { try refreshFacts([], changedMetadata: [.droid: repairedDroid], replaced: nil) }
                 let bundled = try LedgerProjection.setting(db, "officialRows", [String: [PriceRow]].self)
                 if stored != PriceBook.rulesVersion + "/" + catalog.version || (bundled != nil && bundled != catalog.official) {

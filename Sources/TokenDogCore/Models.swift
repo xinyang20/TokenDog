@@ -169,18 +169,30 @@ public struct UsageEvent: Identifiable, Codable, Equatable, Sendable {
 
     public static func displayCurrency(source: SourceKind, channel: String) -> String? {
         let code = LedgerVocabulary.channelCodes[channel] ?? channel
+        if code == "opencode_go" { return "USD" }
         if source == .zcode || code == "deepseek_api" { return "CNY" }
-        if code == "opencode_go" || [.codex,.cursor,.devinCLI,.devinDesktop,.droid,.openCode,.claude].contains(source) { return "USD" }
+        if [.codex,.cursor,.devinCLI,.devinDesktop,.droid,.openCode,.claude].contains(source) { return "USD" }
         return nil
     }
 
     /// Billing attribution uses the recorded route, never the served model's name.
     public var billingChannelLabel: String { LedgerVocabulary.channelLabel(billingChannelCode) }
+    /// ZCode seeds the personal provider ID from the selected template and numbers
+    /// additional instances from 2. Keep the original provider on the event.
+    var billingProvider: String? {
+        let id = provider?.lowercased()
+        if source == .zcode, let id, id.hasPrefix("opencode-go-"),
+           id.range(of: #"^opencode-go-(chat|messages|responses)(-([2-9]|[1-9][0-9]+))?\z"#, options: .regularExpression) != nil {
+            return "opencode-go"
+        }
+        return id
+    }
+
     public var billingChannelCode: String {
-        switch (source, provider?.lowercased()) {
+        switch (source, billingProvider) {
         case (.zcode, "account:bigmodel-individual-coding-plan"): "glm_cn_coding"
         case (.zcode, "account:bigmodel-start-plan"): "glm_cn_start"
-        case (.openCode, "opencode-go"), (.dsh, "opencode-go"): "opencode_go"
+        case (.openCode, "opencode-go"), (.dsh, "opencode-go"), (.zcode, "opencode-go"): "opencode_go"
         case (.openCode, "zai-coding-plan"): "glm_global_coding"
         case (.openCode, "zhipuai-coding-plan"): "glm_cn_coding"
         case (.openCode, "deepseek"), (.dsh, "deepseek"): "deepseek_api"

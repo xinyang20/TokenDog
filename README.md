@@ -35,6 +35,7 @@ open build/Xcode/Build/Products/Release/TokenDog.app
 
 - 来源没有记录缓存写入时长时，按该模型价目的默认时长计价，也就是最低的缓存创建单价：Claude 模型按 5 分钟，GPT-5.6 及之后的 GPT 模型按 30 分钟。Claude Code 记录了 5 分钟和 1 小时的拆分时，按拆分计价。价目既没有写入单价也没有默认时长的模型，有缓存写入的记录不估值。
 - Devin 的模型名带推理强度后缀，例如 `claude-fable-5-2-xhigh`。推理强度不改变每 token 单价，估价时按去掉后缀的模型匹配价目，列表仍显示原名。
+- ZCode 通过 OpenCode Go 的 Responses、Chat 或 Anthropic 模板调用时，工具来源保留为 ZCode。明确标记 Go 的请求与 DSH 使用同一套 Go 价目和订阅窗口，重复导入同一条记录只计一次。
 - Cursor 的一条用量记录可能合并多次调用。Grok 4.7 的记录超过长上下文阈值时按基础档估算。
 - models.dev 和 OpenRouter 的公开价目支持按请求输入量分档。输入量含缓存读取和写入。Cursor 或 Droid 的汇总记录超过分档阈值时，因缺少单次请求的输入量，公开分档价目无法给出估值。
 - Codex 的 Fast（日志记为 `priority`）和 Ultrafast 档位读自会话日志的 `thread_settings_applied`，在线程内持续有效，直到下一次设置改为其他档位。估值使用 OpenAI 公开的 Fast、Ultrafast 价目，并与长上下文档叠加；没有公开该档价目的模型不估值。没有档位记录的请求按标准价估算。

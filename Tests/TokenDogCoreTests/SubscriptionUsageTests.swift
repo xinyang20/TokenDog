@@ -55,6 +55,27 @@ struct SubscriptionUsageTests {
     }
   }
 
+  @Test func goTemplatesOnlyAttributeExplicitZCodeRoutes() throws {
+    let go = ["opencode-go", "opencode-go-messages", "opencode-go-chat", "OPENCODE-GO-RESPONSES", "opencode-go-chat-2", "opencode-go-messages-10"]
+    let other = ["opencode", "opencode-go-chat-1", "opencode-go-chat-02", "opencode-go-chat-proxy", "go", "other"]
+    try fixture { ledger, _ in
+      for id in go + other {
+        let event = row(.zcode, id, id, 100, model: "opencode-go/minimax-m3.1-flash-free")
+        let isGo = go.contains(id)
+        #expect(event.billingChannelCode == (isGo ? "opencode_go" : "other"))
+        #expect(event.displayCurrency == (isGo ? "USD" : "CNY"))
+        #expect(PriceBook.estimate(event)?.amount == (isGo ? Decimal.zero : nil))
+        try ledger.upsert([event])
+      }
+      try ledger.upsert([row(.zcode, nil, "missing", 10), row(.zcode, "account:bigmodel-start-plan", "start", 20),
+                         row(.dsh, "opencode-go", "s|step|0|0|0", 30), row(.openCode, "opencode-go", "open", 40)])
+      let usage = try ledger.subscriptionUsage(plan: .openCodeGo, interval: window)
+      #expect(usage.confirmed.records == go.count + 2 && usage.confirmed.tokens == go.count * 100 + 70)
+      #expect(usage.unattributed.tokens == 10)
+      #expect(try ledger.subscriptionUsage(plan: .glmStart, interval: window).confirmed.tokens == 20)
+    }
+  }
+
   @Test func separateGLMPlansAndDoNotConvertMissingOrOtherCurrencyToZero() throws {
     try fixture { ledger, _ in
       try ledger.upsert([

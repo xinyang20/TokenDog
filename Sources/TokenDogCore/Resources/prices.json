@@ -35,6 +35,7 @@
   {"models":["mimo-v2.5-pro","mimo-v2.6-pro"],"input":0.435,"read":0.0036,"output":0.87,"source":"https://mimo.mi.com/docs/pricing","currency":"USD","since":"2026-11-04T00:00:00Z"},
   {"models":["mimo-v2.5","mimo-v2.6-flash"],"input":0.14,"read":0.0028,"output":0.28,"source":"https://mimo.mi.com/docs/pricing","currency":"USD","since":"2026-11-04T00:00:00Z"},
   {"models":["opencode-go/deepseek-v4.1-flash"],"input":0.15,"read":0.003,"output":0.6,"rule":"deepseek-go","source":"https://opencode.ai/v2/docs/console/go/","currency":"USD","since":"2026-11-05T00:00:00Z"},
+  {"models":["opencode-go/glm-5.3-flash"],"input":0.15,"read":0.03,"output":0.5,"source":"https://github.com/anomalyco/models.dev/blob/dev/providers/opencode-go/models/glm-5.3-flash.toml","currency":"USD","since":"2026-10-21T00:00:00Z"},
   {"models":["cursor/gpt-5.4-medium"],"input":2.5,"read":0.25,"output":15,"rule":"long272k","source":"https://cursor.com/docs/models/gpt-5-4","currency":"USD","since":"2026-03-05T00:00:00Z"},
   {"models":["cursor/gemini-2.5-flash"],"input":0.30,"read":0.03,"output":2.5,"source":"https://cursor.com/docs/models/gemini-2-5-flash","currency":"USD","since":"2026-11-05T00:00:00Z"},
   {"models":["cursor/composer-2-fast"],"input":1.5,"read":0.35,"output":7.5,"source":"https://forum.cursor.com/t/composer-2-50-discount/155579/4","currency":"USD","since":"2026-03-23T00:00:00Z"},

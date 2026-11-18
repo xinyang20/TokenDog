@@ -152,6 +152,54 @@ private func create(_ url: URL) throws -> SQLiteConnection {
     }
 }
 
+@Test func zcodeGoUsesOneSourceRecordAcrossImportsMigrationAndSubscriptionWindows() throws {
+    try withDirectory { directory in
+        let source = directory.appending(path: "source.sqlite")
+        let ledgerURL = directory.appending(path: "ledger.sqlite")
+        let start = try Date.ISO8601FormatStyle().parse("2026-11-14T12:00:00Z")
+        let window = DateInterval(start: start, duration: 3600)
+        let writer = try create(source)
+        try writer.execute("""
+            CREATE TABLE model_usage(id TEXT PRIMARY KEY,session_id TEXT,provider_id TEXT,model_id TEXT,
+                started_at INTEGER,input_tokens INTEGER,output_tokens INTEGER,cache_read_input_tokens INTEGER);
+            INSERT INTO model_usage VALUES('attempt','s','opencode-go-responses','glm-5.3-flash',
+                \(Int(start.timeIntervalSince1970) * 1000),1000000,0,0);
+            """)
+        let rows = try DatabaseReaders.read(source, source: .zcode)
+        let event = try #require(rows.first)
+        #expect(rows.count == 1 && event.provider == "opencode-go-responses" && event.source == .zcode)
+
+        func verify(_ ledger: UsageLedger) throws {
+            let total = try ledger.totals()
+            #expect(total.events == 1 && total.tokens == 1_000_000 && total.usd == 0.15)
+            #expect(try ledger.totals(.init(source: .zcode)).events == 1)
+            #expect(try ledger.totals(.init(source: .openCode)).events == 0)
+            #expect(try ledger.totals(.init(source: .dsh)).events == 0)
+            let detail = try #require(ledger.details().first)
+            #expect(detail.estimate?.sourceURL.path.hasSuffix("/opencode-go/models/glm-5.3-flash.toml") == true)
+            #expect(detail.event.provider == event.provider)
+            for interval in [window, DateInterval(start: start, duration: 60)] {
+                let go = try ledger.subscriptionUsage(plan: .openCodeGo, interval: interval)
+                #expect(go.confirmed.requests == 1 && go.confirmed.records == 1 && go.confirmed.tokens == total.tokens)
+                #expect(go.confirmed.usd == total.usd && go.confirmed.cny == nil && go.unattributed.records == 0)
+                #expect(go.tools.count == 1 && go.tools["zcode"]?.records == 1)
+            }
+            #expect(try ledger.subscriptionUsage(plan: .glmDomestic, interval: window).confirmed.records == 0)
+        }
+        do {
+            let ledger = try UsageLedger(url: ledgerURL)
+            try ledger.upsert(rows)
+            try ledger.upsert(rows)
+            try verify(ledger)
+            try ledger.db.execute("UPDATE event_facts SET channel='other',currency='CNY',amount=1,price_exact='1',price_version='2026.11.r5.3'")
+            try LedgerProjection.flush(ledger.db)
+            try LedgerProjection.save(ledger.db, "catalog", "2026.11.r5.3/" + PriceBook.updates.version)
+            #expect(try ledger.subscriptionUsage(plan: .openCodeGo, interval: window).confirmed.records == 0)
+        }
+        for _ in 0..<2 { try verify(UsageLedger(url: ledgerURL)) }
+    }
+}
+
 @Test func refusesChangingOrUnknownSQLiteSource() throws {
     try withDirectory { directory in
         let url = directory.appendingPathComponent("unknown.sqlite")

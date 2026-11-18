@@ -3,6 +3,28 @@ import Testing
 @testable import TokenDogCore
 
 @Suite struct LedgerRepricingTests {
+    @Test func scopedGoPriceChangesReachZCodeTemplatesOnce() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let ledger = try UsageLedger(url: dir.appending(path: "test.sqlite"))
+        let date = Date()
+        let providers = ["opencode-go-messages-2", "other"]
+        try ledger.upsert(providers.map { provider in
+            UsageEvent(id: provider, source: .zcode, sessionID: "s", model: "fixture", provider: provider,
+                       timestamp: date, input: 1_000_000, output: 0, cacheRead: 0)
+        })
+        let row = PriceRow(models: ["opencode-go/fixture"], currency: "USD", source: PriceFeed.modelsDev.url,
+                           since: date, input: 3, output: 4, read: 1, write: nil, rule: nil)
+        let catalog = PriceCatalog(official: PriceBook.updates.official, additional: ["opencode-go/fixture": [row]], version: "fixture")
+        #expect(try ledger.applyCatalog(catalog) == 1)
+        #expect(try ledger.applyCatalog(catalog) == 0)
+        let total = try ledger.totals()
+        #expect(total.events == 2 && total.pricedEvents == 1 && total.usd == 3)
+        let window = DateInterval(start: date, duration: 1)
+        let go = try ledger.subscriptionUsage(plan: .openCodeGo, interval: window)
+        #expect(go.confirmed.records == 1 && go.confirmed.usd == 3)
+    }
+
     @Test func independentDevinPromptOnlyEstablishesAnExhaustedCacheLane() {
         func result(_ read: Int?, _ write: Int?, context: Int?) -> (estimate: MoneyEstimate?, reason: String) {
             let event = UsageEvent(id: "usage", source: .devinCLI, sessionID: "s",

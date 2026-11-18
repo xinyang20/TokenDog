@@ -133,7 +133,7 @@ public enum PriceBook {
         return URL.applicationSupportDirectory.appending(path: "TokenDog/price-updates.json")
     }()
     static let updates = PriceUpdates(official: prices, url: historyURL)
-    static let rulesVersion = "2026.11.r5.3"
+    static let rulesVersion = "2026.11.r5.4"
     public static var catalogVersion: String { rulesVersion + "/" + updates.version }
     public static var catalogModels: [String] { updates.models }
     public static func rates(model: String, asOf time: Date = .now, provider: String? = nil, source recordedSource: SourceKind? = nil) -> MoneyEstimate? {
@@ -188,10 +188,10 @@ public enum PriceBook {
                 .first(where: { !$0.contains("/") && catalog.official[$0] != nil }) { model = known + "-fast" }
         }
         guard model != "codex-auto-review" else { return (nil, "unreported_review_model") }
-        let route = event.provider?.lowercased() ?? (event.source == .devinDesktop ? "devin" : nil)
+        let route = event.billingProvider ?? (event.source == .devinDesktop ? "devin" : nil)
         let allowed: String?
         switch (event.source, route) {
-        case (.cursor,"cursor"), (.devinCLI,"devin"), (.devinDesktop,"devin"), (.openCode,"opencode-go"), (.dsh,"opencode-go"):
+        case (.cursor,"cursor"), (.devinCLI,"devin"), (.devinDesktop,"devin"), (.openCode,"opencode-go"), (.dsh,"opencode-go"), (.zcode,"opencode-go"):
             allowed = route
         default: allowed = nil
         }
@@ -302,7 +302,7 @@ public enum PriceBook {
 
     static func estimate(_ event: UsageEvent, using rows: [PriceRow]) -> MoneyEstimate? {
         guard let model = event.model else { return nil }
-        return valuation(event, model: canonicalModel(model), provider: event.provider, using: rows).estimate
+        return valuation(event, model: canonicalModel(model), provider: event.billingProvider, using: rows).estimate
     }
 
     private static func valuation(_ event: UsageEvent, model: String, provider: String?, using rows: [PriceRow], referenceRate: Bool = false,

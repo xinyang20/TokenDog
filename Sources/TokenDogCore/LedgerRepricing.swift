@@ -125,8 +125,12 @@ extension UsageLedger {
                 // tariff. The provider is needed when matching its bare alias.
                 if scoped && (model != change.key || ["cursor", "devin", "opencode-go"].contains(components[0])) {
                     let hasProvider = "f.provider=? COLLATE NOCASE"
-                    predicates.append(components[0] == "devin" ? "(\(hasProvider) OR (f.source='devinDesktop' AND f.provider IS NULL))" : hasProvider)
-                    params.append(.text(components[0]))
+                    if components[0] == "opencode-go" {
+                        predicates.append("f.channel='opencode_go'")
+                    } else {
+                        predicates.append(components[0] == "devin" ? "(\(hasProvider) OR (f.source='devinDesktop' AND f.provider IS NULL))" : hasProvider)
+                        params.append(.text(components[0]))
+                    }
                 }
                 if let start = change.start {
                     predicates.append("f.event_time>=? AND h.hour>=?")
