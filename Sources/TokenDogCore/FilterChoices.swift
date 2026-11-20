@@ -7,6 +7,13 @@ public struct LedgerChoice: Sendable, Identifiable {
     public var id: String { key }
 }
 
+enum CodexReview {
+    static func matches(_ model: String?) -> Bool {
+        guard let model, model.localizedCaseInsensitiveContains("codex-auto-review") else { return false }
+        return PriceBook.canonicalModel(model) == "codex-auto-review"
+    }
+}
+
 // Model families are used only for filtering. The ledger retains the original model IDs.
 public enum FilterModel {
     public static func family(_ model: String) -> String {

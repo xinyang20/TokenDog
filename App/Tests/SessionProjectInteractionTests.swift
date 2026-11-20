@@ -5,6 +5,41 @@ import XCTest
 @testable import TokenDog
 
 @MainActor final class SessionProjectInteractionTests: XCTestCase {
+    func testReviewVisibilityPersistsAndUpdatesSessionList() async throws {
+        let key = "sessions.hideCodexAutoReview"
+        let old = DemoMode.defaults.object(forKey: key)
+        defer { DemoMode.defaults.set(old, forKey: key) }
+        DemoMode.defaults.removeObject(forKey: key)
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let url = folder.appending(path: "ledger.sqlite")
+        let service = try TokenDogService(databaseURL: url)
+        removeFixture(folder, after: service)
+        let ledger = try UsageLedger(url: url)
+        for (id, title, model) in [("normal", "Human chat", "gpt-6-sol"), ("audit", "Guardian check", "codex-auto-review")] {
+            try ledger.upsert([.init(id: id, source: .codex, sessionID: id, model: model, timestamp: .now, reportedTotal: 20)])
+            try ledger.syncSessions([.init(source: .codex, id: id, title: title)], source: .codex)
+        }
+        let store = DesktopStore()
+        XCTAssertFalse(store.hidesCodexAutoReview)
+        try await store.useDemonstrationService(service)
+        let previousGrouping = store.sessionGrouping
+        defer { store.sessionGrouping = previousGrouping }
+        store.sessionGrouping = .time
+        let host = NSHostingView(rootView: SessionsView(store: store))
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 1000, height: 700),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+        for hidden in [false, true, false] {
+            store.hidesCodexAutoReview = hidden
+            XCTAssertEqual(DesktopStore().hidesCodexAutoReview, hidden)
+            try await Task.sleep(for: .milliseconds(350))
+            let labels = try visibleLabels(in: host).map(\.0).joined(separator: " ")
+            XCTAssertTrue(labels.contains("Human chat"), labels)
+            XCTAssertEqual(labels.contains("Guardian check"), !hidden, labels)
+        }
+    }
+
     func testProjectSectionsAndRequestTableNavigation() async throws {
         let previousAliases = DemoMode.defaults.object(forKey: "projectAliases")
         defer { DemoMode.defaults.set(previousAliases, forKey: "projectAliases") }

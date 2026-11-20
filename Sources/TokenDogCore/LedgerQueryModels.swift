@@ -3,6 +3,7 @@ import Foundation
 public struct LedgerFilter: Equatable, Sendable {
   public var interval: DateInterval?
   public var source: SourceKind?
+  public var hidesCodexAutoReview = false
   public var includesToolSources: Bool
   public var project: String?
   public var model: String?

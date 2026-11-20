@@ -41228,6 +41228,47 @@
         }
       }
     },
+    "隐藏 Codex 自动审核会话": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatische Codex-Prüfsitzungen ausblenden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide Codex auto-review sessions"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex の自動レビューセッションを非表示にする"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex 자동 검토 세션 숨기기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏 Codex 自动审核会话"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隱藏 Codex 自動審核工作階段"
+          }
+        }
+      }
+    },
     "隐藏 Dock 栏图标": {
       "extractionState": "manual",
       "localizations": {

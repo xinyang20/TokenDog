@@ -128,8 +128,8 @@ import XCTest
         let log = folder.appending(path: "rollout-chat.jsonl")
         try Data("""
             {"type":"session_meta","payload":{"id":"chat"}}
-            {"type":"event_msg","payload":{"type":"user_message","message":"Synthetic question"}}
-            {"type":"event_msg","payload":{"type":"agent_message","message":"Synthetic answer"}}
+            {"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Synthetic question"}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":["user.text"]}}}
+            {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Synthetic answer"}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":["unknown"]}}}
             """.utf8).write(to: log)
         let previous = ["enabledSources", "sourcePaths"].map { ($0, DemoMode.defaults.object(forKey: $0)) }
         defer { for (key, value) in previous { DemoMode.defaults.set(value, forKey: key) } }

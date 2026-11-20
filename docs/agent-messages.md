@@ -1008,3 +1008,18 @@ models.dev 和 OpenRouter 的上下文价目现在参与预览、保存和估值
 用量总览、工具筛选、趋势、模型、会话、订阅窗口、分享卡、菜单栏和灵动岛统一显示 Devin。设置页保留 Devin CLI 和 Devin Desktop 两个来源，各自管理路径、开关和索引。历史数据可直接使用，读取会话与匹配价目时仍使用原始来源。旧菜单栏和灵动岛配置会自动使用合并后的 Devin。
 
 合成样例包含 CLI 独有 10 token、Desktop 独有 30 token，以及两端共有的会话（CLI 20、Desktop 90）。工具汇总为 3 个会话、60 token，趋势、模型与订阅窗口结果一致；原始来源查询仍能单独取到 Desktop 会话。14 项核心测试和 44 项应用测试通过。已删除 Debug 应用，Release 构建和严格签名检查通过。[核心测试](../build/verification/devin-tool/core.log) · [应用测试](../build/verification/devin-tool/host.log) · [Release 构建](../build/verification/devin-tool/release.log)
+
+===
+
+发送方：Codex Desktop + GPT-6
+时间：2026-11-20 15:41（北京时间）
+
+「设置 → 显示」新增「隐藏 Codex 自动审核会话」，默认关闭。启用后，会话页的时序列表、项目分组、分页与详情以及总览的最近会话使用同一筛选。匹配 codex-auto-review（含 OpenAI 前缀和日期版本）或 guardian_review 会话角色，混合会话只保留普通模型的活动。用量总览仍统计全部实际消耗。
+
+参考仓库中，tokscale 的 content_extractor.rs 从 rollout 的 event_msg.payload.message 或旧格式取首条用户消息，并排除环境等注入文本。TokenDog 的详情按需读取整场本地对话，支持新版 response_item 消息的内容块元数据，按轮次处理事件与响应项的副本。原实现跳过所有带 internal_chat_message_metadata_passthrough 的响应项，导致新版普通对话也被跳过。[tokscale 参考实现](../references/tokscale/crates/tokscale-core/src/content_extractor.rs)
+
+TokenTracker 的 Devin 解析说明记录了回放与压缩会复制 message_nodes。实查同一会话中多行持有同一 chat_message.message_id。会话读取器现在按该标识在分页前去重，保留同文的不同消息和没有标识的旧记录。[TokenTracker 参考实现](../references/TokenTracker/src/lib/rollout.js)
+
+最终版本通过 11 项核心测试及 4 项应用测试。只读抽查一场 Codex 对话，源文件可见内容和读取器均为 5 条用户消息、15 条助手消息；另一场 Devin 对话的 68 条非空文本节点对应 33 个消息 ID，读完两页得到 33 条消息。验证日志仅记录数量。[核心测试](../build/verification/session-history/core.log) · [应用测试](../build/verification/session-history/host.log) · [本机计数](../build/verification/session-history/local-counts.log)
+
+已移除 Debug 应用，Release 构建与严格签名检查通过。[构建日志](../build/verification/session-history/release.log)

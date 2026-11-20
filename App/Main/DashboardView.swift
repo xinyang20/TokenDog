@@ -9,6 +9,10 @@ struct DashboardView: View {
     @State private var dollars = false
     @State private var trendRange = TrendRange()
     @State private var sharing = false
+    @State private var visibleRecent: [LedgerSession] = []
+    private var recentReport: ViewQueries.ReportKey? {
+        store.hidesCodexAutoReview ? query.completedReport : nil
+    }
     init(store: DesktopStore) {
         self.store = store
         query = store.query
@@ -85,7 +89,7 @@ struct DashboardView: View {
                                 Spacer()
                                 Button("查看全部") { store.openSessions(from: .dashboard, group: .time) }.buttonStyle(.link)
                             }
-                            ForEach(data.recentSessions.prefix(6), id: \.stableID) { session in
+                            ForEach((store.hidesCodexAutoReview ? visibleRecent : data.recentSessions).prefix(6), id: \.stableID) { session in
                                 Button {
                                     store.openSessions(from: .dashboard, session: session.stableID)
                                 } label: {
@@ -97,6 +101,14 @@ struct DashboardView: View {
                 }
             }.padding(Theme.pagePadding).frame(maxWidth: .infinity, alignment: .leading)
         }.background(Theme.background)
+            .task(id: recentReport) {
+                visibleRecent = []
+                guard let report = recentReport, let service = store.queryService else { return }
+                var filter = report.filter
+                filter.hidesCodexAutoReview = true
+                let rows = try? await service.sessions(filter, limit: 6)
+                if !Task.isCancelled { visibleRecent = rows ?? [] }
+            }
             .sheet(isPresented: $sharing) { ShareCardSheet(store: store) }
     }
     private func retry() {

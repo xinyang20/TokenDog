@@ -29,6 +29,77 @@ import Testing
         #expect(missing.messages.isEmpty)
     }
 
+    @Test func codexReadsCurrentDesktopBlocksAndSwitchesRepresentationBetweenTurns() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let archive = root.appending(path: "archived_sessions")
+        try FileManager.default.createDirectory(at: archive, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("""
+            {"type":"session_meta","payload":{"id":"chat"}}
+            {"type":"turn_context","payload":{"turn_id":"first","model":"gpt-6-sol"}}
+            {"type":"event_msg","payload":{"type":"user_message","message":"first question"}}
+            {"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"first question"}]}}
+            {"type":"response_item","payload":{"type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"progress"}]}}
+            {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"first answer"}]}}
+            {"type":"event_msg","payload":{"type":"agent_message","message":"first answer"}}
+            {"type":"turn_context","payload":{"turn_id":"second","model":"gpt-6-sol"}}
+            {"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"setup"},{"type":"input_text","text":"next question"}],"internal_chat_message_metadata_passthrough":{"turn_id":"second","content_item_kinds":["agents_md.instructions","user.text"]}}}
+            {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"next answer"}],"internal_chat_message_metadata_passthrough":{"turn_id":"second","content_item_kinds":["unknown"]}}}
+            {"type":"response_item","payload":{"type":"reasoning","content":[{"type":"text","text":"private"}]}}
+            {"type":"input","text":"<environment_context>injected"}
+            {"type":"input","text":"legacy question"}
+            {"type":"turn_context","payload":{"turn_id":"third","model":"codex-auto-review"}}
+            {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"review"}]}}
+            """.utf8).write(to: archive.appending(path: "rollout-renamed.jsonl"))
+        let source = LocalSource(kind: .codex, url: root)
+        let visible = try await SessionTranscript.read(source: source, sessionID: "chat", hidesCodexAutoReview: true)
+        #expect(visible.messages.map(\.text) == ["first question", "progress", "first answer", "next question", "next answer", "legacy question"])
+        let all = try await SessionTranscript.read(source: source, sessionID: "chat")
+        #expect(all.messages.last?.text == "review")
+    }
+
+    @Test func forkHeaderOwnsTranscriptAndReviewHeaderCanHideIt() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appending(path: "rollout-child.jsonl")
+        try Data("""
+            {"type":"session_meta","payload":{"id":"child","forked_from_id":"parent","thread_source":"guardian_review"}}
+            {"type":"session_meta","payload":{"id":"parent"}}
+            {"type":"input","text":"inherited"}
+            {"type":"agent_message","text":"review"}
+            """.utf8).write(to: file)
+        let source = LocalSource(kind: .codex, url: file)
+        let child = try await SessionTranscript.read(source: source, sessionID: "child")
+        #expect(child.messages.map(\.text) == ["inherited", "review"])
+        let parent = try await SessionTranscript.read(source: source, sessionID: "parent")
+        #expect(parent.messages.isEmpty)
+        let hidden = try await SessionTranscript.read(source: source, sessionID: "child", hidesCodexAutoReview: true)
+        #expect(hidden.messages.isEmpty)
+    }
+
+    @Test func devinReplayCopiesUseMessageIdentityBeforePagination() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appending(path: "sessions.db")
+        let db = try SQLiteConnection(file, flags: SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE)
+        try db.execute("""
+            CREATE TABLE message_nodes(session_id TEXT,chat_message TEXT);
+            WITH RECURSIVE seq(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM seq WHERE n<30)
+            INSERT INTO message_nodes SELECT 's',json_object('role','user','message_id',n,'content','again') FROM seq;
+            INSERT INTO message_nodes SELECT * FROM message_nodes;
+            INSERT INTO message_nodes VALUES ('s','{"role":"assistant","message_id":"reply","content":""}'),
+              ('s','{"role":"assistant","message_id":"reply","content":"answer"}'),
+              ('s','{"role":"user","content":"again"}'),('s','{"role":"user","content":"again"}');
+            """)
+        let source = LocalSource(kind: .devinCLI, url: file)
+        let first = try await SessionTranscript.read(source: source, sessionID: "s")
+        let second = try await SessionTranscript.read(source: source, sessionID: "s", offset: 30)
+        #expect(first.hasMore && first.messages.count == 30)
+        #expect(!second.hasMore && second.messages.map(\.text) == ["again", "answer", "again", "again"])
+    }
+
     @Test func desktopFragmentsAndDSHMessagesStayInOrder() async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

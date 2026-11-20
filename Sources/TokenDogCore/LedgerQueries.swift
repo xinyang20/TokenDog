@@ -14,6 +14,15 @@ private struct Selection {
       clauses.append("source IN (" + sources.map { _ in "?" }.joined(separator: ",") + ")")
       parameters += sources.map { .text($0.rawValue) }
     }
+    if filter.hidesCodexAutoReview {
+      predicate("""
+        source<>'codex' OR (model_key NOT IN (
+          SELECT key FROM (SELECT DISTINCT model_key AS key FROM hourly) WHERE codex_review_model(key)
+        ) AND session_id NOT IN (
+          SELECT id FROM sessions WHERE source='codex' AND (role='guardian_review' OR codex_review_model(model))
+        ))
+        """)
+    }
     if let session { predicate("source=? AND session_id=?", .text(session.0.rawValue), .text(session.1)) }
     if let project = filter.project { predicate("project_key=?", .text(project)) }
     if let model = filter.model { predicate("model_key=?", .text(model)) }

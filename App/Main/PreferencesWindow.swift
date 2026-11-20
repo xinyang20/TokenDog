@@ -63,6 +63,9 @@ struct PreferencesWindow: View {
             case .accounts: pane { QuotaConnections(center: quotas) }
             case .display: pane {
                 PageHeading(title: String(localized: "显示"), subtitle: String(localized: "主题、外观与桌面入口"))
+                Card {
+                    Toggle("隐藏 Codex 自动审核会话", isOn: $store.hidesCodexAutoReview)
+                }
                 MenuBarSettings(store: store, quotas: quotas)
                 Card {
                     @Bindable var appearance = AppearanceSettings.shared

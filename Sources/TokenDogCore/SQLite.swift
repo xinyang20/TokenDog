@@ -238,6 +238,14 @@ extension SQLiteConnection {
         }, nil, nil, nil)
         guard result == SQLITE_OK else { throw DatabaseError.sqlite(result) }
     }
+    func registerCodexReviewModel() throws {
+        let result = sqlite3_create_function_v2(handle, "codex_review_model", 1, SQLITE_UTF8 | SQLITE_DETERMINISTIC, nil, { context, _, args in
+            let model = args.flatMap { sqlite3_value_text($0[0]) }.map { String(cString: $0) }
+            sqlite3_result_int(context, CodexReview.matches(model) ? 1 : 0)
+        }, nil, nil, nil)
+        guard result == SQLITE_OK else { throw DatabaseError.sqlite(result) }
+    }
+
     func registerMoneyAggregate() throws {
         let result = sqlite3_create_function_v2(handle, "monthly_amounts", 9, SQLITE_UTF8, nil, nil, { context, _, args in
             guard let args, sqlite3_value_int(args[6]) + sqlite3_value_int(args[7]) > 0,

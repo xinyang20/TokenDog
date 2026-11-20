@@ -15,6 +15,7 @@ public final class UsageLedger: @unchecked Sendable {
         readDB = try SQLiteConnection(url, flags: SQLITE_OPEN_READONLY)
         try readDB.registerMoneyAggregate()
         try readDB.registerModelFamily()
+        try readDB.registerCodexReviewModel()
         try readDB.execute("PRAGMA query_only=ON")
         try db.transaction {
             let version = try db.prepare("PRAGMA user_version")

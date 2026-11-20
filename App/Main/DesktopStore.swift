@@ -52,6 +52,9 @@ struct CursorPreference: Codable {
     @Published var sessionGrouping = SessionGrouping(rawValue: DemoMode.defaults.string(forKey: "sessions.grouping") ?? "") ?? .time {
         didSet { DemoMode.defaults.set(sessionGrouping.rawValue, forKey: "sessions.grouping") }
     }
+    @Published var hidesCodexAutoReview = DemoMode.defaults.bool(forKey: "sessions.hideCodexAutoReview") {
+        didSet { DemoMode.defaults.set(hidesCodexAutoReview, forKey: "sessions.hideCodexAutoReview") }
+    }
     var sessionOpenedFromLink = false
     @Published var sessionInterval: DateInterval?
     @Published var sessionOrigin: Page?

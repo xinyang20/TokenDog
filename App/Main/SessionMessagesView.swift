@@ -4,6 +4,7 @@ import TokenDogCore
 struct SessionMessagesView: View {
     let source: LocalSource
     let sessionID: String
+    var hidesCodexAutoReview = false
     @State private var page = 0
     @State private var result: TranscriptPage?
     @State private var failed = false
@@ -40,7 +41,7 @@ struct SessionMessagesView: View {
         }.task(id: [page, retry]) {
             result = nil; failed = false
             do {
-                let batch = try await SessionTranscript.read(source: source, sessionID: sessionID, offset: page * SessionTranscript.pageSize)
+                let batch = try await SessionTranscript.read(source: source, sessionID: sessionID, offset: page * SessionTranscript.pageSize, hidesCodexAutoReview: hidesCodexAutoReview)
                 if !Task.isCancelled { result = batch }
             } catch {
                 if !Task.isCancelled { failed = true }

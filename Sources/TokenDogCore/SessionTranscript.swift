@@ -13,7 +13,7 @@ public struct TranscriptPage: Sendable {
 /// On-demand reader for the explicitly selected local source. Conversation text never enters the usage ledger.
 public enum SessionTranscript {
     public static let pageSize = 30
-    private enum Stop: Error { case differentSession, full, foundRoles }
+    private enum Stop: Error { case differentSession, full }
     private struct Page {
         let offset: Int
         var seen = 0
@@ -30,7 +30,7 @@ public enum SessionTranscript {
         }
     }
 
-    public static func read(source: LocalSource, sessionID: String, offset: Int = 0) async throws -> TranscriptPage {
+    public static func read(source: LocalSource, sessionID: String, offset: Int = 0, hidesCodexAutoReview: Bool = false) async throws -> TranscriptPage {
         guard !sessionID.isEmpty, offset >= 0, source.kind != .cursor else { throw ImportError.incompatibleFormat }
         let files = try SourceLocator.files(for: source).sorted {
             let left = $0.path.contains(sessionID), right = $1.path.contains(sessionID)
@@ -44,8 +44,10 @@ public enum SessionTranscript {
                 case .droid:
                     guard DroidFiles.id(file) == sessionID, let log = DroidFiles.transcript(file, source: source) else { continue }
                     try lines(log, kind: .droid, sessionID: sessionID, page: &page)
-                case .codex, .dsh, .devinDesktop:
+                case .codex:
                     if SourceLocator.codexStateVersion(file) != nil { continue }
+                    try codex(file, session: sessionID, hideReview: hidesCodexAutoReview, page: &page)
+                case .dsh, .devinDesktop:
                     if source.kind == .devinDesktop && file.deletingPathExtension().lastPathComponent != sessionID { continue }
                     try lines(file, kind: source.kind, sessionID: sessionID, page: &page)
                 case .openCode, .zcode, .devinCLI:
@@ -118,29 +120,105 @@ public enum SessionTranscript {
         }.joined(separator: "\n")
     }
 
+    private static let injectedPrefixes = ["<environment_context>", "<system-reminder>", "<user_instructions>", "<turn_aborted>"]
+
+    private static func codexBody(_ payload: LogFields, role: String) -> String? {
+        guard payload.string("channel") != "analysis" else { return nil }
+        let metadata = payload.field("internal_chat_message_metadata_passthrough")
+        if role == "user", let blocks = payload["content"] as? [LogFields],
+           let kinds = metadata?["content_item_kinds"] as? [String] {
+            guard kinds.count == blocks.count else { return nil }
+            return text(zip(blocks, kinds).compactMap { block, kind in kind == "user.text" ? block : nil })
+        }
+        let body = payload.string("message") ?? text(payload["content"]) ?? payload.string("text")
+        if role == "user", let trimmed = body?.trimmingCharacters(in: .whitespacesAndNewlines),
+           injectedPrefixes.contains(where: trimmed.hasPrefix) { return nil }
+        return body
+    }
+
+    private static func codex(_ file: URL, session: String, hideReview: Bool, page: inout Page) throws {
+        // Older user response items can contain an expanded prompt. Prefer the chat event
+        // there. Identifiable user input and assistant messages can coexist with event-only
+        // messages in one turn, so reconcile exact copies one occurrence at a time.
+        struct EventCopy: Hashable {
+            let turn: String
+            let role: String
+            let text: String
+        }
+        func visit(_ handle: (String, LogFields, String) throws -> Void) throws {
+            var matched = false
+            var inheritedParent: String?
+            var contextNumber = 0
+            var turn = ""
+            try LineStream.read(file) { data, _ in
+                try Task.checkCancellation()
+                guard let row = try? JSONSerialization.jsonObject(with: data) as? LogFields,
+                      let type = row.string("type") else { return }
+                let payload = row.field("payload") ?? row
+                if type == "session_meta" {
+                    // A fork's native header may precede an embedded header for its parent.
+                    // Only the first header selects the file; unrelated rollouts stay outside it.
+                    if matched, let parent = inheritedParent, payload.string("id") == parent { return }
+                    guard payload.string("id")?.caseInsensitiveCompare(session) == .orderedSame else { throw Stop.differentSession }
+                    inheritedParent = payload.string("forked_from_id") ?? inheritedParent
+                    matched = true
+                }
+                guard matched else { return }
+                if type == "turn_context" || (type == "event_msg" && payload.string("type") == "task_started") {
+                    if let id = payload.string("turn_id") { turn = id }
+                    else if type == "turn_context" {
+                        contextNumber += 1
+                        turn = "context-\(contextNumber)"
+                    }
+                }
+                let messageTurn = payload.field("internal_chat_message_metadata_passthrough")?.string("turn_id")
+                try handle(type, payload, messageTurn ?? payload.string("turn_id") ?? turn)
+            }
+        }
+        func eventRole(_ type: String, _ payload: LogFields) -> String? {
+            switch type == "event_msg" ? payload.string("type") : type {
+            case "user_message", "input": "user"
+            case "agent_message": "assistant"
+            default: nil
+            }
+        }
+        var copies: [EventCopy: Int] = [:]
+        var userEventTurns = Set<String>()
+        var reviewTurns = Set<String>()
+        try visit { type, payload, turn in
+            if hideReview {
+                if type == "session_meta", payload.string("thread_source") == "guardian_review" || CodexReview.matches(payload.string("model")) {
+                    throw Stop.differentSession
+                }
+                if type == "turn_context", CodexReview.matches(payload.string("model")) { reviewTurns.insert(turn) }
+            }
+            if type == "event_msg", let role = eventRole(type, payload), let body = codexBody(payload, role: role),
+               !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                copies[EventCopy(turn: turn, role: role, text: body), default: 0] += 1
+                if role == "user" { userEventTurns.insert(turn) }
+            }
+        }
+        try visit { type, payload, turn in
+            guard !reviewTurns.contains(turn) else { return }
+            if let role = eventRole(type, payload) {
+                try page.append(role: role, text: codexBody(payload, role: role))
+            } else if type == "response_item", payload.string("type") == "message",
+                      let role = payload.string("role"), ["user", "assistant"].contains(role),
+                      let body = codexBody(payload, role: role) {
+                let copy = EventCopy(turn: turn, role: role, text: body)
+                if let count = copies[copy], count > 0 {
+                    copies[copy] = count == 1 ? nil : count - 1
+                    return
+                }
+                if role == "user", userEventTurns.contains(turn),
+                   payload.field("internal_chat_message_metadata_passthrough")?["content_item_kinds"] == nil { return }
+                try page.append(role: role, text: body)
+            }
+        }
+    }
+
     private static func lines(_ file: URL, kind: SourceKind, sessionID: String, page: inout Page) throws {
         var matched = kind == .devinDesktop
-        // Codex writes the same chat in both representations. Prefer visible chat events
-        // per role and only read response items for roles without those events.
-        var eventRoles = Set<String>()
-        if kind == .codex {
-            do {
-                try LineStream.read(file) { data, _ in
-                    try Task.checkCancellation()
-                    guard let row = try? JSONSerialization.jsonObject(with: data) as? LogFields else { return }
-                    let payload = row.field("payload")
-                    if row.string("type") == "session_meta" {
-                        guard payload?.string("id") == sessionID else { throw Stop.differentSession }
-                        matched = true
-                    } else if matched, row.string("type") == "event_msg", payload?.string("message") != nil {
-                        if payload?.string("type") == "user_message" { eventRoles.insert("user") }
-                        if payload?.string("type") == "agent_message" { eventRoles.insert("assistant") }
-                        if eventRoles.count == 2 { throw Stop.foundRoles }
-                    } else if !matched { throw Stop.differentSession }
-                }
-            } catch Stop.foundRoles {}
-            if !matched { return }
-        }
         var chunkRole: String?
         var chunks = ""
         var chunkID: String?
@@ -154,18 +232,7 @@ public enum SessionTranscript {
             try Task.checkCancellation()
             guard let row = try? JSONSerialization.jsonObject(with: data) as? LogFields else { return }
             let type = row.string("type")
-            if kind == .codex {
-                guard let payload = row.field("payload") else { return }
-                if type == "session_meta", payload.string("id") != sessionID { throw Stop.differentSession }
-                if type == "event_msg" {
-                    let role = ["user_message": "user", "agent_message": "assistant"][payload.string("type") ?? ""]
-                    try page.append(role: role, text: payload.string("message"))
-                } else if type == "response_item", payload.string("type") == "message",
-                          let role = payload.string("role"), !eventRoles.contains(role),
-                          payload["internal_chat_message_metadata_passthrough"] == nil {
-                    try page.append(role: role, text: text(payload["content"]))
-                }
-            } else if kind == .droid {
+            if kind == .droid {
                 if type == "session_start" {
                     if let id = row.string("id"), id != sessionID { throw Stop.differentSession }
                     matched = true
@@ -211,11 +278,11 @@ public enum SessionTranscript {
             guard columns.isSuperset(of: ["session_id", "chat_message"]) else { throw ImportError.incompatibleFormat }
             let query = try db.statement("""
                 SELECT json_extract(chat_message,'$.role'), json_extract(chat_message,'$.content'),
-                       json_type(chat_message,'$.content')
+                       json_type(chat_message,'$.content'), nullif(json_extract(chat_message,'$.message_id'),'')
                 FROM message_nodes WHERE session_id=? AND json_valid(chat_message)
                   AND json_extract(chat_message,'$.role') IN ('user','assistant') ORDER BY rowid
                 """, [.text(session)])
-            try collect(query, page: &page)
+            try collect(query, page: &page, messageIDColumn: 3)
             return
         }
         var selects: [String] = []
@@ -251,12 +318,18 @@ public enum SessionTranscript {
         try collect(query, page: &page)
     }
 
-    private static func collect(_ query: SQLiteStatement, page: inout Page) throws {
+    private static func collect(_ query: SQLiteStatement, page: inout Page, messageIDColumn: Int32? = nil) throws {
+        var seenIDs = Set<String>()
         while try query.next() {
             try Task.checkCancellation()
             guard let body = query.text(1) else { continue }
             let value = query.text(2) == "array" ? text(try? JSONSerialization.jsonObject(with: Data(body.utf8))) : body
-            if ["text", "array"].contains(query.text(2)) { try page.append(role: query.text(0), text: value) }
+            guard ["text", "array"].contains(query.text(2)), let value,
+                  !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            // Devin copies nodes during history rewrites. message_id identifies the turn
+            // across those copies; rowid, text and billing request ID do not.
+            if let id = messageIDColumn.flatMap(query.text), !seenIDs.insert(id).inserted { continue }
+            try page.append(role: query.text(0), text: value)
         }
     }
 }

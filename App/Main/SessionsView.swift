@@ -85,8 +85,9 @@ struct SessionsView: View {
         let dashboard: ViewQueries.ReportKey?
     }
     private var filter: LedgerFilter {
-        if let interval = store.sessionInterval { return store.filter.ledger(interval: interval) }
-        return store.filter.ledger()
+        var result = store.sessionInterval.map { store.filter.ledger(interval: $0) } ?? store.filter.ledger()
+        result.hidesCodexAutoReview = store.hidesCodexAutoReview
+        return result
     }
     private var key: Key {
         Key(filter: filter, search: search, currency: store.moneyMode, sort: sort,
@@ -115,6 +116,7 @@ struct SessionsView: View {
         .sheet(item: $editing) { ProjectAssignmentSheet(store: store, row: $0) }
         .onChange(of: search) { page = 0 }
         .onChange(of: store.filter) { page = 0; inspected = nil }
+        .onChange(of: store.hidesCodexAutoReview) { page = 0; inspected = nil; store.selectedSession = nil }
         .onChange(of: sort) { page = 0 }
         .onChange(of: store.sessionGrouping) { page = 0 }
         .onChange(of: store.selectedSession) { inspected = nil }
@@ -135,7 +137,7 @@ struct SessionsView: View {
     private var browser: some View {
         VStack(alignment: .leading, spacing: Theme.spacing) {
             if let data = query.dashboard {
-                let summary = store.sessionInterval == nil ? (data.totals, data.sessionCount, data.projectCount) : localSummary
+                let summary = store.sessionInterval == nil && !store.hidesCodexAutoReview ? (data.totals, data.sessionCount, data.projectCount) : localSummary
                 if let (totals, sessions, projects) = summary {
                     MetricRibbon(items: [
                         .init(label: String(localized: "会话数"), value: sessions.formatted(.number.locale(AppLanguage.locale)), icon: "bubble.left.and.bubble.right.fill"),
@@ -220,7 +222,7 @@ struct SessionsView: View {
         if !request.search.isEmpty { try? await Task.sleep(for: .milliseconds(150)) }
         guard !Task.isCancelled else { return }
         do {
-            if store.sessionInterval != nil {
+            if store.sessionInterval != nil || request.filter.hidesCodexAutoReview {
                 let data = try await service.dashboard(request.filter)
                 guard !Task.isCancelled else { return }
                 localSummary = (data.totals, data.sessionCount, data.projectCount)
@@ -446,7 +448,7 @@ private struct SessionDetail: View {
                     }
                 }
                 if let sourceURL, wantsMessages {
-                    SessionMessagesView(source: LocalSource(kind: selected.source, url: sourceURL), sessionID: selected.id)
+                    SessionMessagesView(source: LocalSource(kind: selected.source, url: sourceURL), sessionID: selected.id, hidesCodexAutoReview: filter.hidesCodexAutoReview)
                         .id(sourceURL)
                 } else {
                 RequestTable(rows: rows, selected: $inspected)
@@ -466,7 +468,10 @@ private struct SessionDetail: View {
         let f = filter
         let revision = store.revision
         do {
-            let s = try await service.session(source: selected.source, id: selected.id, filter: f)
+            guard let s = try await service.session(source: selected.source, id: selected.id, filter: f) else {
+                if !Task.isCancelled { session = nil; phase = .empty }
+                return
+            }
             let reading = selected.source == .droid ? try await service.droidReading(sessionID: selected.id) : nil
             let timing: SessionPerformance?
             if let performance, performanceRevision == revision { timing = performance }
@@ -481,7 +486,7 @@ private struct SessionDetail: View {
             rows = Array(items.prefix(100)).map(MeasurementRow.init)
             hasMore = items.count > 100
             if !rows.contains(where: { $0.id == inspected }) { inspected = nil }
-            phase = s == nil ? .empty : .ready
+            phase = .ready
         } catch { if !Task.isCancelled { phase = .failed } }
     }
 }
