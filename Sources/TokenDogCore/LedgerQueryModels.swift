@@ -3,6 +3,7 @@ import Foundation
 public struct LedgerFilter: Equatable, Sendable {
   public var interval: DateInterval?
   public var source: SourceKind?
+  public var includesToolSources: Bool
   public var project: String?
   public var model: String?
   public var modelFamily: String?
@@ -10,10 +11,11 @@ public struct LedgerFilter: Equatable, Sendable {
   public var grokBotOnly: Bool
   public init(
     interval: DateInterval? = nil, source: SourceKind? = nil, project: String? = nil,
-    model: String? = nil, modelFamily: String? = nil, provider: String? = nil, grokBotOnly: Bool = false
+    model: String? = nil, modelFamily: String? = nil, provider: String? = nil, grokBotOnly: Bool = false, includesToolSources: Bool = false
   ) {
     self.interval = interval
     self.source = source
+    self.includesToolSources = includesToolSources
     self.project = project
     self.model = model
     self.modelFamily = modelFamily
@@ -72,7 +74,7 @@ public struct LedgerPeriodUsage: Sendable {
   public let series: [LedgerSeriesPoint]
 }
 
-public struct ModelRateRoute: Sendable {
+public struct ModelRateRoute: Decodable, Sendable {
   public let source: SourceKind
   public let provider: String?
   public let lastActive: Date?

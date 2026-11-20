@@ -26,7 +26,7 @@ struct SourcesView: View {
                 Card {
                     HStack(alignment: .top) {
                         VStack(alignment: .leading, spacing: 5) {
-                            Label { Text(kind.label) } icon: { SourceBrandMark(source: kind) }.font(Theme.heading)
+                            Label { Text(kind.sourceLabel) } icon: { SourceBrandMark(source: kind) }.font(Theme.heading)
                             Text(store.statuses[kind] ?? (store.enabled.contains(kind) ? String(localized: "已启用") : String(localized: "未启用")))
                                 .font(Theme.label).foregroundStyle(Theme.muted)
                             Text(store.paths[kind]?.path ?? String(localized: "演示来源")).font(Theme.mono).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
@@ -67,7 +67,7 @@ struct SourcesView: View {
         .alert(String(localized: "清除所选来源的历史？"), isPresented: Binding(get: { clearCandidate != nil }, set: { if !$0 { clearCandidate = nil } }), presenting: clearCandidate) { kind in
             Button("取消", role: .cancel) {}
             Button("清除", role: .destructive) { Task { await store.clear(kind) } }
-        } message: { kind in Text(String(localized: "将清除 TokenDog 保存的 \(kind.label) 索引。")) }
+        } message: { kind in Text(String(localized: "将清除 TokenDog 保存的 \(kind.sourceLabel) 索引。")) }
     }
 
     private func choose(_ kind: SourceKind) {
@@ -76,7 +76,7 @@ struct SourcesView: View {
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.showsHiddenFiles = true
-        panel.title = String(localized: "选择 \(kind.label) 的数据来源")
+        panel.title = String(localized: "选择 \(kind.sourceLabel) 的数据来源")
         panel.begin { result in
             if result == .OK, let url = panel.url { store.setLocation(kind, url: url) }
         }

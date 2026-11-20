@@ -74,7 +74,7 @@ struct FilterPanel: View {
     private func options(_ dim: LedgerDimension) -> [Option] {
         let rows = query.choicesInterval == request.interval ? query.choices[dim] ?? [] : []
         if dim == .source {
-            return sorted(SourceKind.allCases.map { source in
+            return sorted(SourceKind.tools.map { source in
                 Option(id: source.rawValue, title: source.label, last: rows.first { $0.key == source.rawValue }?.lastActive)
             })
         }

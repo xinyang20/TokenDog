@@ -31,7 +31,7 @@ extension DesktopStore {
     }
 
     private var shareEarliest: Date? {
-        filter.source.map { sourceStats[$0]?.first } ?? sourceStats.values.compactMap(\.first).min()
+        filter.source.map { $0.toolSources.compactMap { sourceStats[$0]?.first }.min() } ?? sourceStats.values.compactMap(\.first).min()
     }
     private var shareProjectName: String? {
         filter.project.flatMap { key in query.choices[.project]?.first { $0.key == key }?.displayName }

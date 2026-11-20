@@ -9,7 +9,11 @@ private struct Selection {
     parameters += values
   }
   init(_ filter: LedgerFilter, timeColumn: String? = nil, session: (SourceKind, String)? = nil) {
-    if let source = filter.source { predicate("source=?", .text(source.rawValue)) }
+    if let source = filter.source {
+      let sources = filter.includesToolSources ? source.toolSources : [source]
+      clauses.append("source IN (" + sources.map { _ in "?" }.joined(separator: ",") + ")")
+      parameters += sources.map { .text($0.rawValue) }
+    }
     if let session { predicate("source=? AND session_id=?", .text(session.0.rawValue), .text(session.1)) }
     if let project = filter.project { predicate("project_key=?", .text(project)) }
     if let model = filter.model { predicate("model_key=?", .text(model)) }
@@ -108,7 +112,7 @@ private func amount(_ q: SQLiteStatement, _ start: Int32 = 0) -> LedgerTotals {
 private func dim(_ d: LedgerDimension) -> String {
   switch d {
   case .model: "model_key"
-  case .source: "source"
+  case .source: "CASE source WHEN 'devinDesktop' THEN 'devinCLI' ELSE source END"
   case .provider: "channel"
   case .project: "project_key"
   }
@@ -313,19 +317,19 @@ extension UsageLedger {
     -> [LedgerGroup]
   {
     let slices = Slices(filter, session: session)
-    let field = dim(dimension)
+    let field = dimension == .source ? "tool_key" : dim(dimension)
     let display = dimension == .project ? "min(display_name)" : field
     // Each group reads its winning model below. Compute the ranking once for
     // the entire selection, including the deterministic tie break.
     let q = try readDB.statement(
       """
-      WITH data AS (\(slices.sql)), model_weights AS (
+      WITH data AS (SELECT *,\(dim(.source)) AS tool_key FROM (\(slices.sql))), model_weights AS (
           SELECT \(field) AS grp,model_key AS candidate,SUM(tokens) AS weight FROM data GROUP BY grp,candidate
       ), ranked AS MATERIALIZED (
           SELECT grp,candidate,row_number() OVER(PARTITION BY grp ORDER BY weight DESC,candidate) AS rank FROM model_weights
       )
       SELECT \(field) AS grp,\(display),count(DISTINCT source||':'||session_id),max(last_at),
-             group_concat(DISTINCT source),(SELECT candidate FROM ranked WHERE ranked.grp=data.\(field) AND rank=1),
+             group_concat(DISTINCT tool_key),(SELECT candidate FROM ranked WHERE ranked.grp=data.\(field) AND rank=1),
              \(sums()) FROM data GROUP BY grp ORDER BY sum(tokens) DESC,grp
       """, slices.parameters)
     var reasons: [String: [String: Int]] = [:]
@@ -673,18 +677,20 @@ extension UsageLedger {
         try read {
             let slices = Slices(filter)
             let q = try readDB.statement("""
-                WITH data AS MATERIALIZED (\(slices.sql)), route_dates AS (
-                  SELECT source,model_key,rate_provider,max(last_at) AS latest FROM data GROUP BY source,model_key,rate_provider
-                ), routes AS (SELECT source,model_key,json_group_object(rate_provider,latest) AS payload
-                  FROM route_dates GROUP BY source,model_key)
-                SELECT source,model_key,payload,\(sums()) FROM data JOIN routes USING(source,model_key) GROUP BY source,model_key
+                WITH data AS MATERIALIZED (SELECT *,\(dim(.source)) AS tool_key FROM (\(slices.sql))), route_dates AS (
+                  SELECT tool_key,model_key,source,rate_provider,max(last_at) AS latest FROM data GROUP BY tool_key,model_key,source,rate_provider
+                ), routes AS (
+                  SELECT tool_key,model_key,json_group_array(json_object('source',source,'provider',nullif(rate_provider,''),'lastActive',latest)) AS payload
+                  FROM route_dates GROUP BY tool_key,model_key)
+                SELECT tool_key,model_key,payload,\(sums()) FROM data JOIN routes USING(tool_key,model_key) GROUP BY tool_key,model_key
                 """, slices.parameters)
             var result: [SourceModelUsage] = []
             while try q.next() {
                 guard let source = q.text(0).flatMap(SourceKind.init(rawValue:)) else { continue }
-                let entries = try JSONDecoder().decode([String: Double?].self,from:Data((q.text(2) ?? "{}").utf8))
-                let routes = entries.sorted { $0.key < $1.key }.map { provider,time in
-                    ModelRateRoute(source:source,provider:provider.isEmpty ? nil : provider,lastActive:time.map(Date.init(timeIntervalSince1970:)))
+                let decoder = JSONDecoder()
+                decoder.dateDecodingStrategy = .secondsSince1970
+                let routes = try decoder.decode([ModelRateRoute].self, from: Data((q.text(2) ?? "[]").utf8)).sorted {
+                    ($0.source.rawValue, $0.provider ?? "") < ($1.source.rawValue, $1.provider ?? "")
                 }
                 result.append(SourceModelUsage(source: source, model: q.text(1) ?? "", routes: routes, totals: amount(q, 3)))
             }

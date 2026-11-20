@@ -126,6 +126,43 @@ struct LedgerQueryTests {
     }
   }
 
+  @Test func devinToolCombinesSourcesAfterDeduplicationAndKeepsSessionAndPriceRoutes() throws {
+    try fixture { ledger, _ in
+      let start = Date(timeIntervalSince1970: 1_793_836_800)
+      let period = DateInterval(start: start, duration: 3600)
+      func row(_ source: SourceKind, _ session: String, _ input: Int) -> UsageEvent {
+        UsageEvent(id: source.rawValue + "/" + session, source: source, sessionID: session,
+                   model: "gpt-6-sol", provider: source == .devinCLI ? "devin" : nil,
+                   timestamp: start.addingTimeInterval(Double(input)), input: input, output: 0, cacheRead: 0, cacheWrite: 0)
+      }
+      try ledger.upsert([row(.devinDesktop, "shared", 90), row(.devinCLI, "shared", 20),
+                         row(.devinDesktop, "desktop", 30), row(.devinCLI, "cli", 10), row(.codex, "other", 100)])
+      let filter = LedgerFilter(interval: period, source: .devinCLI, includesToolSources: true)
+      let groups = try ledger.groups(.source, filter: filter)
+      let group = try #require(groups.first)
+      #expect(groups.count == 1 && group.key == SourceKind.devinCLI.rawValue)
+      #expect(group.sources == [.devinCLI] && group.sessionCount == 3)
+      #expect(group.totals.events == 3 && group.totals.tokens == 60)
+      #expect(group.lastActive == start.addingTimeInterval(30))
+      #expect(try ledger.totals(.init(source: .devinDesktop)).tokens == 30)
+      let choices = try ledger.filterChoices(in: period)
+      #expect(Set(choices[.source, default: []].map(\.key)) == ["devinCLI", "codex"])
+      let series = try ledger.series(filter, bucket: .hour, by: .source)
+      #expect(series.map(\.key) == ["devinCLI"] && series.first?.totals.tokens == 60)
+      let matrix = try ledger.sourceModels(filter)
+      let model = try #require(matrix.first)
+      #expect(matrix.count == 1 && model.source == .devinCLI && model.totals.tokens == 60)
+      #expect(model.routes.map(\.source) == [.devinCLI, .devinDesktop])
+      #expect(model.routes.map(\.provider) == ["devin", nil])
+      #expect(model.routes.map(\.lastActive) == [start.addingTimeInterval(20), start.addingTimeInterval(30)])
+      #expect(try ledger.session(source: .devinDesktop, id: "desktop", filter: filter)?.totals.tokens == 30)
+      #expect(try ledger.details(filter: filter).map(\.event.source).filter { $0 == .devinDesktop }.count == 1)
+      let window = try ledger.subscriptionUsage(plan: .devin, interval: period)
+      #expect(window.tools.count == 1 && window.tools["devinCLI"]?.tokens == 60)
+      #expect(window.unattributed.tokens == 60)
+    }
+  }
+
   @Test func devinPriorityAndCursorReviewAreReflectedInAllAggregates() throws {
     try fixture { ledger, url in
       let d = UsageEvent(id: "d", source: .devinDesktop, sessionID: "session", input: 20, output: 5)

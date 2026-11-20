@@ -211,7 +211,7 @@ private struct IslandBar: View {
       if reading.short == ShortFormat.speed(nil) {
         if tool == nil, let rate = store.scans.live.measuredRate {
           reading = .init(short: ShortFormat.speed(rate), description: store.scans.live.detail, scope: reading.scope)
-        } else if let (date, rate, source) = store.query.compact.latestTimed, tool == nil || tool == source {
+        } else if let (date, rate, source) = store.query.compact.latestTimed, tool == nil || tool?.tool == source.tool {
           let stamp = date.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: AppLanguage.locale))
           reading = .init(short: String(localized: "上次 ") + ShortFormat.speed(rate),
                           description: source.label + " · " + stamp, scope: reading.scope)

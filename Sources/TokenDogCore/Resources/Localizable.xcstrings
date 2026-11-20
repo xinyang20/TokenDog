@@ -739,43 +739,43 @@
         }
       }
     },
-    "Devin 本地活动未标明组织、订阅内额度或额外消费。同期用量以 CLI 优先，同一会话仅计一次。": {
+    "Devin 本地活动未标明组织、订阅内额度或额外消费。同一会话仅计一次。": {
       "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lokale Devin-Aktivitäten geben weder Organisation noch In-Abo-Kontingent oder Zusatzverbrauch an. Die gleichzeitige Nutzung priorisiert CLI; dieselbe Sitzung wird nur einmal gezählt."
+            "value": "Lokale Devin-Aktivitäten geben weder Organisation noch In-Abo-Kontingent oder Zusatzverbrauch an. Dieselbe Sitzung wird nur einmal gezählt."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Devin local activity does not specify organization, in-subscription quota, or extra consumption. Concurrent usage prioritizes CLI; the same session is counted only once."
+            "value": "Devin local activity does not specify organization, in-subscription quota, or extra consumption. The same session is counted only once."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Devinのローカル活動は、組織、サブスクリプション内の枠、または追加消費を明記していません。同時期の使用量はCLIを優先し、同一セッションは1回のみカウントされます。"
+            "value": "Devinのローカル活動は、組織、サブスクリプション内の枠、または追加消費を明記していません。同一セッションは1回のみカウントされます。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Devin 로컬 활동은 조직, 구독 내 쿼터 또는 추가 소비를 명시하지 않습니다. 동시 사용량은 CLI를 우선하며, 동일 세션은 한 번만 계산됩니다."
+            "value": "Devin 로컬 활동은 조직, 구독 내 쿼터 또는 추가 소비를 명시하지 않습니다. 동일 세션은 한 번만 계산됩니다."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Devin 本地活动未标明组织、订阅内额度或额外消费。同期用量以 CLI 优先，同一会话仅计一次。"
+            "value": "Devin 本地活动未标明组织、订阅内额度或额外消费。同一会话仅计一次。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "Devin 本機活動未標明組織、訂閱內額度或額外消費。同期用量以 CLI 優先，同一工作階段僅計一次。"
+            "value": "Devin 本機活動未標明組織、訂閱內額度或額外消費。同一工作階段僅計一次。"
           }
         }
       }

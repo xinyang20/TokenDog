@@ -143,7 +143,7 @@ extension DesktopStore {
             return .init(short: text == "—" ? text : periodLabel + text, description: full, scope: source)
         case .speed(let tool):
             let rates = scans.harnessMonitor.menuRates
-            let active = tool.map { rates[$0] } ?? rates.values.max { $0.date < $1.date }
+            let active = rates.filter { tool == nil || $0.key.tool == tool?.tool }.values.max { $0.date < $1.date }
             let value = ShortFormat.speed(active?.value)
             return .init(short: value, description: String(localized: "\(source) 当前输出速度 \(value)"), scope: source)
         case let .percent(id), let .reset(id), let .balance(id):

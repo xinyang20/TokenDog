@@ -139,10 +139,10 @@ struct WelcomeView: View {
             Image(systemName: "waveform.path.ecg").font(.largeTitle).foregroundStyle(Theme.accent)
             Text(store.isScanning ? String(localized: "正在读取本机用量") : store.scans.needsSetup ? String(localized: "发现本机的用量记录") : String(localized: "首次扫描完成")).font(Theme.title)
             Text("TokenDog 只在本机整理项目、模型和会话。扫描完成后，没有用量记录的来源会自动关闭。").foregroundStyle(Theme.muted)
-            ForEach(SourceKind.allCases, id: \.self) { kind in
+            ForEach(SourceKind.tools, id: \.self) { kind in
                 HStack {
                     Label { Text(kind.label) } icon: { SourceBrandMark(source: kind) }; Spacer()
-                    Text(store.activeSource == kind ? String(localized: "正在扫描") : store.statuses[kind] ?? String(localized: "等待读取")).font(Theme.label)
+                    Text(store.activeSource?.tool == kind ? String(localized: "正在扫描") : discoveryStatus(for: kind)).font(Theme.label)
                 }
             }
             if store.isScanning { ProgressView(value: Double(store.scans.finished), total: Double(store.scans.planned)) }
@@ -154,5 +154,13 @@ struct WelcomeView: View {
                 }
             }
         }.padding(26).frame(width: 460).tint(Theme.accent)
+    }
+
+    private func discoveryStatus(for tool: SourceKind) -> String {
+        let sources = tool.toolSources
+        let active = sources.filter(store.enabled.contains)
+        let messages = (active.isEmpty ? sources : active).compactMap { store.statuses[$0] }
+        var seen = Set<String>()
+        return messages.isEmpty ? String(localized: "等待读取") : messages.filter { seen.insert($0).inserted }.joined(separator: " · ")
     }
 }

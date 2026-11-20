@@ -3,14 +3,26 @@ import Foundation
 public enum SourceKind: String, CaseIterable, Codable, Sendable {
     case codex, dsh, devinCLI, devinDesktop, openCode, zcode, cursor, droid, claude
 
+    /// Reporting uses one tool identity while ingestion and session lookups retain their source.
+    public var tool: Self { self == .devinDesktop ? .devinCLI : self }
+    public static let tools = allCases.filter { $0 == $0.tool }
+    public var toolSources: [Self] { Self.allCases.filter { $0.tool == tool } }
+
+    public var sourceLabel: String {
+        switch self {
+        case .devinCLI: "Devin CLI"
+        case .devinDesktop: "Devin Desktop"
+        default: label
+        }
+    }
+
     public var label: String {
         switch self {
         case .droid: "Factory Droid"
         case .claude: "Claude Code"
         case .codex: "Codex"
         case .dsh: "DeepSeek Harness"
-        case .devinCLI: "Devin CLI"
-        case .devinDesktop: "Devin Desktop"
+        case .devinCLI, .devinDesktop: "Devin"
         case .openCode: "OpenCode"
         case .zcode: "ZCode"
         case .cursor: "Cursor"

@@ -25,6 +25,15 @@ enum MenuMetricChoice: Codable, Hashable {
     case reset(MenuQuotaID)
     case balance(MenuQuotaID)
 
+    var forDisplayTool: Self {
+        switch self {
+        case let .tokens(period, source): .tokens(period, source?.tool)
+        case let .dollars(period, source): .dollars(period, source?.tool)
+        case let .speed(source): .speed(source?.tool)
+        default: self
+        }
+    }
+
     var tool: SourceKind? {
         switch self {
         case .tokens(_, let tool), .dollars(_, let tool), .speed(let tool): tool
@@ -49,10 +58,14 @@ struct MenuBarConfiguration: Codable, Equatable {
 
     func normalized() -> Self {
         var result = self
-        switch icon {
-        case .tool(let tool) where commonTool != tool:
+        result.first = first?.forDisplayTool
+        result.second = second?.forDisplayTool
+        if first != second && result.first == result.second { result.second = nil }
+        if case .tool(let source) = icon { result.icon = .tool(source.tool) }
+        switch result.icon {
+        case .tool(let tool) where result.commonTool != tool:
             result.icon = .dog
-        case .hidden where metrics.isEmpty:
+        case .hidden where result.metrics.isEmpty:
             result.icon = .dog
         default:
             break
@@ -86,13 +99,19 @@ struct IslandConfiguration: Codable, Equatable {
 
     var metrics: [MenuMetricChoice] { [left, right].compactMap { $0 } }
 
+    func normalized() -> Self {
+        let first = left?.forDisplayTool
+        let second = right?.forDisplayTool
+        return Self(left: first, right: left != right && first == second ? nil : second)
+    }
+
     private static let key = "island.configuration.v1"
     private static let legacyKeys = ["islandLeftMetric", "islandRightMetric"]
 
     static func load(from defaults: UserDefaults, quota: () -> MenuQuotaID? = { nil }) -> Self {
         if let data = defaults.data(forKey: key),
            let stored = try? JSONDecoder().decode(Self.self, from: data) {
-            return stored
+            return stored.normalized()
         }
         let fallback = Self()
         func legacy(_ name: String, _ standard: MenuMetricChoice?) -> MenuMetricChoice? {
@@ -110,7 +129,7 @@ struct IslandConfiguration: Codable, Equatable {
     }
 
     func save(to defaults: UserDefaults) {
-        if let data = try? JSONEncoder().encode(self) {
+        if let data = try? JSONEncoder().encode(normalized()) {
             defaults.set(data, forKey: Self.key)
         }
     }

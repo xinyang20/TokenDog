@@ -196,7 +196,7 @@ extension UsageLedger {
         if let json = rows.text(18) { amounts.money = try JSONDecoder().decode([MoneyBucket].self, from: Data(json.utf8)) }
         if rows.integer(1) == 1 { results[i].confirmed.add(amounts) } else { results[i].unattributed.add(amounts) }
         results[i].models[model, default: .init()].add(amounts)
-        results[i].tools[tool, default: .init()].add(amounts)
+        results[i].tools[SourceKind(rawValue: tool)?.tool.rawValue ?? tool, default: .init()].add(amounts)
       }
       if plan == .factory {
         let crossing = try readDB.statement(bounds + """
@@ -273,7 +273,7 @@ struct SubscriptionAttribution {
     case .devin:
       confirmed = "0"
       eligible = "source IN ('devinCLI','devinDesktop')"
-      note = String(localized: "Devin 本地活动未标明组织、订阅内额度或额外消费。同期用量以 CLI 优先，同一会话仅计一次。", bundle: .module)
+      note = String(localized: "Devin 本地活动未标明组织、订阅内额度或额外消费。同一会话仅计一次。", bundle: .module)
       return
     case .deepSeekAPI:
       (channel, tools) = ("deepseek_api", "'dsh','openCode'")

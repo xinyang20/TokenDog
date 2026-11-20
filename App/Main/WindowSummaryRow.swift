@@ -60,7 +60,7 @@ struct WindowSummaryRow: View {
                             if let amount = usage.models[name] { amounts(name, amount) }
                         }
                         ForEach(usage.tools.keys.sorted(), id: \.self) { name in
-                            if let amount = usage.tools[name] { amounts(name, amount) }
+                            if let amount = usage.tools[name] { amounts(SourceKind(rawValue: name)?.label ?? name, amount) }
                         }
                         Text("缺时间 \(usage.untimedRecords) 条 · 跨窗口 \(usage.crossingRecords) 条")
                         Text(usage.note)

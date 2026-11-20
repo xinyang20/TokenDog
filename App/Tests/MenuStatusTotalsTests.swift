@@ -77,6 +77,22 @@ import XCTest
         XCTAssertEqual(current.usd, 0.014, accuracy: 0.0000001)
     }
 
+    func testDevinMenuAndWindowFiltersIncludeBothSources() async throws {
+        let service = try fixture([unpriced("cli", .devinCLI, 10, seconds: 1),
+                                   unpriced("desktop", .devinDesktop, 20, seconds: 2),
+                                   unpriced("other", .codex, 40, seconds: 3)])
+        let totals = MenuStatusTotals()
+        totals.reload(service: service, metrics: [.tokens(.today, .devinCLI), .dollars(.today, .devinDesktop)],
+                      revision: 1, now: midnight, calendar: calendar)
+        let devin = try key(.today, .devinCLI, midnight)
+        try await waitForKeys([devin], in: totals)
+        XCTAssertEqual(totals.values[devin]?.tokens, 30)
+        var selection = UsageFilter()
+        selection.source = .devinCLI
+        let result = try await service.totals(selection.ledger(interval: devin.interval))
+        XCTAssertEqual(result.tokens, 30)
+    }
+
     func testSharedKeyAndAbsentUnknownAndZeroReadings() async throws {
         let service = try fixture([
             priced("known-zero", input: 0, seconds: 0),

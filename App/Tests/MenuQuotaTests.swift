@@ -207,8 +207,8 @@ import XCTest
         let full = MenuStatusReading.fullDescription(for: readings)
         XCTAssertTrue(titles.allSatisfy { full.contains($0) })
 
-        let tools = ["Devin CLI", "Devin Desktop"].map { MenuStatusReading(short: "—", description: $0, scope: $0) }
-        let speeds = MenuStatusReading.labels(for: [.speed(.devinCLI), .speed(.devinDesktop)], readings: tools)
+        let tools = ["Devin", "Codex"].map { MenuStatusReading(short: "—", description: $0, scope: $0) }
+        let speeds = MenuStatusReading.labels(for: [.speed(.devinCLI), .speed(.codex)], readings: tools)
         XCTAssertNotEqual(speeds.first, speeds.last)
         XCTAssertTrue(speeds.allSatisfy { $0.hasSuffix(" —") })
         XCTAssertEqual(MenuStatusReading.labels(for: [.speed(.devinCLI)], readings: [tools[0]]), ["—"])

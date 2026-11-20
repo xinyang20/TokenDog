@@ -30,6 +30,22 @@ final class MenuBarConfigurationTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: "menuBarEnabled"))
     }
 
+    func testDevinSourcesAppearAsOneToolAndLegacySelectionsAreMerged() throws {
+        XCTAssertEqual(SourceKind.tools.filter { $0.label == "Devin" }, [.devinCLI])
+        XCTAssertEqual(SourceKind.devinCLI.toolSources.map(\.sourceLabel), ["Devin CLI", "Devin Desktop"])
+        let suite = "TokenDog.DevinPreferencesTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let menu = MenuBarConfiguration(icon: .tool(.devinDesktop), first: .tokens(.today, .devinCLI), second: .dollars(.week, .devinDesktop))
+        defaults.set(try JSONEncoder().encode(menu), forKey: "menuBar.configuration.v1")
+        let loaded = MenuBarConfiguration.load(from: defaults)
+        XCTAssertEqual(loaded.icon, .tool(.devinCLI))
+        XCTAssertEqual(loaded.metrics, [.tokens(.today, .devinCLI), .dollars(.week, .devinCLI)])
+        let island = IslandConfiguration(left: .speed(.devinDesktop), right: .speed(.devinCLI))
+        defaults.set(try JSONEncoder().encode(island), forKey: "island.configuration.v1")
+        XCTAssertEqual(IslandConfiguration.load(from: defaults).metrics, [.speed(.devinCLI)])
+    }
+
     func testToolIconRequiresOneCommonExplicitSource() {
         let config = MenuBarConfiguration(icon: .tool(.codex), first: .speed(.codex),
                                           second: .tokens(.week, .codex))

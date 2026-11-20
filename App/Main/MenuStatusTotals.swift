@@ -11,7 +11,7 @@ import TokenDogCore
         init?(_ period: MenuPeriod, source: SourceKind?, now: Date, calendar: Calendar) {
             guard let interval = period.interval(at: now, calendar: calendar) else { return nil }
             self.period = period
-            self.source = source
+            self.source = source?.tool
             self.interval = interval
         }
     }
@@ -44,7 +44,7 @@ import TokenDogCore
             var snapshot: [Key: LedgerTotals] = [:]
             for key in keys {
                 guard !Task.isCancelled else { return }
-                snapshot[key] = try? await service.totals(LedgerFilter(interval: key.interval, source: key.source))
+                snapshot[key] = try? await service.totals(LedgerFilter(interval: key.interval, source: key.source, includesToolSources: true))
             }
             guard let self, !Task.isCancelled, request == next else { return }
             values = snapshot

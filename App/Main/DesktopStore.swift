@@ -134,9 +134,10 @@ struct CursorPreference: Codable {
     var islandConfiguration: IslandConfiguration {
         get { savedIslandConfiguration }
         set {
-            guard newValue != savedIslandConfiguration else { return }
-            savedIslandConfiguration = newValue
-            newValue.save(to: DemoMode.defaults)
+            let value = newValue.normalized()
+            guard value != savedIslandConfiguration else { return }
+            savedIslandConfiguration = value
+            value.save(to: DemoMode.defaults)
             updateActivityObservation()
             reloadMenuTotals()
         }
@@ -188,7 +189,7 @@ struct CursorPreference: Codable {
         var rateSources = Set<SourceKind>()
         for metric in surfaceMetrics {
             guard case let .speed(source) = metric else { continue }
-            if let source { rateSources.insert(source) }
+            if let source { rateSources.formUnion(source.toolSources) }
             else { rateSources.formUnion(SourceKind.allCases) }
         }
         scans.observeHarnesses(island: islandEnabled, menuRateSources: rateSources)

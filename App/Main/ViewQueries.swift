@@ -66,7 +66,7 @@ extension UsageFilter {
         LedgerFilter(
             interval: interval, source: source, project: project,
             model: includesModelVariants ? nil : model, modelFamily: includesModelVariants ? model : nil,
-            provider: billingChannel, grokBotOnly: grokBotOnly)
+            provider: billingChannel, grokBotOnly: grokBotOnly, includesToolSources: true)
     }
 }
 extension Bucket {

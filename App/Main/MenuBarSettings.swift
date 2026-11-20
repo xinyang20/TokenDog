@@ -101,7 +101,7 @@ private struct MenuMetricSettings: View {
         switch choice {
         case .tokens, .dollars, .speed:
             ThemedPicker("工具", selection: Binding(get: { choice?.tool }, set: { changeTool($0) }),
-                         values: [nil] + SourceKind.allCases.map(Optional.some)) { $0?.label ?? String(localized: "全部工具") }
+                         values: [nil] + SourceKind.tools.map(Optional.some)) { $0?.label ?? String(localized: "全部工具") }
         default:
             EmptyView()
         }

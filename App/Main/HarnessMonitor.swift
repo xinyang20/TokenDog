@@ -159,7 +159,7 @@ final class HarnessMonitor: ObservableObject {
             return Display(headline: String(localized: "\(openTurn.source.label) · 等待任务更新"), detail: String(localized: "已收到任务开始记录，尚无结束或输出记录"), compactValue: String(localized: "等待更新"))
         }
         if !running.isEmpty {
-            let names = SourceKind.allCases.filter(running.contains).map(\.label).joined(separator: "、")
+            let names = SourceKind.tools.filter { !running.isDisjoint(with: $0.toolSources) }.map(\.label).joined(separator: "、")
             return Display(headline: String(localized: "\(names) · 已打开"), detail: String(localized: "等待新的任务或计量记录"), compactValue: String(localized: "已打开"))
         }
         return .idle

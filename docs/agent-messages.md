@@ -999,3 +999,12 @@ models.dev 和 OpenRouter 的上下文价目现在参与预览、保存和估值
 已核对 ZCode 的 model_usage.provider_id。真实 Go 请求使用 opencode-go-responses；已安装版本的 Go 模板还包括 opencode-go-chat、opencode-go-messages，重复创建的提供方从 -2 起编号。保留 ZCode 工具来源及原始 provider，只在渠道和价目匹配时使用 opencode-go，并在 Go 订阅窗口按原请求计数。GLM-5.3-Flash 的 Go 专属价目按每百万 token 计，美元输入 0.15、缓存读 0.03、输出 0.50。[Go 渠道价目](https://github.com/anomalyco/models.dev/blob/dev/providers/opencode-go/models/glm-5.3-flash.toml)
 
 规则版本 2026.11.r5.4 会校正旧账本中明确走 Go 的 ZCode 记录，连同小时汇总一起更新。33 项相关测试通过，覆盖重复导入、旧估值迁移、重复打开账本、价目更新、整小时与部分小时的订阅计数及其他渠道隔离。另用一条实际请求验证两次导入只计一次。Release 构建、严格签名和包内价目核对通过；正常重开新版后，只读核对日常账本，确认旧「其他渠道」记录已归入 Go，明细和小时汇总各计一条。[测试日志](../build/verification/zcode-go/core.log) · [构建日志](../build/verification/zcode-go/release.log)
+
+===
+
+发送方：Codex Desktop + GPT-6
+时间：2026-11-20 14:18（北京时间）
+
+用量总览、工具筛选、趋势、模型、会话、订阅窗口、分享卡、菜单栏和灵动岛统一显示 Devin。设置页保留 Devin CLI 和 Devin Desktop 两个来源，各自管理路径、开关和索引。历史数据可直接使用，读取会话与匹配价目时仍使用原始来源。旧菜单栏和灵动岛配置会自动使用合并后的 Devin。
+
+合成样例包含 CLI 独有 10 token、Desktop 独有 30 token，以及两端共有的会话（CLI 20、Desktop 90）。工具汇总为 3 个会话、60 token，趋势、模型与订阅窗口结果一致；原始来源查询仍能单独取到 Desktop 会话。14 项核心测试和 44 项应用测试通过。已删除 Debug 应用，Release 构建和严格签名检查通过。[核心测试](../build/verification/devin-tool/core.log) · [应用测试](../build/verification/devin-tool/host.log) · [Release 构建](../build/verification/devin-tool/release.log)

@@ -12,7 +12,8 @@ private struct ModelRow: Identifiable, Equatable {
         var quotes = [MoneyEstimate]()
         var descriptions = [String]()
         for route in routes ?? [] {
-            let lane = [route.source.label, route.provider].compactMap { $0 }.joined(separator: " · ")
+            let provider = route.provider.flatMap { $0.lowercased() == route.source.label.lowercased() ? nil : $0 }
+            let lane = [route.source.label, provider].compactMap { $0 }.joined(separator: " · ")
             guard let quote = PriceBook.rates(model: group.key, asOf: route.lastActive ?? .now, provider: route.provider, source: route.source) else {
                 descriptions.append(String(localized: "\(lane) · 无适用价目"))
                 continue
@@ -23,7 +24,8 @@ private struct ModelRow: Identifiable, Equatable {
             descriptions.append(String(localized: "\(lane) · \(Self.price(quote)) · 缓存读 \(read) / 写 \(write)\n\(windowDate(quote.effectiveFrom)) · \(quote.sourceURL.absoluteString)"))
         }
         rates = quotes
-        rateDetail = descriptions.joined(separator: "\n")
+        var seen = Set<String>()
+        rateDetail = descriptions.filter { seen.insert($0).inserted }.joined(separator: "\n")
     }
     var id: String { group.key }
     var name: String { ShortFormat.model(group.key) }
@@ -151,7 +153,7 @@ struct ModelsView: View {
     private var sourceCards: some View {
         let bySource = Dictionary(grouping: matrix, by: \.source)
         let total = matrix.reduce(0) { $0 + $1.totals.tokens }
-        let sources = SourceKind.allCases.filter { bySource[$0] != nil }
+        let sources = SourceKind.tools.filter { bySource[$0] != nil }
         return VStack(alignment: .leading, spacing: 7) {
             GeometryReader { geometry in
                 HStack(spacing: 0) {
