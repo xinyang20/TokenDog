@@ -69,7 +69,7 @@ extension XCTestCase {
         let service = try XCTUnwrap(store.queryService)
         let days = TrendRange(bucket: .day).periods(now: .now, calendar: TrendRange.calendar)
         let points = try await service.series(.init(interval: DateInterval(start: days.first!.start, end: days.last!.end)), bucket: .day, by: .source)
-        XCTAssertEqual(Set(points.map(\.key)), Set(SourceKind.allCases.map(\.rawValue)))
+        XCTAssertEqual(Set(points.map(\.key)), Set(SourceKind.tools.map(\.rawValue)))
         for pack in ThemePack.allCases {
             appearance.pack = pack
             for dark in [false, true] {
@@ -84,7 +84,7 @@ extension XCTestCase {
                 try await capture(StackedTrend(points: points, periods: days, bucket: .day, by: .source, dollars: false) { _ in }
                     .padding(18).background(Theme.surface), name: mode + "-trend", size: CGSize(width: 900, height: 240), dark: dark)
                 store.menuBarEnabled = !dark
-                try await capture(PreferencesWindow(store: store, section: .display), name: mode + "-menu-settings", size: nil, dark: dark)
+                try await capture(PreferencesWindow(store: store, section: .surfaces), name: mode + "-menu-settings", size: nil, dark: dark)
                 try await capture(StatusPanel(store: store, quotas: quotas), name: mode + "-menu", size: nil, dark: dark)
                 var pointer = NSPoint.zero
                 let island = IslandController(pointerLocation: { pointer }, expandDelay: 0, collapseDelay: 0)
@@ -118,7 +118,12 @@ extension XCTestCase {
         let history = quotas.windowHistory
         let oldMode = store.moneyMode
         let oldWall = DemoMode.defaults.object(forKey: "wall.threeD")
-        defer { store.moneyMode = oldMode; DemoMode.defaults.set(oldWall,forKey:"wall.threeD") }
+        let oldRates = DemoMode.defaults.object(forKey: "prices.showsRates")
+        defer {
+            store.moneyMode = oldMode; DemoMode.defaults.set(oldWall,forKey:"wall.threeD")
+            DemoMode.defaults.set(oldRates, forKey: "prices.showsRates")
+        }
+        DemoMode.defaults.set(true, forKey: "prices.showsRates")
         XCTAssertFalse(store.automaticPrices)
         XCTAssertTrue(store.readsRates)
         XCTAssertFalse(store.monthlyRates.isEmpty)

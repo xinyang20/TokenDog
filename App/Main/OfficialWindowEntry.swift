@@ -82,35 +82,44 @@ struct OfficialWindowEntry: View {
     @State private var saving = false
     @State private var newAccount = false
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.spacing) {
-            PageHeading(title: String(localized: "录入官方窗口"), subtitle: String(localized: "按账户页面或官方导出的同一次观测填写。未知项留空。"))
-            Form {
-                Section {
-                    ThemedPicker("订阅", selection: $draft.plan, values: SubscriptionPlan.allCases.filter { $0 != .deepSeekAPI }) { $0.windowTitle }
-                    ThemedPicker("额度池", selection: $draft.pool, values: VisibleWindowDraft.pools(for: draft.plan)) { poolLabel($0) }
-                    Toggle("从本次起单独记录另一个账户", isOn: $newAccount)
-                    ThemedPicker("账期", selection: $draft.cycle, values: SubscriptionCycle.allCases) { $0.windowTitle }
-                    TextField("官网窗口名称", text: $draft.label, prompt: Text("例如每周额度或指定模型额度"))
-                    CalendarField(String(localized: "观测时间"), selection: $draft.observed, latest: .now)
-                    boundary(String(localized: "已知起始时间"), selection: $draft.start, initial: draft.observed.addingTimeInterval(-3600))
-                    boundary(String(localized: "已知重置时间"), selection: $draft.end, initial: draft.observed.addingTimeInterval(3600))
+        SheetScaffold(title: String(localized: "录入官方窗口"), subtitle: String(localized: "按账户页面或官方导出的同一次观测填写。未知项留空。")) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: Theme.spacing) {
+                    SettingsGroup {
+                        SettingsRow(String(localized: "订阅")) {
+                            ThemedPicker("订阅", selection: $draft.plan, values: SubscriptionPlan.allCases.filter { $0 != .deepSeekAPI }) { $0.windowTitle }.labelsHidden()
+                        }
+                        SettingsRow(String(localized: "额度池")) {
+                            ThemedPicker("额度池", selection: $draft.pool, values: VisibleWindowDraft.pools(for: draft.plan)) { poolLabel($0) }.labelsHidden()
+                        }
+                        SettingsToggle(String(localized: "从本次起单独记录另一个账户"), isOn: $newAccount)
+                        SettingsRow(String(localized: "账期")) {
+                            ThemedPicker("账期", selection: $draft.cycle, values: SubscriptionCycle.allCases) { $0.windowTitle }.labelsHidden()
+                        }
+                        field(String(localized: "官网窗口名称"), text: $draft.label, prompt: String(localized: "例如每周额度或指定模型额度"), width: 230)
+                        SettingsRow(String(localized: "观测时间")) {
+                            CalendarField(String(localized: "观测时间"), selection: $draft.observed, latest: .now, showsLabel: false)
+                        }
+                        boundary(String(localized: "已知起始时间"), selection: $draft.start, initial: draft.observed.addingTimeInterval(-3600))
+                        boundary(String(localized: "已知重置时间"), selection: $draft.end, initial: draft.observed.addingTimeInterval(3600))
+                    }
+                    SettingsGroup {
+                        field(String(localized: "已用比例（%）"), text: $draft.percent)
+                        field(String(localized: "原始单位"), text: $draft.unit, prompt: String(localized: "如 USD、credits、请求"))
+                        field(String(localized: "上限"), text: $draft.cap)
+                        field(String(localized: "已用量"), text: $draft.used)
+                        field(String(localized: "剩余额度"), text: $draft.remaining)
+                    }
                 }
-                Section {
-                    TextField("已用比例（%）", text: $draft.percent)
-                    TextField("原始单位", text: $draft.unit, prompt: Text("如 USD、credits、请求"))
-                    TextField("上限", text: $draft.cap)
-                    TextField("已用量", text: $draft.used)
-                    TextField("剩余额度", text: $draft.remaining)
-                }
-            }.formStyle(.grouped)
-            if let issue { Text(issue).font(Theme.label).foregroundStyle(Theme.danger) }
-            HStack {
-                Text("历史会标注「用户录入」。").font(Theme.small).foregroundStyle(Theme.muted)
-                Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(saving ? String(localized: "正在保存…") : String(localized: "保存观测")) { Task { await save() } }.buttonStyle(.borderedProminent)
             }
-        }.padding(18).frame(width: 500, height: 630)
+            if let issue { Text(issue).font(Theme.label).foregroundStyle(Theme.danger) }
+        } actions: {
+            Text("历史会标注「用户录入」。").font(Theme.small).foregroundStyle(Theme.muted)
+            Spacer()
+            Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button(saving ? String(localized: "正在保存…") : String(localized: "保存观测")) { Task { await save() } }.buttonStyle(DashboardButton(prominent: true))
+        }
+        .frame(width: 500, height: 630)
         .disabled(saving).interactiveDismissDisabled(saving)
         .onChange(of: draft.plan) { _, p in draft.pool = VisibleWindowDraft.pools(for: p)[0]; issue = nil }
     }
@@ -125,13 +134,18 @@ struct OfficialWindowEntry: View {
         }
     }
 
+    private func field(_ name: String, text: Binding<String>, prompt: String = "", width: CGFloat = 170) -> some View {
+        SettingsRow(name) {
+            TextField(name, text: text, prompt: Text(prompt)).labelsHidden().themedField().frame(width: width)
+        }
+    }
     private func boundary(_ name: String, selection: Binding<Date?>, initial: Date) -> some View {
-        HStack {
-            Toggle(name, isOn: Binding(get: { selection.wrappedValue != nil },
-                set: { selection.wrappedValue = $0 ? initial : nil }))
+        SettingsRow(name) {
             if selection.wrappedValue != nil {
                 CalendarField(name, selection: Binding(get: { selection.wrappedValue ?? initial }, set: { selection.wrappedValue = $0 }), showsLabel: false)
             }
+            Toggle(name, isOn: Binding(get: { selection.wrappedValue != nil },
+                set: { selection.wrappedValue = $0 ? initial : nil })).toggleStyle(ThemedSwitchStyle())
         }
     }
     private func poolLabel(_ pool: SubscriptionPool) -> String {

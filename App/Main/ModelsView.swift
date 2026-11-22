@@ -253,7 +253,7 @@ private struct ModelPriceTable: View {
         let known = knownTokens
         let pct = known > 0 ? Double(r.missing) / Double(known) : 0
         let reason = r.group.unpricedReasons.max(by: { $0.value < $1.value }).map { CoreLanguage.display($0.key) } ?? String(localized: "缺计量字段")
-        return String(localized: "\(reason) · 总 token 的 \(pct.formatted(.percent.locale(AppLanguage.locale).precision(.fractionLength(1))))")
+        return String(localized: "总 token 的 \(pct.formatted(.percent.locale(AppLanguage.locale).precision(.fractionLength(1)))) · \(reason)")
     }
 }
 

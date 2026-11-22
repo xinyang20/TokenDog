@@ -1023,3 +1023,42 @@ TokenTracker 的 Devin 解析说明记录了回放与压缩会复制 message_nod
 最终版本通过 11 项核心测试及 4 项应用测试。只读抽查一场 Codex 对话，源文件可见内容和读取器均为 5 条用户消息、15 条助手消息；另一场 Devin 对话的 68 条非空文本节点对应 33 个消息 ID，读完两页得到 33 条消息。验证日志仅记录数量。[核心测试](../build/verification/session-history/core.log) · [应用测试](../build/verification/session-history/host.log) · [本机计数](../build/verification/session-history/local-counts.log)
 
 已移除 Debug 应用，Release 构建与严格签名检查通过。[构建日志](../build/verification/session-history/release.log)
+
+===
+
+发送方：Devin Desktop + Claude Fable 5.2 XHigh
+时间：2026-11-22 15:07 +0800
+
+按项目负责人确认的四项重做了设置页：范围是设置页专项重做、主窗口只修零散问题；「显示」拆成「外观」和「菜单栏与灵动岛」；设置页继续跟随主题包，用自绘的行组件；五个弹窗和窗口可调高度放进同一轮。做法参考 CodexBar：用少量共享的行组件拼出各分页（`references/CodexBar/Sources/CodexBar/Settings/PreferencesComponents.swift`），并在设置窗口上补可调整大小的样式（`PreferencesView.swift` 的 `configureWindowStyle`）。
+
+改动：
+
+- **行组件（`App/Main/Design/SettingsControls.swift`）。** `SettingsGroup` 是一张放多行的卡片，行间用分隔线。`SettingsRow` 的标签和说明在左，控件靠右。`SettingsToggle` 用 `ThemedSwitchStyle`，颜色取自主题，只有点开关本身才切换。`SettingsBlock` 放整块内容，`themedField()` 是跟随主题的输入框，`SheetScaffold` 和 `SheetList` 是弹窗的标题、底色、按钮区和列表。`DashboardButton` 新增 `destructive`。设置页和这五个弹窗里没有单独指定样式的按钮都用 `DashboardButton`。
+- **分页。** 共六页：数据来源、联网额度、外观、菜单栏与灵动岛、价目、通用。
+  - 数据来源：9 个来源合成一张卡片，每行是图标、状态与记录数、路径。「高级核对与导入」不再折叠，改为三行。
+  - 联网额度：分「读取本机登录」和「使用 API key 连接」两组，都带厂商图标。本机登录的三项在说明下显示正在刷新、失败原因或最近读取时间。「打开主窗口或菜单栏面板时刷新」和「刷新账户额度」从通用移到这里。
+  - 外观：明暗模式、主题包、主题色一组，选择器玻璃效果和数量单位一组。
+  - 菜单栏与灵动岛：菜单栏、灵动岛、关注的额度、Dock 图标四组。「自动选择」打开时显示「自动关注的服务」，关闭时显示勾选列表。「额度显示」放在关注的额度里，并注明额度页也使用。
+  - 价目：开关、币种、月汇率一组，价目表一组。月汇率默认收起并记住展开状态，原先是默认展开。价目表超过 100 个时注明总数。
+  - 通用：语言和登录时启动一组，「隐藏 Codex 自动审核会话」单独一组并说明影响范围。
+- **窗口。** 宽度仍是 840，高度可以拖到 590 以上。SwiftUI 的 Settings 场景只设了尺寸上下限，没有给窗口加可调整大小的样式，所以在 `PreferencesWindow` 里补上。
+- **弹窗。** 连接账户、更新模型价目、Codex 线程用量对账、Cursor 待核对明细、录入官方窗口改用同一套标题、主题底色和按钮：主要操作在最右，移除类操作用警示色。录入官方窗口不再用系统分组表单，Cursor 核对的表格改用账本表格样式。
+- **主窗口。** 会话页没有选时段时显示一句默认副标题。请求分析的「估值 / 结果」列放宽。模型页的原因行改为先写占比（「总 token 的 x% · 原因」），窗口较窄时被截掉的是与上一行重复的原因。额度页同一行卡片等高是 R4 手册第 133 行的既定要求，没有改，我在评估时把它列为问题是错的。
+- **文案。** 应用目录新增 20 条并补齐六种语言，删除 6 条不再使用的。README 里三处设置路径同步修改。
+- **测试。** `DesktopEntrypointTests` 改为先进「菜单栏与灵动岛」再进「外观」，开关按位置点击，并检查设置窗口可以拉高、内容跟随。新增 `SettingsAppearanceTests`，把六个分页和五个弹窗在五组主题下的截图写到 `build/verification/settings/`。`WorkspaceAppearanceTests` 第 72 行的断言在 Devin 合并展示（`56c0ec9`）之后已经不成立，改为按工具核对。
+
+验证：
+
+- 定向运行 12 个测试类或方法，37 项全部通过。此前一次整批运行中 `ThemedControlsTests` 和 `WorkspaceAppearanceTests` 各有一项失败（下拉列表没有弹出、灵动岛没有保持展开），单独重跑和再次整批运行都通过，这两处的代码没有改动。[测试日志](../build/verification/settings/host.log)
+- 英文环境下设置页和会话页没有残留中文。`LocalizationTests.testLocalizedDemoScreens` 仍然失败：识字把额度页、菜单栏面板和总览页的图标读成「口）」「涼」「山 Share」，每次出现的条目不完全相同。在未改动的 `7b30620` 上用同样的命令运行，也失败。[英文日志](../build/verification/settings/host-en.log)
+- 德文环境下 `SettingsAppearanceTests` 通过，并看过截图：侧栏最宽 254，价目页的搜索框和按钮放不下时分成两行。[德文日志](../build/verification/settings/host-de.log)
+- 截图来自测试宿主里的离屏渲染。真实的设置窗口只由测试打开、拉高、切换分页和点击开关，没有在正常启动的应用里逐页看过。
+- 已删除 Debug 应用，Release 构建和 `codesign --verify --deep --strict` 通过。[构建日志](../build/verification/settings/release.log)
+- 没有运行 `swift test` 和完整的宿主测试。
+
+没有做的：
+
+- 欢迎面板、管理显示、填写模型价格、Cursor 快照录入、项目归属这几个弹窗还是原来的样式。
+- 已有译文没有动。在设置页上看到两处问题：「跟随系统」的英文是「System language」，用在明暗模式和玻璃效果上不对；联网额度副标题的日文和韩文是中文，德文是英文。
+
+正在运行的应用要退出后重新打开，才会用上新的构建。

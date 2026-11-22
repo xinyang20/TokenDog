@@ -34,10 +34,8 @@ struct CursorReview: View {
   @State private var message: String?
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Text("Cursor 待核对明细").font(.title2.bold())
-      Text("这些记录与其他来源重叠，尚未计入总量。可指定同一账户的官方 CSV 和完整覆盖区间，在这段时间内以导出为准。")
-        .foregroundStyle(.secondary)
+    SheetScaffold(title: String(localized: "Cursor 待核对明细"),
+                  subtitle: String(localized: "这些记录与其他来源重叠，尚未计入总量。可指定同一账户的官方 CSV 和完整覆盖区间，在这段时间内以导出为准。")) {
       Group {
         if loading {
           ProgressView("正在读取待核对记录…")
@@ -56,38 +54,38 @@ struct CursorReview: View {
             TableColumn("模型") { row in Text(ShortFormat.model(row.model)) }
             TableColumn("项目") { row in Text(ShortFormat.project(row.project ?? "")).lineLimit(1) }
             TableColumn("会话关联") { row in Text(row.sessionID.hasPrefix(String(localized: "未关联会话/")) ? String(localized: "未关联") : String(localized: "已关联")) }
-          }
+          }.ledgerTableStyle(minimumRowHeight: 30)
         } else {
           ContentUnavailableView(
             String(localized: "没有待核对的记录"), systemImage: "checkmark.circle", description: Text("当前导入范围没有重叠记录。"))
         }
-      }.frame(maxWidth: .infinity, minHeight: 185)
+      }.frame(maxWidth: .infinity, minHeight: 185, maxHeight: .infinity)
       HStack {
-        Text(result.map { String(localized: "共 \($0.total) 条 · 每页 \($0.size) 条") } ?? String(localized: "正在查询记录数")).font(Theme.small)
+        Text(result.map { String(localized: "共 \($0.total) 条 · 每页 \($0.size) 条") } ?? String(localized: "正在查询记录数")).font(Theme.small).foregroundStyle(Theme.muted)
         Spacer()
         Button("上一页") { page = max(0, (result?.page ?? 0) - 1) }.disabled(
           loading || (result?.page ?? 0) == 0)
         Text(result.map { "\($0.page + 1) / \($0.last + 1)" } ?? "—").font(Theme.mono)
         Button(String(localized: "下一页")) { page = (result?.page ?? 0) + 1 }.disabled(
           loading || (result?.page ?? 0) >= (result?.last ?? 0))
-      }.controlSize(.small)
-      HStack {
-        Button("选择官方 CSV…") { chooseCSV() }
-        Text(csv?.lastPathComponent ?? String(localized: "尚未选择")).foregroundStyle(.secondary)
       }
       HStack {
+        Button("选择官方 CSV…") { chooseCSV() }
+        Text(csv?.lastPathComponent ?? String(localized: "尚未选择")).font(Theme.label).foregroundStyle(Theme.muted)
+          .lineLimit(1).truncationMode(.middle)
+        Spacer()
         CalendarField(String(localized: "开始"), selection: $start)
         CalendarField(String(localized: "结束（不含）"), selection: $end)
       }
-      if let message { Text(message).foregroundStyle(.secondary) }
-      HStack {
-        Spacer()
-        Button("完成") { dismiss() }.disabled(busy)
-        Button("导入并采用此覆盖区间") { Task { await apply() } }
-          .disabled(csv == nil || end <= start || busy || store.isScanning)
-      }
+      if let message { Text(message).font(Theme.label).foregroundStyle(Theme.muted) }
+    } actions: {
+      Spacer()
+      Button("完成") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
+      Button("导入并采用此覆盖区间") { Task { await apply() } }
+        .buttonStyle(DashboardButton(prominent: true))
+        .disabled(csv == nil || end <= start || busy || store.isScanning)
     }
-    .padding(24).frame(minWidth: 720, minHeight: 450)
+    .frame(minWidth: 720, minHeight: 450)
     .onAppear {
       if let rule = store.cursorPreference {
         csv = rule.file

@@ -99,7 +99,7 @@ struct SessionsView: View {
                 if let label = backTitle { Button(label, action: goBack).buttonStyle(DashboardButton()) }
                 PageHeading(title: String(localized: "会话"), subtitle: store.sessionInterval.map {
                     $0.start.formatted(Date.FormatStyle(date: .abbreviated, time: $0.duration <= 3600 ? .shortened : .omitted, locale: AppLanguage.locale))
-                } ?? "")
+                } ?? String(localized: "按时间或项目浏览会话，点开一项查看逐条请求。"))
                 Spacer()
             }
             FilterChips(store: store)

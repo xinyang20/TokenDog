@@ -71,27 +71,26 @@ struct LanguagePreference: View {
     @State private var initial = AppLanguage.selected(in: DemoMode.defaults)
     @State private var error: String?
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        SettingsRow(String(localized: "语言"), detail: error, warning: true) {
             ThemedPicker("语言", selection: $selection, values: ["system"] + AppLanguage.supported) {
                 $0 == "system" ? String(localized: "跟随系统") : AppLanguage.names[$0] ?? $0
             }
+            .labelsHidden()
             .onChange(of: selection) { _, value in AppLanguage.select(value, in: DemoMode.defaults) }
-            if selection != initial {
-                HStack {
-                    Text("重启后生效")
-                    Button("立即重启") {
-                        let configuration = NSWorkspace.OpenConfiguration()
-                        configuration.createsNewApplicationInstance = true
-                        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { app, failure in
-                            Task { @MainActor in
-                                if app != nil { NSApp.terminate(nil) }
-                                else { error = failure?.localizedDescription }
-                            }
+        }
+        if selection != initial {
+            SettingsRow(String(localized: "重启后生效")) {
+                Button("立即重启") {
+                    let configuration = NSWorkspace.OpenConfiguration()
+                    configuration.createsNewApplicationInstance = true
+                    NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { app, failure in
+                        Task { @MainActor in
+                            if app != nil { NSApp.terminate(nil) }
+                            else { error = failure?.localizedDescription }
                         }
                     }
                 }
             }
-            if let error { Text(error).foregroundStyle(Theme.warning) }
         }
     }
 }

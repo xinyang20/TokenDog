@@ -63,6 +63,7 @@ struct TokenDogApp: App {
         MenuBarExtra(isInserted: menuBarInsertion) { StatusPanel(store: store).environment(\.locale, AppLanguage.locale) } label: { MenuLabel(store: store) }
             .menuBarExtraStyle(.window)
         Settings { PreferencesWindow(store: store).environment(\.locale, AppLanguage.locale) }
+            .windowResizability(.contentSize)
     }
 
     private var menuBarInsertion: Binding<Bool> {

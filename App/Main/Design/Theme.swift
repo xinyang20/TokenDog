@@ -221,8 +221,12 @@ enum Theme {
     @MainActor static var title: Font {
         .system(size: 27, weight: current.titleDesign == .serif ? .semibold : .bold, design: current.titleDesign)
     }
+    @MainActor static var sheetTitle: Font {
+        .system(size: 19, weight: current.titleDesign == .serif ? .semibold : .bold, design: current.titleDesign)
+    }
     static let heading = Font.system(size: 15, weight: .semibold)
     @MainActor static var bigNumber: Font { .system(size: 28, weight: .semibold, design: current.numberDesign).monospacedDigit() }
+    static let body = Font.system(size: 13)
     static let label = Font.system(size: 12)
     static let small = Font.system(size: 11)
     static let mono = Font.system(size: 11, design: .monospaced)
@@ -393,6 +397,7 @@ struct NavigationItem: View {
             HStack(spacing: 10) {
                 Image(systemName: icon).font(.system(size: 14, weight: selected ? .semibold : .medium)).frame(width: 22)
                 Text(title).font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .lineLimit(1).minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
                 if selected { Capsule().fill(Theme.accent).frame(width: 4, height: 16) }
             }
@@ -405,11 +410,12 @@ struct NavigationItem: View {
 
 struct DashboardButton: ButtonStyle {
     var prominent = false
+    var destructive = false
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(Theme.label.weight(.semibold))
             .padding(.horizontal, 10).padding(.vertical, 6)
-            .foregroundStyle(prominent ? Theme.heroAccent : Theme.ink)
+            .foregroundStyle(prominent ? Theme.heroAccent : destructive ? Theme.danger : Theme.ink)
             .background(prominent ? Theme.heroStart : Theme.layer, in: RoundedRectangle(cornerRadius: 8))
             .opacity(enabled ? (configuration.isPressed ? 0.68 : 1) : 0.45)
             .contentShape(Rectangle())

@@ -248,7 +248,7 @@ struct RequestTable: View {
                     Text(RequestFormat.cost(row.detail)).help(([row.detail.estimate.map { $0.sourceURL.absoluteString + " · " + windowDate($0.effectiveFrom) }].compactMap { $0 } + row.detail.money.notes).joined(separator: "\n"))
                     Text(RequestFormat.outcome(row.event.outcome)).foregroundStyle(Theme.muted)
                 }
-            }.width(min: 63, ideal: 78)
+            }.width(min: 63, ideal: 122)
         }.ledgerTableStyle(minimumRowHeight: 44).font(Theme.small.monospacedDigit())
     }
 

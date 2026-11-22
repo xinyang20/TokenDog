@@ -3,43 +3,70 @@ import TokenDogCore
 
 struct QuotaConnections: View {
     @ObservedObject var center: QuotaCenter
+    @ObservedObject var store: DesktopStore
     @State private var selected: QuotaProvider?
     @State private var manualFactory = false
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.spacing) {
-            PageHeading(title: String(localized: "联网额度"), subtitle: String(localized: "手动填写的凭据保存在本机加密凭据库，每个平台可独立关闭。"))
+        PageHeading(title: String(localized: "联网额度"), subtitle: String(localized: "手动填写的凭据保存在本机加密凭据库，每个平台可独立关闭。"))
+        SettingsGroup(String(localized: "读取本机登录")) {
             ForEach(QuotaCenter.desktopKeys, id: \.self) { key in
-                Card {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(["codex": String(localized: "Codex 账户"), "cursor": String(localized: "Cursor 账户")][key] ?? String(localized: "Claude Code 账户")).font(Theme.heading)
-                            Text(["codex": String(localized: "通过本机 codex app-server 读取当前限额"),
-                                  "cursor": String(localized: "首次取得的访问令牌保存在本机加密凭据库，失效后重新读取 Cursor 登录")][key]
-                                 ?? String(localized: "从钥匙串读取 Claude Code 的访问令牌，仅查询 api.anthropic.com 的订阅额度；令牌保存在本机加密凭据库，不刷新登录"))
-                                .font(Theme.label).foregroundStyle(Theme.muted)
-                        }
-                        Spacer()
-                        Toggle("自动读取", isOn: Binding(get: { center.desktopEnabled.contains(key) },
-                                                       set: { center.setDesktopEnabled(key, $0) }))
-                            .toggleStyle(.switch).disabled(center.demoState != nil)
+                SettingsLine {
+                    account(key: key, title: ["codex": String(localized: "Codex 账户"), "cursor": String(localized: "Cursor 账户")][key] ?? String(localized: "Claude Code 账户")) {
+                        Text(["codex": String(localized: "通过本机 codex app-server 读取当前限额"),
+                              "cursor": String(localized: "首次取得的访问令牌保存在本机加密凭据库，失效后重新读取 Cursor 登录")][key]
+                             ?? String(localized: "从钥匙串读取 Claude Code 的访问令牌，仅查询 api.anthropic.com 的订阅额度；令牌保存在本机加密凭据库，不刷新登录"))
+                            .foregroundStyle(Theme.muted)
+                        if let state = desktopState(key) { Text(state.text).foregroundStyle(state.problem ? Theme.warning : Theme.good) }
                     }
+                } control: {
+                    Toggle("自动读取", isOn: Binding(get: { center.desktopEnabled.contains(key) },
+                                                   set: { center.setDesktopEnabled(key, $0) }))
+                        .toggleStyle(ThemedSwitchStyle()).disabled(center.demoState != nil)
                 }
             }
+        }
+        SettingsGroup(String(localized: "使用 API key 连接")) {
             ForEach(QuotaProvider.allCases, id: \.self) { provider in
-                Card {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(provider.label).font(Theme.heading)
-                            Text(center.status[provider] ?? (center.enabled.contains(provider) ? String(localized: "已连接") : String(localized: "未启用"))).font(Theme.label).foregroundStyle(Theme.muted)
-                        }
-                        Spacer()
-                        if provider == .factory { Button("手动记录") { manualFactory = true } }
-                        Button(center.enabled.contains(provider) ? String(localized: "管理") : String(localized: "连接")) { selected = provider }
+                SettingsLine {
+                    account(key: provider.rawValue, title: provider.label) {
+                        Text(center.status[provider] ?? (center.enabled.contains(provider) ? String(localized: "已连接") : String(localized: "未启用")))
+                            .foregroundStyle(Theme.muted)
                     }
+                } control: {
+                    if provider == .factory { Button("手动记录") { manualFactory = true } }
+                    Button(center.enabled.contains(provider) ? String(localized: "管理") : String(localized: "连接")) { selected = provider }
                 }
             }
-        }.sheet(item: $selected) { QuotaConnectionSheet(provider: $0, center: center) }
+        }
+        SettingsGroup(String(localized: "刷新时机"), footer: String(localized: "账户额度的刷新独立于本地文件扫描。")) {
+            SettingsToggle(String(localized: "打开主窗口或菜单栏面板时刷新"),
+                           detail: String(localized: "按平台分别计时：Devin 和 Cursor 超过 5 分钟，其他平台超过 1 分钟时刷新。"), isOn: $store.refreshOnOpen)
+            SettingsRow(String(localized: "刷新账户额度")) {
+                ThemedPicker("刷新账户额度", selection: $center.minutes, values: [0, 5, 15, 30]) {
+                    $0 == 0 ? String(localized: "仅手动") : String(localized: "\($0) 分钟")
+                }.labelsHidden()
+            }
+        }
+        .sheet(item: $selected) { QuotaConnectionSheet(provider: $0, center: center) }
         .sheet(isPresented: $manualFactory) { OfficialWindowEntry(center: center, plan: .factory) }
+    }
+
+    private func account<Detail: View>(key: String, title: String, @ViewBuilder detail: () -> Detail) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            ProviderTile(key: key, size: 26)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(Theme.body.weight(.medium)).foregroundStyle(Theme.ink)
+                Group { detail() }.font(Theme.small).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func desktopState(_ key: String) -> (text: String, problem: Bool)? {
+        guard center.desktopEnabled.contains(key) else { return nil }
+        if center.desktopRefreshing.contains(key) { return (String(localized: "正在刷新"), false) }
+        if let issue = center.displayedIssue(key) { return (issue.label + "。" + issue.action, true) }
+        let observed = center.displayedSnapshot(key)?.observedAt ?? center.lines(for: key).map(\.observedAt).max()
+        return observed.map { (String(localized: "最近读取 \(QuotaClock.time($0))"), false) }
     }
 }
 
@@ -75,52 +102,57 @@ struct QuotaConnectionSheet: View {
         return nil
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            PageHeading(title: String(localized: "连接 \(provider.label)"), subtitle: center.status[provider] ?? String(localized: "只读查询，可随时停用。"))
-            ForEach(Array(steps.enumerated()), id: \.offset) { i, text in
-                HStack(alignment: .top) { Text("\(i+1)").font(Theme.small.bold()).foregroundStyle(Theme.accent); Text(text) }
+        SheetScaffold(title: String(localized: "连接 \(provider.label)"), subtitle: center.status[provider] ?? String(localized: "只读查询，可随时停用。")) {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(steps.enumerated()), id: \.offset) { i, text in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("\(i+1)").font(Theme.small.bold()).foregroundStyle(Theme.accent)
+                        Text(text).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
-            if provider == .devin { TextField("组织 ID", text: $org) }
-            SecureField(provider == .devin ? String(localized: "Authorization 行或 Bearer 值") : String(localized: "账户 API key"), text: $key)
+            if provider == .devin { TextField("组织 ID", text: $org).themedField() }
+            SecureField(provider == .devin ? String(localized: "Authorization 行或 Bearer 值") : String(localized: "账户 API key"), text: $key).themedField()
             if let problem = validation ?? issue { Text(problem).foregroundStyle(Theme.danger).font(Theme.label) }
             if center.vaultNeedsReset || unreadable {
-                Button("重置无法解密的凭据库…", role: .destructive) { confirmReset = true }
+                Button("重置无法解密的凭据库…", role: .destructive) { confirmReset = true }.buttonStyle(DashboardButton(destructive: true))
             }
-            if center.demoState != nil { Text("演示模式使用合成快照，已关闭账户连接。").font(Theme.label) }
-            HStack {
-                if center.enabled.contains(provider) {
-                    Button("停用") { center.setEnabled(false, provider); dismiss() }
-                } else if center.hasStoredConfiguration(provider) {
-                    Button("恢复查询") { center.setEnabled(true, provider); center.refresh(provider); dismiss() }
-                }
-                if center.hasStoredConfiguration(provider) {
-                    Button("移除凭据", role: .destructive) {
-                        updateCredential { try await center.forget(provider) }
-                    }
-                }
-                Spacer(); Button("关闭") { dismiss() }
-                Button("连接并查询") {
-                    updateCredential { try await center.configure(provider, key: key, org: org) }
-                }.buttonStyle(.borderedProminent).disabled(key.isEmpty || validation != nil || center.demoState != nil)
+            if center.demoState != nil { Text("演示模式使用合成快照，已关闭账户连接。").font(Theme.label).foregroundStyle(Theme.muted) }
+        } actions: {
+            if center.enabled.contains(provider) {
+                Button("停用") { center.setEnabled(false, provider); dismiss() }
+            } else if center.hasStoredConfiguration(provider) {
+                Button("恢复查询") { center.setEnabled(true, provider); center.refresh(provider); dismiss() }
             }
-        }.textFieldStyle(.roundedBorder).padding(24).frame(width: 510).tint(Theme.accent)
-            .disabled(saving).interactiveDismissDisabled(saving)
-            .alert(String(localized: "重置全部手动配置的账户凭据？"), isPresented: $confirmReset) {
-                Button("取消", role: .cancel) {}
-                Button("保留旧库并重置", role: .destructive) {
-                    Task {
-                        saving = true
-                        defer { saving = false }
-                        do {
-                            let backup = try await center.resetUnreadableCredentials()
-                            unreadable = false
-                            issue = String(localized: "已保留 ") + backup.lastPathComponent + String(localized: "。请重新填写各账户凭据。")
-                        } catch { issue = String(localized: "重置未完成。请检查凭据目录权限，或重新读取当前账户。") }
-                    }
-                }
-            } message: {
-                Text("旧加密文件将保留在原目录。新凭据库为空，所有手动配置的账户都需要重新连接。")
+            if center.hasStoredConfiguration(provider) {
+                Button("移除凭据", role: .destructive) {
+                    updateCredential { try await center.forget(provider) }
+                }.buttonStyle(DashboardButton(destructive: true))
             }
+            Spacer()
+            Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("连接并查询") {
+                updateCredential { try await center.configure(provider, key: key, org: org) }
+            }.buttonStyle(DashboardButton(prominent: true)).disabled(key.isEmpty || validation != nil || center.demoState != nil)
+        }
+        .frame(width: 510)
+        .disabled(saving).interactiveDismissDisabled(saving)
+        .alert(String(localized: "重置全部手动配置的账户凭据？"), isPresented: $confirmReset) {
+            Button("取消", role: .cancel) {}
+            Button("保留旧库并重置", role: .destructive) {
+                Task {
+                    saving = true
+                    defer { saving = false }
+                    do {
+                        let backup = try await center.resetUnreadableCredentials()
+                        unreadable = false
+                        issue = String(localized: "已保留 ") + backup.lastPathComponent + String(localized: "。请重新填写各账户凭据。")
+                    } catch { issue = String(localized: "重置未完成。请检查凭据目录权限，或重新读取当前账户。") }
+                }
+            }
+        } message: {
+            Text("旧加密文件将保留在原目录。新凭据库为空，所有手动配置的账户都需要重新连接。")
+        }
     }
 
     private func updateCredential(_ action: @escaping @MainActor () async throws -> Void) {

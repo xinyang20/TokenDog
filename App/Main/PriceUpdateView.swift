@@ -11,42 +11,43 @@ struct PriceUpdateView: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("更新模型价目").font(.title2)
-            Text("预览会读取所选公开来源。确认后保存后备价格，并重算所选生效日期以来的估值。")
-                .font(.callout).foregroundStyle(.secondary)
-            ThemedPicker("公开价目源", selection: $source, values: PriceFeed.allCases) { $0.rawValue }.disabled(busy)
-            CalendarField(String(localized: "适用起始时间"), selection: $since, latest: .now)
-                .disabled(busy)
+        SheetScaffold(title: String(localized: "更新模型价目"),
+                      subtitle: String(localized: "预览会读取所选公开来源。确认后保存后备价格，并重算所选生效日期以来的估值。")) {
+            HStack(spacing: 20) {
+                ThemedPicker("公开价目源", selection: $source, values: PriceFeed.allCases) { $0.rawValue }
+                CalendarField(String(localized: "适用起始时间"), selection: $since, latest: .now)
+            }.disabled(busy)
             if let preview {
-                Text("可更新 \(preview.changes.count) 项 · 内置价优先 \(preview.protectedCount) 项")
+                Text("可更新 \(preview.changes.count) 项 · 内置价优先 \(preview.protectedCount) 项").font(Theme.label.weight(.semibold))
                 if preview.changes.isEmpty {
                     Text("当前生效日期没有可应用的差异。可选择另一个来源，或关闭窗口。")
-                        .font(.callout).foregroundStyle(.secondary)
+                        .font(Theme.label).foregroundStyle(Theme.muted)
                 }
-                List(preview.changes) { item in
-                    VStack(alignment: .leading) {
-                        Text(item.id).lineLimit(1)
-                        Text(item.summary).font(.caption).foregroundStyle(.secondary)
+                SheetList {
+                    ForEach(preview.changes) { item in
+                        SheetListRow {
+                            Text(item.id).font(Theme.label.weight(.medium)).lineLimit(1)
+                            Text(item.summary).font(Theme.small).foregroundStyle(Theme.muted)
+                        }
                     }
                 }
                 .frame(minHeight: 160)
             } else if busy {
-                ProgressView("正在读取 \(source.rawValue) 的公开价目…").frame(maxHeight: .infinity)
+                ProgressView("正在读取 \(source.rawValue) 的公开价目…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Text("点击「预览差异」查看可更新的模型、价格和生效区间。")
-                    .font(.callout).foregroundStyle(.secondary).frame(maxHeight: .infinity)
+                    .font(Theme.label).foregroundStyle(Theme.muted).frame(maxHeight: .infinity)
             }
-            if let error { Text(error).foregroundStyle(Theme.danger) }
-            HStack {
-                Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
-                Spacer()
-                Button("预览差异") { Task { await fetch() } }.disabled(busy)
-                Button(busy && preview != nil ? String(localized: "正在重算…") : String(localized: "确认并重算")) { Task { await apply() } }
-                    .disabled(busy || preview?.changes.isEmpty != false)
-            }
+            if let error { Text(error).font(Theme.label).foregroundStyle(Theme.danger) }
+        } actions: {
+            Spacer()
+            Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("预览差异") { Task { await fetch() } }.disabled(busy)
+            Button(busy && preview != nil ? String(localized: "正在重算…") : String(localized: "确认并重算")) { Task { await apply() } }
+                .buttonStyle(DashboardButton(prominent: true))
+                .disabled(busy || preview?.changes.isEmpty != false)
         }
-        .padding(20).frame(minWidth: 540, minHeight: 380)
+        .frame(minWidth: 540, minHeight: 380)
         .onChange(of: source) { _, _ in preview = nil }
         .onChange(of: since) { _, _ in preview = nil }
     }

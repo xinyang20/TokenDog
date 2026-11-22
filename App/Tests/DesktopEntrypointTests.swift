@@ -90,7 +90,7 @@ import XCTest
         return nil
     }
 
-    private func clickLabel(_ label: String, in window: NSWindow) async throws {
+    private func locate(_ label: String, in window: NSWindow) async throws -> CGPoint {
         let host = try XCTUnwrap(window.contentView)
         func location() throws -> CGPoint? { try visibleLabelPoint(label, in: host) }
         var point = try location()
@@ -106,7 +106,19 @@ import XCTest
                 if point != nil { break }
             }
         }
-        try click(XCTUnwrap(point, "在实际设置页面中没有找到 \(label)"), in: window)
+        return try XCTUnwrap(point, "在实际设置页面中没有找到 \(label)")
+    }
+
+    private func clickLabel(_ label: String, in window: NSWindow) async throws {
+        try click(try await locate(label, in: window), in: window)
+        try await Task.sleep(for: .milliseconds(350))
+    }
+
+    /// The switch sits at the trailing edge of the row that carries the label.
+    private func clickSwitch(_ label: String, in window: NSWindow) async throws {
+        let row = try await locate(label, in: window)
+        let edge = try XCTUnwrap(window.contentView).bounds.maxX - Theme.pagePadding - SettingsMetrics.rowInset
+        try click(CGPoint(x: edge - SettingsMetrics.switchSize.width / 2 - 4, y: row.y), in: window)
         try await Task.sleep(for: .milliseconds(350))
     }
 
@@ -119,7 +131,18 @@ import XCTest
         try await Task.sleep(for: .milliseconds(450))
         let settings = try XCTUnwrap(NSApp.windows.first { $0.isVisible && !windowsBefore.contains($0.windowNumber) && $0.frame.width >= 800 })
         defer { settings.close() }
-        try await clickLabel("显示", in: settings)
+        XCTAssertTrue(settings.styleMask.contains(.resizable), "设置窗口应可调整高度")
+        XCTAssertEqual(settings.contentMinSize.width, settings.contentMaxSize.width, accuracy: 1, "设置窗口宽度固定")
+        XCTAssertGreaterThan(settings.contentMaxSize.height, settings.contentMinSize.height + 200)
+        let opened = try XCTUnwrap(settings.contentView).bounds.size
+        print("TokenDog settings window opened at \(opened)")
+        settings.setContentSize(NSSize(width: opened.width, height: opened.height + 180))
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(settings.contentView?.bounds.height ?? 0, opened.height + 180, accuracy: 1, "拉高后内容区应跟随窗口")
+        XCTAssertEqual(scrollingPane(in: try XCTUnwrap(settings.contentView))?.frame.height ?? opened.height + 180, opened.height + 180, accuracy: 1)
+        settings.setContentSize(opened)
+        try await Task.sleep(for: .milliseconds(200))
+        try await clickLabel("菜单栏与灵动岛", in: settings)
         let host = try XCTUnwrap(settings.contentView)
         XCTAssertFalse(menuBarActive)
         let originalConfiguration = MenuBarConfiguration.load(from: DemoMode.defaults)
@@ -131,7 +154,7 @@ import XCTest
         }
         let inlineLabels = try visibleLabels(in: host).map(\.0).joined().replacingOccurrences(of: " ", with: "")
         for title in ["图标", "指标排列", "第一项", "第二项"] {
-            XCTAssertTrue(inlineLabels.contains(title), "关闭菜单栏时应能直接在显示页看到 \(title)：\(inlineLabels)")
+            XCTAssertTrue(inlineLabels.contains(title), "关闭菜单栏时应能直接在菜单栏与灵动岛页看到 \(title)：\(inlineLabels)")
         }
         try await clickLabel(originalConfiguration.stacked ? "单行" : "上下两行", in: settings)
         var edited = originalConfiguration
@@ -143,6 +166,7 @@ import XCTest
         let originalPack = appearance.pack, originalMode = appearance.mode
         let originalAccent = appearance.accentChoice
         defer { appearance.pack = originalPack; appearance.mode = originalMode; appearance.accentChoice = originalAccent }
+        try await clickLabel("外观", in: settings)
         try await clickLabel("紫罗兰", in: settings)
         XCTAssertEqual(appearance.accentChoice, .violet)
         XCTAssertEqual(DemoMode.defaults.string(forKey: "accentChoice"), AccentChoice.violet.rawValue)
@@ -159,22 +183,24 @@ import XCTest
         XCTAssertEqual(NSApp.appearance?.name, .aqua)
         XCTAssertFalse(menuBarActive)
         XCTAssertFalse(islandActive)
-        try await clickLabel("菜单栏入口", in: settings)
+        try await clickLabel("菜单栏与灵动岛", in: settings)
+        try await clickSwitch("菜单栏入口", in: settings)
         try await waitForMenuBar(true)
         XCTAssertTrue(menuBarActive, "菜单栏图标应实际出现")
         XCTAssertEqual(MenuBarConfiguration.load(from: DemoMode.defaults), edited)
         XCTAssertFalse(islandActive)
-        try await clickLabel("显示灵动岛", in: settings)
+        try await clickSwitch("显示灵动岛", in: settings)
         XCTAssertTrue(menuBarActive)
         XCTAssertTrue(islandActive, "灵动岛面板应实际出现")
-        try await clickLabel("菜单栏入口", in: settings)
+        try await clickSwitch("菜单栏入口", in: settings)
         try await waitForMenuBar(false)
         XCTAssertFalse(menuBarActive, "关闭菜单栏后系统状态项应移除")
         XCTAssertEqual(MenuBarConfiguration.load(from: DemoMode.defaults), edited, "关闭入口应保留图标、排列和两个指标位")
         XCTAssertTrue(islandActive)
-        try await clickLabel("显示灵动岛", in: settings)
+        try await clickSwitch("显示灵动岛", in: settings)
         XCTAssertFalse(menuBarActive)
         XCTAssertFalse(islandActive)
         XCTAssertTrue(settings.isVisible)
+        XCTAssertTrue(settings.styleMask.contains(.resizable), "切换分页和开关后仍可调整高度")
     }
 }
