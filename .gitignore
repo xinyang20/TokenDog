@@ -1,7 +1,13 @@
-# Local checkouts of upstream reference projects
+# 本地协作说明和参考仓库
+/AGENTS.md
 /references/
 
-# macOS, Xcode and Swift Package Manager user/build state
+# docs 中的文件默认忽略，保留目录匹配以支持逐个公开文件。
+# 如需公开某份文档，在下面追加具体路径，例如 !/docs/guide/setup.md。
+/docs/**
+!/docs/**/
+
+# macOS、Xcode 和 Swift Package Manager 的用户设置及构建产物
 .DS_Store
 xcuserdata/
 *.xcuserstate
@@ -14,7 +20,7 @@ DerivedData/
 *.dmg
 *.dSYM/
 
-# Local credentials, signing assets and user-specific configuration
+# 本机凭据、签名文件和私有配置
 .env
 .env.*
 !.env.example
@@ -23,7 +29,7 @@ DerivedData/
 *.mobileprovision
 *.provisionprofile
 
-# Private source data, local exports and diagnostic output
+# 私有数据、导出文件和诊断记录
 /local-data/
 /exports/
 *.db
