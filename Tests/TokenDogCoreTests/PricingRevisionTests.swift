@@ -182,7 +182,7 @@ struct PricingRevisionTests {
     let api = try #require(quote("DeepSeek-V4.1-Flash-1017", "deepseek"))
     #expect(api.currency == "CNY" && api.amount == 1 && api.sourceURL.host == "api-docs.deepseek.com")
     #expect(go.isCarriedForward && api.isCarriedForward)
-    #expect(quote("deepseek-v4.1-flash-expires-on-0910", "opencode-go") == nil)
+    #expect(quote("deepseek-v4.1-flash-expires-on-0910", "deepseek")?.amount == api.amount)
     #expect(PriceBook.rates(model: "gpt-5.3-codex-spark", asOf: holiday) == nil)
   }
 
@@ -251,6 +251,23 @@ struct PricingRevisionTests {
     #expect(PriceBook.estimate(event(.claude, "anthropic", "claude-fable-5-2", split: 100_000))?.amount == Decimal(string: "1.6"))
     // A tariff that lists neither a write rate nor a default lifetime has nothing to fall back on.
     #expect(PriceBook.valuation(event(.dsh, "deepseek", "deepseek-v4-pro")).reason == "缺适用的缓存写入单价或时长")
+  }
+
+  @Test func claudeStatsCacheRecordsAndUndatedWindowsArePriced() throws {
+    let day = try instant("2026-03-20T12:00:00Z")
+    let daily = try #require(PriceBook.estimate(UsageEvent(id: "stats:2026-03-20:claude-opus-4-6", source: .claude,
+      sessionID: ClaudeStatsCache.sessionID, model: "claude-opus-4-6", provider: "anthropic", timestamp: day,
+      input: 1_000_000, output: 0)))
+    #expect(daily.amount == 5 && daily.isCarriedForward)
+    let cache = try #require(PriceBook.estimate(UsageEvent(id: "stats:cache:claude-opus-4-6", source: .claude,
+      sessionID: ClaudeStatsCache.sessionID, model: "claude-opus-4-6", provider: "anthropic",
+      input: 0, output: 0, cacheRead: 1_000_000, cacheWrite: 1_000_000)))
+    #expect(cache.amount == Decimal(string: "6.75") && cache.isCarriedForward && cache.cacheWriteDefault == .fiveMinutes)
+    var window = UsageEvent(id: "w/snapshot/1", source: .droid, sessionID: "w", model: "claude-opus-5-5", provider: "anthropic",
+      input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0, reportedTotal: 1_000_000)
+    window.observationEnd = try instant("2026-11-20T12:00:00Z")
+    let droid = try #require(PriceBook.estimate(window))
+    #expect(droid.amount == 4 && !droid.isCarriedForward)
   }
 
   @Test func devinNamesThatCarryAReasoningEffortUseTheBareModelTariff() throws {

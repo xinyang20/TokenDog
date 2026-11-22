@@ -42,6 +42,8 @@ open build/Xcode/Build/Products/Release/TokenDog.app
 - GPT-6.2 Astra 和 Sol 的输入量超过 272,000 token 时，整次请求的输入与缓存单价乘 2，输出单价乘 1.5。Fast 是对应上下文标准价的 2 倍，Ultrafast 首发为 3 倍，自北京时间 2027 年 3 月 1 日 16:00 起为 6 倍。[OpenAI 官方价目](https://developers.openai.com/api/docs/pricing)
 - Factory Droid 和 Devin 的 Fast 变体在模型名后加 `-fast`。该变体没有自己的价目时，使用标准模型公开的 Fast 价目；标准模型也没有时，按标准价的 2 倍推算并注明。Claude Code 的快速模式同样按 2 倍推算。
 - Devin CLI、Cursor 用量缓存和 DSH 省略的缓存读写按 0 记录，Cursor 中不按 token 计量的调用记为 0 token。
+- 没有请求时间的记录也估值：Factory 起点不明的累计区间按区间结束时的价目，Claude Code `stats-cache.json` 中不带日期的缓存累计按该模型最早的价目，并标为「沿用」。`stats-cache.json` 的每日记录只含输入加输出，缓存读写另由缓存累计记录计价，每日记录按 0 计。
+- DeepSeek 预览模型 `deepseek-v4.1-flash-expires-on-0910` 按 `deepseek-v4.1-flash` 的价目估算。
 
 ## Factory Droid
 

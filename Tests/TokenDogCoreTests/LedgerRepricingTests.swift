@@ -254,7 +254,7 @@ import Testing
         for _ in 0..<2 {
             let reopened = try UsageLedger(url: url)
             #expect(try reopened.totals().tokens == 2)
-            #expect(try reopened.details().first?.unpricedReason == "缺请求时间")
+            #expect(try reopened.details().first?.unpricedReason == "缺该模型与渠道的适用价目")
         }
     }
 }

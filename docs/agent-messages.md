@@ -1062,3 +1062,26 @@ TokenTracker 的 Devin 解析说明记录了回放与压缩会复制 message_nod
 - 已有译文没有动。在设置页上看到两处问题：「跟随系统」的英文是「System language」，用在明暗模式和玻璃效果上不对；联网额度副标题的日文和韩文是中文，德文是英文。
 
 正在运行的应用要退出后重新打开，才会用上新的构建。
+
+===
+
+发送方：Devin Desktop + Claude Opus 5.5 High
+时间：2026-11-22 15:49 +0800
+
+按项目负责人在模型页截图上的标注补全价目。原因用本机账本只读排查：Claude Code 各模型的「缺请求时间」来自 `stats-cache.json` 不带日期的缓存累计，「有单价 · 缺计量」来自每日记录没有缓存分项（`missing_cache_read`）。Factory 有一条起点不明的累计快照也没有时间。
+
+改动：
+
+- **缺时间不再停止估值（`PriceBook.valuation`）。** 选价目时用请求时间，没有就用区间结束时间，都没有就沿用该模型最早的价目，并标为 carried。DeepSeek 分时加价在没有时间时不加价。
+- **stats-cache 每日记录。** 每日数字只含输入加输出，缓存另有累计记录，所以缓存读写按 0 计价。
+- **DeepSeek 预览模型。** `deepseek-v4.1-flash-expires-on-0910` 加入 `deepseek-v4.1-flash` 的两行价目，删除「预览模型当期单价未核实」的特例。
+- **用户输入价目。** 写入应用的补充价目文件 `~/Library/Application Support/TokenDog/price-updates.json`（不在仓库内），来源为 `tokendog://prices/manual`。`gpt-5.3-codex-spark`：OpenAI 没有公开单独的 API 价目（研究预览，API 只开放给少数伙伴），按 models.dev 所列 OpenAI 价目 USD 1.75 / 14，缓存读 0.175，与 `gpt-5.3-codex` 官方价相同，自 2026-02-12 起。`qwen4-max`：按阿里云 Qwen4-Max 官方价目 USD 1.5 / 4.5，缓存读 0.075，5 分钟显式缓存写入 1.875，自 2026-11-16 起，OpenCode Go 收录的价目相同（[models.dev](https://github.com/anomalyco/models.dev/blob/dev/providers/opencode-go/models/qwen4-max.toml)）。
+- **custom:gpt-6-astra-0。** 负责人确认保持 OpenAI 官方的默认 30 分钟写入档，没有改。
+- **价目规则版本** 升为 `2026.11.r5.5`。r5.1 到 r5.4 的账本只重算未估值的记录，r5.1 到 r5.3 仍按原样迁移 ZCode 的 Go 记录。
+- AGENTS.md 与 README「估值口径」补充缺时间和 stats-cache 每日记录的口径。
+
+验证：
+
+- 定向运行 `PricingRevisionTests`、`LedgerRepricingTests`、`SQLiteStoreTests`、`ClaudeCodeTests`，全部通过。新增合成样例覆盖 stats-cache 每日记录、不带日期的缓存累计和 Factory 起点不明的区间。[核心测试](../build/verification/price-fill/core.log)
+- 已删除 Debug 应用，Release 构建和 `codesign --verify --deep --strict` 通过。[构建日志](../build/verification/price-fill/release.log)
+- 重新启动 Release 后只读核对本机账本：截图中标注的 11 个模型不再有未估值记录。`claude-opus-4-6` 的缓存累计按 5 分钟默认档估得 USD 11,971.66，`gpt-5.3-codex-spark` 3,669 条合计 USD 78.93，`qwen4-max` 17 条合计 USD 0.21。没有运行完整测试。

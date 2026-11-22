@@ -133,7 +133,7 @@ public enum PriceBook {
         return URL.applicationSupportDirectory.appending(path: "TokenDog/price-updates.json")
     }()
     static let updates = PriceUpdates(official: prices, url: historyURL)
-    static let rulesVersion = "2026.11.r5.4"
+    static let rulesVersion = "2026.11.r5.5"
     public static var catalogVersion: String { rulesVersion + "/" + updates.version }
     public static var catalogModels: [String] { updates.models }
     public static func rates(model: String, asOf time: Date = .now, provider: String? = nil, source recordedSource: SourceKind? = nil) -> MoneyEstimate? {
@@ -307,12 +307,13 @@ public enum PriceBook {
 
     private static func valuation(_ event: UsageEvent, model: String, provider: String?, using rows: [PriceRow], referenceRate: Bool = false,
                                   speed: SpeedRequest? = nil) -> (estimate: MoneyEstimate?, reason: String) {
-        guard let time = event.timestamp else { return (nil, "missing_time") }
-        guard let row = rate(for: model, provider: provider, at: time, rows: rows) else {
+        // An undated record, such as Claude Code's cumulative cache totals or a Factory window
+        // without a known start, uses the end of its window, or else carries the earliest tariff.
+        let time = event.timestamp ?? event.observationEnd
+        guard let row = rate(for: model, provider: provider, at: time ?? .distantPast, rows: rows) else {
             switch model {
             case "cursor auto", "adaptive", "summarizer", "compactor", "grok-bot-default", "grok-bot-automation", "grok-bot-cua":
                 return (nil, "unresolved_route")
-            case "deepseek-v4.1-flash-expires-on-0910": return (nil, "unverified_preview_rate")
             case "swe-2-max", "swe-2-high", "swe-1-6-slow": return (nil, "unverified_public_rate")
             default: return (nil, "missing_rate")
             }
@@ -322,7 +323,7 @@ public enum PriceBook {
             if rate(for: model, provider: provider, at: start, rows: rows)?.since != row.since {
                 return (nil, "rate_boundary")
             }
-            if ["deepseek", "deepseek-go"].contains(row.rule), floor(start.timeIntervalSince1970 / 3600) != floor(time.timeIntervalSince1970 / 3600) {
+            if ["deepseek", "deepseek-go"].contains(row.rule), floor(start.timeIntervalSince1970 / 3600) != floor((time ?? start).timeIntervalSince1970 / 3600) {
                 return (nil, "hour_boundary")
             }
         }
@@ -332,7 +333,10 @@ public enum PriceBook {
         // cache-read count is provably zero. A missing total cannot establish that.
         let read: Int
         let devinContext = event.source == .devinCLI ? event.contextTokens.map { Decimal($0) } : nil
+        // Claude Code's stats-cache keeps cache counts in separate undated totals, so a daily figure has none.
+        let statsDay = event.source == .claude && event.sessionID == ClaudeStatsCache.sessionID && event.timestamp != nil
         if let count = event.cacheRead { read = count }
+        else if statsDay { read = 0 }
         else if let context = devinContext, let writes = event.cacheWrite, context == Decimal(input) + Decimal(writes) { read = 0 }
         else if let total = event.reportedTotal, Decimal(total) == Decimal(input) + Decimal(output) + Decimal(write) { read = 0 }
         else { return (nil, "missing_cache_read") }
@@ -341,7 +345,7 @@ public enum PriceBook {
         let devin = event.source == .devinCLI || event.source == .devinDesktop
         let meteredWrites = row.rule == "claude-cache" || (devin && model.hasPrefix("gpt-6"))
         let contextProvesZeroWrites = devinContext.map { $0 == Decimal(input) + Decimal(read) } ?? false
-        if meteredWrites, event.cacheWrite == nil, event.reportedTotal == nil, !contextProvesZeroWrites {
+        if meteredWrites, event.cacheWrite == nil, event.reportedTotal == nil, !contextProvesZeroWrites, !statsDay {
             return (nil, "missing_cache_write")
         }
         guard write >= 0, read >= 0 else { return (nil, "invalid_cache") }
@@ -383,6 +387,7 @@ public enum PriceBook {
             inputFactor = 2
             outputFactor = 1.5
         case "deepseek", "deepseek-go":
+            guard let time else { break }
             var utc = Calendar(identifier: .gregorian)
             utc.timeZone = TimeZone(secondsFromGMT: 0)!
             let parts = utc.dateComponents([.year, .month, .day, .weekday, .hour], from: time)
@@ -426,7 +431,7 @@ public enum PriceBook {
         return (MoneyEstimate(amount: amount, currency: row.currency, sourceURL: row.source, effectiveFrom: row.since,
                              inputPerMillion: inputRate * inputFactor, outputPerMillion: outputRate * outputFactor,
                              cacheReadPerMillion: readRate.map { $0 * inputFactor }, cacheWritePerMillion: writeRate.map { $0 * inputFactor },
-                             isCarriedForward: row.since > time, cacheWriteDefault: write > 0 ? defaultTTL : nil,
+                             isCarriedForward: time.map { row.since > $0 } ?? true, cacheWriteDefault: write > 0 ? defaultTTL : nil,
                              usesBaseContext: usesBaseContext, speedDefault: speedDefault), "")
     }
 }
