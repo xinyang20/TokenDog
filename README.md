@@ -44,6 +44,8 @@ open build/Xcode/Build/Products/Release/TokenDog.app
 - Devin CLI、Cursor 用量缓存和 DSH 省略的缓存读写按 0 记录，Cursor 中不按 token 计量的调用记为 0 token。
 - 没有请求时间的记录也估值：Factory 起点不明的累计区间按区间结束时的价目，Claude Code `stats-cache.json` 中不带日期的缓存累计按该模型最早的价目，并标为「沿用」。`stats-cache.json` 的每日记录只含输入加输出，缓存读写另由缓存累计记录计价，每日记录按 0 计。
 - DeepSeek 预览模型 `deepseek-v4.1-flash-expires-on-0910` 按 `deepseek-v4.1-flash` 的价目估算。
+- 项目负责人指定的免费模型按全 0 价目计，价格状态显示「免费模型」：Codex `codex-auto-review`，Cursor `Cursor Auto`、`grok-bot-default`、`grok-bot-automation`、`grok-bot-cua`、`agent_review`，Devin `swe-2-high`、`swe-2-max`、`swe-1-6-slow`、`compactor`、`summarizer`。价目为 0 时，记录缺少的计量分项不影响估值。
+- `gpt-daybreak-blue-latest` 是 OpenAI 指向 `gpt-5.6-sol` 的别名，按 `gpt-5.6-sol` 的官方价目估算。
 
 ## Factory Droid
 

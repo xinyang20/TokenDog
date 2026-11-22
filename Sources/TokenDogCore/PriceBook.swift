@@ -39,7 +39,7 @@ public struct MoneyEstimate: Equatable, Sendable {
     public var tier: String { LedgerVocabulary.tierLabel(tierCode) }
     var tierCode: String {
         let code: String
-        if sourceURL.scheme == "tokendog" { code = "manual" } else {
+        if sourceURL.scheme == "tokendog" { code = sourceURL.lastPathComponent == "free" ? "free" : "manual" } else {
             switch PriceFeed.allCases.first(where: { $0.url == sourceURL }) {
             case .liteLLM: code = "public_litellm"
             case .modelsDev: code = "public_modelsdev"
@@ -133,7 +133,7 @@ public enum PriceBook {
         return URL.applicationSupportDirectory.appending(path: "TokenDog/price-updates.json")
     }()
     static let updates = PriceUpdates(official: prices, url: historyURL)
-    static let rulesVersion = "2026.11.r5.5"
+    static let rulesVersion = "2026.11.r5.6"
     public static var catalogVersion: String { rulesVersion + "/" + updates.version }
     public static var catalogModels: [String] { updates.models }
     public static func rates(model: String, asOf time: Date = .now, provider: String? = nil, source recordedSource: SourceKind? = nil) -> MoneyEstimate? {
@@ -187,7 +187,6 @@ public enum PriceBook {
             else if let known = candidates.compactMap({ $0.hasSuffix("-fast") ? String($0.dropLast("-fast".count)) : nil })
                 .first(where: { !$0.contains("/") && catalog.official[$0] != nil }) { model = known + "-fast" }
         }
-        guard model != "codex-auto-review" else { return (nil, "unreported_review_model") }
         let route = event.billingProvider ?? (event.source == .devinDesktop ? "devin" : nil)
         let allowed: String?
         switch (event.source, route) {
@@ -200,7 +199,7 @@ public enum PriceBook {
             return (nil, "wrong_channel")
         }
         let base = (pieces.count == 2 && String(pieces[0]) == allowed) ? String(pieces[1]) : model
-        if ["cursor auto","auto","adaptive","summarizer","compactor","grok-bot-default","grok-bot-automation","grok-bot-cua"].contains(base) {
+        if ["auto","adaptive"].contains(base) {
             return (nil, "unresolved_route")
         }
         // Codex records the service tier a request ran at, Claude Code its speed.
@@ -311,12 +310,13 @@ public enum PriceBook {
         // without a known start, uses the end of its window, or else carries the earliest tariff.
         let time = event.timestamp ?? event.observationEnd
         guard let row = rate(for: model, provider: provider, at: time ?? .distantPast, rows: rows) else {
-            switch model {
-            case "cursor auto", "adaptive", "summarizer", "compactor", "grok-bot-default", "grok-bot-automation", "grok-bot-cua":
-                return (nil, "unresolved_route")
-            case "swe-2-max", "swe-2-high", "swe-1-6-slow": return (nil, "unverified_public_rate")
-            default: return (nil, "missing_rate")
-            }
+            return (nil, model == "adaptive" ? "unresolved_route" : "missing_rate")
+        }
+        // A tariff of zero costs nothing whatever the record leaves out.
+        if [row.input, row.output, row.read ?? 0, row.write ?? 0].allSatisfy({ $0 == 0 }) {
+            return (MoneyEstimate(amount: 0, currency: row.currency, sourceURL: row.source, effectiveFrom: row.since, inputPerMillion: 0,
+                                  outputPerMillion: 0, cacheReadPerMillion: 0, cacheWritePerMillion: 0, isCarriedForward: time.map { row.since > $0 } ?? true,
+                                  cacheWriteDefault: nil, usesBaseContext: false), "")
         }
         if !referenceRate && event.isDroidAggregate && event.total == nil { return (nil, "incomplete_droid") }
         if event.isDroidAggregate, let start = event.observationStart {

@@ -44,7 +44,7 @@ struct PricingRevisionTests {
       #expect(result.isCarriedForward == carried)
     }
     #expect(PriceBook.estimate(event("another-model", at: next), using: rows) == nil)
-    #expect(PriceBook.estimate(event("openai/codex-auto-review-2026-10-15", at: next)) == nil)
+    #expect(PriceBook.estimate(event("openai/codex-auto-review-2026-10-15", at: next))?.tierCode == "free")
   }
 
   @Test func manualPriceSupersedesTheProviderFeedFromItsEffectiveDate() throws {
@@ -201,7 +201,8 @@ struct PricingRevisionTests {
     #expect(StoredPriceTerms(grouped).baseContext == true && StoredPriceTerms(fast).baseContext == nil)
     #expect(quote("cursor-grok-4.6-high-fast", input: 1_000_000, read: 0, output: 0)?.amount == 4)
     #expect(quote("cursor-grok-4.6-medium", input: 1_000_000, read: 0, output: 0)?.amount == 2)
-    #expect(quote("grok-bot-default", input: 1_000, read: 0, output: 0) == nil)
+    let free = try #require(quote("grok-bot-default", input: 1_000, read: 0, output: 0))
+    #expect(free.amount == 0 && free.tierCode == "free" && !free.isCarriedForward)
   }
 
   @Test func namedHarnessRatesRemainVisibleWhenTheRequestIsUnpriceable() throws {
@@ -286,7 +287,7 @@ struct PricingRevisionTests {
         timestamp: date, input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0)
     }
     // A bare name without a tariff leaves the record as it was.
-    #expect(PriceBook.valuation(event("swe-2-max")).reason == "未核实该模型的每 token 公开单价")
+    #expect(PriceBook.valuation(event("swe-9-max")).reason == "缺该模型与渠道的适用价目")
     func price(_ model: String, _ input: Int) -> PriceRow {
       PriceRow(models: [model], currency: "USD", source: URL(string: "tokendog://prices/manual")!,
         since: date, input: Decimal(input), output: 0, read: 0, write: 0, rule: nil)

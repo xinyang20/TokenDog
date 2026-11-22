@@ -23,7 +23,7 @@ enum LedgerVocabulary {
         "claude_third_party": "Claude 第三方推理服务", "openai_unconfirmed": "OpenAI（付费渠道待确认）", "unknown": "渠道未知", "other": "其他渠道"
     ]
     static let tiers = [
-        "official": "官方价目", "manual": "自定义", "public_litellm": "公开价目 · LiteLLM",
+        "official": "官方价目", "manual": "自定义", "free": "免费模型", "public_litellm": "公开价目 · LiteLLM",
         "public_modelsdev": "公开价目 · models.dev", "public_openrouter": "公开价目 · OpenRouter",
         "official_cache_5m": "官方价目 · 缓存写入按默认 5 分钟估算",
         "official_cache_30m": "官方价目 · 缓存写入按默认 30 分钟估算",

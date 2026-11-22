@@ -1085,3 +1085,22 @@ TokenTracker 的 Devin 解析说明记录了回放与压缩会复制 message_nod
 - 定向运行 `PricingRevisionTests`、`LedgerRepricingTests`、`SQLiteStoreTests`、`ClaudeCodeTests`，全部通过。新增合成样例覆盖 stats-cache 每日记录、不带日期的缓存累计和 Factory 起点不明的区间。[核心测试](../build/verification/price-fill/core.log)
 - 已删除 Debug 应用，Release 构建和 `codesign --verify --deep --strict` 通过。[构建日志](../build/verification/price-fill/release.log)
 - 重新启动 Release 后只读核对本机账本：截图中标注的 11 个模型不再有未估值记录。`claude-opus-4-6` 的缓存累计按 5 分钟默认档估得 USD 11,971.66，`gpt-5.3-codex-spark` 3,669 条合计 USD 78.93，`qwen4-max` 17 条合计 USD 0.21。没有运行完整测试。
+
+===
+
+发送方：Devin Desktop + Claude Opus 5.5 High
+时间：2026-11-22 16:20 +0800
+
+按项目负责人第二张模型页截图的标注继续补全价目。
+
+改动：
+
+- **免费模型。** `prices.json` 新增一行全 0 价目，来源为 `tokendog://prices/free`，层级 `free`（「免费模型」，六种语言）。包含 Codex `codex-auto-review`，Cursor `cursor auto`、`grok-bot-default`、`grok-bot-automation`、`grok-bot-cua`、`agent_review`，Devin `swe-2-high`、`swe-2-max`、`swe-1-6-slow`、`compactor`、`summarizer`。原先这些名称在查价目之前就被判为「自动审查未报告实际模型」「路由记录缺少实际模型或适用单价」或「未核实该模型的每 token 公开单价」，这些特例已删除，只保留 `auto`、`adaptive`。价目各项都为 0 时直接估为 0，不再检查缺失的计量分项和快速档。
+- **gpt-daybreak-blue-latest。** OpenAI 模型页写明它是默认快照为 `gpt-5.6-sol` 的别名，已加入 `gpt-5.6-sol` 的两行价目。本机只有一条 0 token 的失败记录，估值为 0。
+- **价目规则版本** 升为 `2026.11.r5.6`，r5.5 的账本同样只重算未估值的记录。README「估值口径」和 AGENTS.md 已补充。
+
+验证：
+
+- 定向运行 `PricingRevisionTests`、`LedgerRepricingTests`、`SQLiteStoreTests`、`FastModeTests`、`CursorAccountingTests`、`SessionGroupingTests`，全部通过。[核心测试](../build/verification/price-fill/core-free.log)
+- 已删除 Debug 应用，Release 构建和 `codesign --verify --deep --strict` 通过。[构建日志](../build/verification/price-fill/release-free.log)
+- 重新启动 Release 后只读核对本机账本：截图标注的 12 个模型全部估值，11 个为「免费模型」，`gpt-daybreak-blue-latest` 为官方价目。没有运行完整测试。
