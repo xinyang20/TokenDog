@@ -35,11 +35,13 @@ struct QuotaConnections: View {
                     }
                 } control: {
                     if provider == .factory { Button("手动记录") { manualFactory = true } }
+                    if provider == .geminiWeb {
+                        Button("Google One") { googleSettings = true }.disabled(center.demoState != nil)
+                    }
                     Button(center.enabled.contains(provider) ? String(localized: "管理") : String(localized: "连接")) { selected = provider }
                 }
             }
         }
-        Button("Google One · Google AI") { googleSettings = true }.disabled(center.demoState != nil)
         SettingsGroup(String(localized: "刷新时机"), footer: String(localized: "账户额度的刷新独立于本地文件扫描。")) {
             SettingsToggle(String(localized: "打开主窗口或菜单栏面板时刷新"),
                            detail: String(localized: "按平台限频，避免反复打开窗口时重复查询。"), isOn: $store.refreshOnOpen)

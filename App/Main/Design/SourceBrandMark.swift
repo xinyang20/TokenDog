@@ -9,6 +9,7 @@ struct SourceBrandMark: View {
 
     @MainActor private static var images: [SourceKind: NSImage] = [:]
     @MainActor private static var missing = Set<SourceKind>()
+    @MainActor static let geminiImage = applicationIcon("com.google.GeminiMacOS") ?? NSImage(resource: .geminiMark)
 
     @MainActor static func installedImage(for source: SourceKind) -> NSImage? {
         if source == .claude { return AnthropicMark.image }
@@ -25,13 +26,18 @@ struct SourceBrandMark: View {
         case .antigravity: "com.google.antigravity"
         case .claude: ""
         }
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) ?? Self.applicationOnDisk(bundle) else {
+        let fallback = source == .antigravity ? NSImage(resource: .antigravityMark) : nil
+        guard let icon = applicationIcon(bundle) ?? fallback else {
             Self.missing.insert(source)
             return nil
         }
-        let icon = NSWorkspace.shared.icon(forFile: url.path)
         Self.images[source] = icon
         return icon
+    }
+
+    @MainActor private static func applicationIcon(_ bundle: String) -> NSImage? {
+        let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) ?? applicationOnDisk(bundle)
+        return url.map { NSWorkspace.shared.icon(forFile: $0.path) }
     }
 
     private static func applicationOnDisk(_ bundle: String) -> URL? {

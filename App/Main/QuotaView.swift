@@ -366,16 +366,8 @@ struct QuotaView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.spacing) {
                 HStack { PageHeading(title: String(localized: "额度"), subtitle: String(localized: "按账户的服务窗口查看\(NumberDisplay.shared.quotaLabel)、余额和下次重置时间。")); Spacer()
-                    Button("Google One") { googleSettings = true }.disabled(center.demoState != nil)
                     Button { showsVisibility = true } label: { Label("管理显示", systemImage: "slider.horizontal.3") }
                     Button { center.refreshAll() } label: { Label("立即刷新", systemImage: "arrow.clockwise") }.disabled(center.enabled.isEmpty && center.desktopEnabled.isEmpty)
-                }
-                if let membership = center.googleMembership {
-                    HStack {
-                        Text("Google One · " + membership.tier).font(Theme.label)
-                        if let price = membership.price { Text(price.formatted(.number) + " " + membership.currency) }
-                        if let renewal = membership.renewal { Text(String(localized: "续订日期") + " · " + renewal.formatted(date: .abbreviated, time: .omitted)) }
-                    }.font(Theme.small)
                 }
                 if let next = center.nextRefreshAt, !center.enabled.isEmpty || !center.desktopEnabled.isEmpty {
                     Text([center.lastRefreshAttempt.map { String(localized: "上次发起刷新 \(QuotaClock.time($0))") }, String(localized: "下次自动刷新 \(QuotaClock.time(next))")].compactMap { $0 }.joined(separator: " · ")).font(Theme.small).foregroundStyle(Theme.muted)
@@ -490,6 +482,13 @@ struct QuotaView: View {
                 }
                 if let help = presentation.guidance { Text(help).font(Theme.small).foregroundStyle(Theme.muted) }
                 if let plan = center.displayedSnapshot(key)?.plan { Text(LocalizedStringKey(plan)).font(Theme.label).foregroundStyle(Theme.muted) }
+                if key == "googleCredits", let membership = center.googleMembership {
+                    Text("Google One · " + membership.tier).font(Theme.label)
+                    if let price = membership.price { Text(price.formatted(.number) + " " + membership.currency).font(Theme.small) }
+                    if let renewal = membership.renewal {
+                        Text(String(localized: "续订日期") + " · " + renewal.formatted(date: .abbreviated, time: .omitted)).font(Theme.small)
+                    }
+                }
                 if key == "cursor", center.snapshots[key] != nil, center.desktopEnabled.contains(key), center.demoState == nil {
                     Button(center.showsManualCursor ? String(localized: "查看官方读数") : String(localized: "查看独立的手动快照")) { center.showsManualCursor.toggle() }
                         .buttonStyle(DashboardButton())
@@ -525,6 +524,9 @@ struct QuotaView: View {
                         if center.snapshots["factory.manual"] != nil && center.snapshots["factory"] != nil {
                             Button(center.displaysManualFactory ? String(localized: "查看 API") : String(localized: "查看手动")) { center.selectManualFactory(!center.displaysManualFactory) }
                         }
+                    } else if key == "googleCredits" {
+                        Button("Google One") { googleSettings = true }
+                            .buttonStyle(DashboardButton()).disabled(center.demoState != nil)
                     } else {
                         Button("额度换算") { calculator = key }.buttonStyle(DashboardButton())
                             .help("按已用比例和窗口上限换算额度")

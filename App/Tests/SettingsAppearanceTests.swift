@@ -67,6 +67,20 @@ import XCTest
         }
     }
 
+    func testGoogleOneActionSharesGeminiConnectionRow() async throws {
+        let store = try await workspaceFixture()
+        let center = QuotaCenter(demoState: .ready)
+        let view = VStack(alignment: .leading, spacing: Theme.spacing) {
+            QuotaConnections(center: center, store: store)
+        }.padding(Theme.pagePadding).background(Theme.background).buttonStyle(DashboardButton())
+        try await capture(view, name: "gemini-connection", size: CGSize(width: 650, height: 1100), dark: false) { host, _ in
+            let gemini = try XCTUnwrap(self.visibleLabelPoint("Gemini Apps", in: host))
+            let membership = try XCTUnwrap(self.visibleLabelPoint("Google One", in: host))
+            XCTAssertGreaterThan(membership.x, gemini.x)
+            XCTAssertLessThan(abs(membership.y - gemini.y), 15)
+        }
+    }
+
     func testSwitchTogglesOnlyFromTheControl() async throws {
         final class Box: ObservableObject { @Published var value = false }
         struct Harness: View {

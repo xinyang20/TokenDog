@@ -25,7 +25,7 @@ open -n build/Xcode/Build/Products/Release/TokenDog.app --args -TokenDogDemo
 
 ## Google One、Antigravity 与 Gemini Apps
 
-在「设置 → 联网额度」分别启用 **Antigravity** 和 **Google AI credits**。TokenDog 使用本机已登录的 agy（1.1.11 或更高版本）读取模型组的额度窗口和账户积分余额。应用运行期间沿用全局刷新间隔，默认每 5 分钟一次。打开「Google One · Google AI」可以填写会员页显示的套餐、个人或家庭范围、续订日及价格。只有确认 agy 与当前档案属于同一账户时，才勾选将后续额度记录归入该档案。
+在「设置 → 联网额度」分别启用 **Antigravity** 和 **Google AI credits**。TokenDog 使用本机已登录的 agy（1.1.11 或更高版本）读取模型组的额度窗口和账户积分余额。应用运行期间沿用全局刷新间隔，默认每 5 分钟一次。点击 Gemini Apps 行内的「Google One」，或从额度页的 Google AI credits 卡片进入，可以填写会员页显示的套餐、个人或家庭范围、续订日及价格。只有确认 agy 与当前档案属于同一账户时，才勾选将后续额度记录归入该档案。
 
 **Gemini Apps** 有独立的连接入口。用户可以在本机安全输入框填写自己网页会话的 Cookie。TokenDog 将其加密保存在本机，仅向 `gemini.google.com` 发送固定的网页额度查询，显示该账户返回的五小时和每周用量。会话失效后请重新连接。该查询来自网页内部实现，字段可能随网页更新。可在同一账户的官方页面对照读数。[Gemini Apps 额度页](https://gemini.google.com/usage)
 

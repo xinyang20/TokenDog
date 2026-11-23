@@ -518,8 +518,10 @@ struct ProviderTile: View {
         case "factory": SourceBrandMark(source: .droid, size: size)
         case "codex": SourceBrandMark(source: .codex, size: size)
         case "cursor": SourceBrandMark(source: .cursor, size: size)
-        case "antigravity": SourceBrandMark(source: .antigravity, size: size)
-        case "geminiWeb", "googleCredits": SourceBrandMark(source: nil, wordmark: "G", size: size)
+        case "antigravity", "googleCredits": SourceBrandMark(source: .antigravity, size: size)
+        case "geminiWeb":
+            Image(nsImage: SourceBrandMark.geminiImage).resizable().scaledToFit()
+                .frame(width: size, height: size).accessibilityHidden(true)
         case "claude": SourceBrandMark(source: .claude, size: size)
         case "go": SourceBrandMark(source: .openCode, size: size)
         case "devin": SourceBrandMark(source: .devinDesktop, size: size)
