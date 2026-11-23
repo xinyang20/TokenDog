@@ -97,6 +97,9 @@ extension UsageLedger {
             var matching = Set([change.key, last])
             // A source can store a scoped name while price lookup uses its base.
             if !scoped { for prefix in ["cursor/", "devin/", "opencode-go/"] { matching.insert(prefix + last) } }
+            if !scoped, last.hasPrefix("gemini-") {
+                matching.formUnion(["google/" + last, "models/" + last])
+            }
             // A changed unscoped fallback on an official Droid model also affects custom model aliases.
             if !scoped {
                 matching.formUnion(models.filter { key in

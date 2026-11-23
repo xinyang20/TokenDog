@@ -63,7 +63,12 @@ struct PricesPane: View {
                                 Text(model).lineLimit(1).truncationMode(.middle).help(model).frame(maxWidth: .infinity, alignment: .leading)
                                 Text(price.inputPerMillion.formatted(.number.locale(AppLanguage.locale)))
                                 Text(price.cacheReadPerMillion?.formatted(.number.locale(AppLanguage.locale)) ?? "—"); Text(price.outputPerMillion.formatted(.number.locale(AppLanguage.locale)))
-                                if price.sourceURL.scheme == "https" { Link(price.currency, destination: price.sourceURL).buttonStyle(.plain).foregroundStyle(Theme.accent) } else { Text(String(localized: "手动 · \(price.currency)")) }
+                                if price.sourceURL.scheme == "https" {
+                                    let argonTrial = model == "gemini-4-argon-trial" && price.sourceURL.fragment == "gemini-4-argon"
+                                    Link(argonTrial ? "\(price.currency) · Argon" : price.currency, destination: price.sourceURL)
+                                        .buttonStyle(.plain).foregroundStyle(Theme.accent)
+                                        .help(price.sourceURL.absoluteString)
+                                } else { Text(String(localized: "手动 · \(price.currency)")) }
                             }.font(Theme.small).monospacedDigit().foregroundStyle(Theme.ink)
                         }
                     }

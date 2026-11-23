@@ -98,6 +98,29 @@ import Testing
         #expect(try String(contentsOf: trace, encoding: .utf8) == "called\n")
     }
 
+    @Test func agyWindowUsageSeparatesGroupsSourcesAndWeb() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let ledger = try UsageLedger(url: folder.appending(path: "ledger.sqlite"))
+        let start = Date(timeIntervalSince1970: 1_795_400_000)
+        let interval = DateInterval(start: start, duration: 18_000)
+        let names = ["google/gemini-4-neon", "gemini-4-argon-trial", "models/gemini-4-argon", "claude-sonnet-5", "auto"]
+        var events = names.enumerated().map { index, name in
+            UsageEvent(id: name, source: .antigravity, sessionID: "s", model: name, timestamp: start.addingTimeInterval(Double(index * 3600)),
+                       input: 10 * (index + 1), output: 0, cacheRead: 0)
+        }
+        events.append(UsageEvent(id: "excluded", source: .antigravity, sessionID: "s", model: names[0], timestamp: interval.end,
+                                 input: 100, output: 0, cacheRead: 0))
+        events.append(UsageEvent(id: "other-tool", source: .openCode, sessionID: "s", model: names[0], timestamp: start,
+                                 input: 100, output: 0, cacheRead: 0))
+        try ledger.upsert(events)
+        for (pool, tokens) in [(SubscriptionPool.agyGemini, 10), (.agyArgon, 50), (.agyOther, 40)] {
+            let usage = try ledger.subscriptionUsage(plan: .googleAI, pool: pool, interval: interval)
+            #expect(usage.primary.tokens == tokens && usage.confirmed.records == 0)
+        }
+        #expect(try ledger.subscriptionUsage(plan: .googleAI, interval: interval).primary.records == 0)
+    }
+
     @Test func selectedDatabasesAndDuplicates() async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

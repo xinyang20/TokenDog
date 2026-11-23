@@ -53,6 +53,10 @@ printf '%s' "$input" | /path/to/original-statusline
 
 本机 token 记录可在「设置 → 数据来源」选择 Antigravity。支持已识别的 CLI 和 IDE 会话数据库；同一响应跨目录出现时只计一次。未能核对的思考 token 分项保留为空。
 
+Antigravity 额度卡按所选模型组和周期显示同期本地 token 与 API 等价值。Gemini 组与 Argon 组分别统计，Other 组统计已识别的 Claude 和 GPT 模型。当前窗口可直接使用 agy 报告中的重置时间和周期。关联账户后，已保存的窗口可用于查看历史同期用量。
+
+Gemini 的 API 等价值使用 Google 公布的 Standard 单价，按请求日期匹配。通用模型按文本 token 估算，支持的语音合成和转录型号按各自的输入、输出 token 单价估算。项目指定 `gemini-4-argon-trial` 与 `gemini-4-argon` 共用正式 API 价目，账本保留试用型号原名。可在「设置 → 模型价目」点击来源核对单价。[Google Gemini API 官方定价](https://ai.google.dev/gemini-api/docs/pricing)
+
 ## 技术栈
 
 界面使用 Swift 6、SwiftUI、AppKit 和 Swift Charts。核心库 `TokenDogCore` 由 Swift Package Manager 管理，负责读取工具记录、汇总用量和计算估值。账本使用系统 SQLite，压缩日志由随包编译的 Zstandard 解码器读取。

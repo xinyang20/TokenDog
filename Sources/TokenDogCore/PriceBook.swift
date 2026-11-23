@@ -133,7 +133,7 @@ public enum PriceBook {
         return URL.applicationSupportDirectory.appending(path: "TokenDog/price-updates.json")
     }()
     static let updates = PriceUpdates(official: prices, url: historyURL)
-    static let rulesVersion = "2026.11.r5.6"
+    static let rulesVersion = "2026.11.r5.7"
     public static var catalogVersion: String { rulesVersion + "/" + updates.version }
     public static var catalogModels: [String] { updates.models }
     public static func rates(model: String, asOf time: Date = .now, provider: String? = nil, source recordedSource: SourceKind? = nil) -> MoneyEstimate? {
@@ -147,7 +147,7 @@ public enum PriceBook {
         case "opencode-go": .openCode
         default: .codex
         }
-        return valuation(UsageEvent(id: "", source: recordedSource ?? source, sessionID: "", model: name, provider: route,
+        return valuation(UsageEvent(id: "", source: recordedSource ?? source, sessionID: "", model: model, provider: route,
                                    timestamp: time, input: 0, output: 0, cacheRead: 0, cacheWrite: 0), referenceRate: true).estimate
     }
 
@@ -162,6 +162,16 @@ public enum PriceBook {
         return name
     }
 
+    /// Google exposes model resources as models/<id>. Some clients use google/<id>.
+    /// Preview identifiers and dated releases can carry their own tariffs.
+    private static func geminiID(_ name: String) -> String? {
+        if name.hasPrefix("gemini-") { return name }
+        for prefix in ["models/", "google/"] where name.hasPrefix(prefix + "gemini-") {
+            return String(name.dropFirst(prefix.count))
+        }
+        return nil
+    }
+
     public static func estimate(_ event: UsageEvent) -> MoneyEstimate? {
         valuation(event).estimate
     }
@@ -173,6 +183,7 @@ public enum PriceBook {
 
     static func codedValuation(_ event: UsageEvent, catalog: PriceCatalog, referenceRate: Bool = false) -> (estimate: MoneyEstimate?, reason: String) {
         guard let raw = event.model, !raw.isEmpty else { return (nil, "missing_model") }
+        let exactGeminiID = geminiID(raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
         var model = canonicalModel(raw)
         // Keep the custom route as the ledger identity. For price lookup alone,
         // recognize a catalog model optionally followed by Factory's numeric slot.
@@ -233,7 +244,8 @@ public enum PriceBook {
                 default: return (result.estimate, result.reason, true)
                 }
             }
-            for name in names {
+            for candidate in names {
+                let name = (candidate == model ? exactGeminiID : nil) ?? candidate
                 for key in [allowed.map { $0 + "/" + name }, name].compactMap({ $0 }) {
                     guard let official = catalog.official[key] else { continue }
                     for currency in [preferred, preferred == "USD" ? "CNY" : "USD"] {

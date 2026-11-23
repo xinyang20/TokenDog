@@ -1,6 +1,47 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "Antigravity 同期本地用量按模型组统计，实际扣款以账户记录为准。": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die lokale Antigravity-Nutzung im Zeitraum ist nach Modellgruppe aufgeschlüsselt. Maßgeblich für die Abrechnung sind die Kontodaten."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local Antigravity usage for this window is grouped by model. Refer to your account for actual charges."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この期間の Antigravity のローカル使用量はモデルグループ別に集計されます。実際の請求はアカウントの記録をご確認ください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 기간의 Antigravity 로컬 사용량은 모델 그룹별로 집계됩니다. 실제 청구 내역은 계정에서 확인하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Antigravity 同期本地用量按模型组统计，实际扣款以账户记录为准。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Antigravity 同期本機用量按模型群組統計，實際扣款以帳戶紀錄為準。"
+          }
+        }
+      }
+    },
     "账户额度": {
       "extractionState": "manual",
       "localizations": {

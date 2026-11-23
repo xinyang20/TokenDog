@@ -7,6 +7,7 @@ public enum SubscriptionPlan: String, Codable, CaseIterable, Sendable {
 
 public enum SubscriptionPool: String, Codable, CaseIterable, Sendable {
   case plan, cursorModels, otherModels, grokBot, shared, prepaid, factoryStandard, factoryCore, factoryPremium
+  case agyGemini, agyOther, agyArgon
 }
 
 public enum SubscriptionUsageStatus: String, Codable, Sendable {
@@ -90,7 +91,7 @@ public struct SubscriptionWindowUsage: Sendable {
   }
 
   public var primary: SubscriptionAmounts {
-    [.chatGPT, .devin, .cursorLegacy, .xSubscription, .factory, .claude].contains(plan) ? unattributed : confirmed
+    [.chatGPT, .devin, .cursorLegacy, .xSubscription, .factory, .claude, .googleAI].contains(plan) ? unattributed : confirmed
   }
 
   public var status: SubscriptionUsageStatus {
@@ -242,7 +243,7 @@ struct SubscriptionAttribution {
         note = String(localized: "同期候选活动按已知模型类别筛选。Auto、未知路由可出现在两个池，无法确定是否消耗月额度或按量付费。", bundle: .module)
       case .shared:
         note = String(localized: "仅列本地可见的 Grok Bot 和可能使用第一方模型的活动。账本未区分共享周额度与超额预付。", bundle: .module)
-      case .factoryStandard, .factoryCore, .factoryPremium: throw ImportError.incompatibleFormat
+      case .factoryStandard, .factoryCore, .factoryPremium, .agyGemini, .agyOther, .agyArgon: throw ImportError.incompatibleFormat
       case .prepaid:
         note = String(localized: "第三方模型和超额的第一方活动都可能使用预付余额。账本未记录每次扣款或余额变化。", bundle: .module)
       }
@@ -256,6 +257,22 @@ struct SubscriptionAttribution {
       note = String(localized: "仅统计完整落入窗口、模型已知且非 custom: 的本地观测。自接 API 和无法区分模型的记录仅计入本地账本。具体扣款池以 Factory 为准。", bundle: .module)
       return
     }
+    if plan == .googleAI {
+      // Web windows have no local request log. Only agy windows select a local model group.
+      let model = "CASE WHEN model_key GLOB 'google/gemini-*' OR model_key GLOB 'models/gemini-*' THEN substr(model_key, instr(model_key,'/') + 1) ELSE model_key END"
+      let argon = "(\(model) = 'gemini-4-argon' OR \(model) GLOB 'gemini-4-argon-*')"
+      confirmed = "0"
+      switch pool {
+      case .agyGemini: eligible = "source='antigravity' AND \(model) GLOB 'gemini-*' AND NOT \(argon)"
+      case .agyArgon: eligible = "source='antigravity' AND \(argon)"
+      case .agyOther: eligible = "source='antigravity' AND (model_key GLOB 'claude-*' OR model_key GLOB 'anthropic/claude-*' OR model_key GLOB 'gpt-*')"
+      case .plan: eligible = "0"
+      default: throw ImportError.incompatibleFormat
+      }
+      note = pool == .plan ? String(localized: "账户额度", bundle: .module)
+        : String(localized: "Antigravity 同期本地用量按模型组统计，实际扣款以账户记录为准。", bundle: .module)
+      return
+    }
     guard pool == .plan else { throw ImportError.incompatibleFormat }
     let channel: String
     let tools: String
@@ -264,11 +281,6 @@ struct SubscriptionAttribution {
       confirmed = "0"
       eligible = "source='codex' AND (channel='openai_unconfirmed' OR channel='unknown')"
       note = String(localized: "Codex 本地记录未区分 ChatGPT 订阅与 OpenAI API 结算，仅显示同期候选用量。", bundle: .module)
-      return
-    case .googleAI:
-      confirmed = "0"
-      eligible = "0"
-      note = String(localized: "账户额度", bundle: .module)
       return
     case .claude:
       confirmed = "0"
@@ -290,7 +302,7 @@ struct SubscriptionAttribution {
       (channel, tools) = ("glm_cn_start", "'zcode'")
     case .glmInternational:
       (channel, tools) = ("glm_global_coding", "'openCode'")
-    case .cursorLegacy, .xSubscription, .factory:
+    case .cursorLegacy, .xSubscription, .factory, .googleAI:
       throw ImportError.incompatibleFormat
     }
     confirmed = "channel='\(channel)'"

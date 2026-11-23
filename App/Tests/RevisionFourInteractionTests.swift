@@ -111,17 +111,28 @@ import XCTest
         let previous = DemoMode.defaults.object(forKey: key)
         defer { DemoMode.defaults.set(previous, forKey: key) }
         DemoMode.defaults.set("plan/gemini-weekly", forKey: key)
+        let now = Date.now
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let db = folder.appending(path: "agy.sqlite")
+        let ledger = try UsageLedger(url: db)
+        let service = try TokenDogService(databaseURL: db)
+        removeFixture(folder, after: service)
+        let events = [("gemini-4-neon", 12, -60), ("gemini-3.8-flash", 90, -86_400), ("gemini-4-argon-trial", 37, -60)]
+        try ledger.upsert(events.map { model, count, offset in
+            UsageEvent(id: model, source: .antigravity, sessionID: "test", model: model, timestamp: now.addingTimeInterval(Double(offset)),
+                       input: count, output: 0, cacheRead: 0)
+        })
         let groups = [("Gemini Models", "gemini", ["weekly", "5h"]), ("Third-party models", "3p", ["5h", "weekly"]),
                       ("Gemini 4 Argon", "gemini-argon-wtu", ["weekly"])]
         let samples = groups.flatMap { name, id, periods in
             periods.map { period in
                 SubscriptionWindowSample(plan: .googleAI, pool: .plan, scope: scope, windowKey: id + "-" + period,
-                    label: name + " · " + period, cycle: period == "5h" ? .fiveHours : .weekly, observedAt: .now,
-                    durationMinutes: period == "5h" ? 300 : 10080)
+                    label: name + " · " + period, cycle: period == "5h" ? .fiveHours : .weekly, observedAt: now,
+                    resetsAt: now.addingTimeInterval(300), durationMinutes: period == "5h" ? 300 : 10080, percentUsed: 10)
             }
         }
         let (panel, host) = window(ScopedWindowUsage(plan: .googleAI, scope: scope, samples: samples, history: [], isAntigravity: true,
-            service: nil, cache: .init(), revision: 1, reload: 0, detail: false, open: {}), size: CGSize(width: 240, height: 160))
+            service: service, cache: .init(), revision: 1, reload: 0, detail: false, open: {}), size: CGSize(width: 300, height: 220))
         defer { panel.orderOut(nil); panel.contentView = nil }
         func tap(_ name: String, expected: String) async throws {
             try await Task.sleep(for: .milliseconds(160))
@@ -129,9 +140,18 @@ import XCTest
             try await Task.sleep(for: .milliseconds(60))
             XCTAssertEqual(DemoMode.defaults.string(forKey: key), "plan/" + expected)
         }
+        func expectSummary(_ fragment: String) async throws {
+            try await Task.sleep(for: .milliseconds(180))
+            let text = try visibleLabels(in: host).map(\.0).joined(separator: " ")
+            XCTAssertTrue(text.contains(fragment), text)
+        }
+        try await expectSummary("102 token")
         try await tap("5h", expected: "gemini-5h")
+        try await expectSummary("12 token")
         try await tap("Other", expected: "3p-5h")
+        try await expectSummary("本地没有")
         try await tap("Argon", expected: "gemini-argon-wtu-weekly")
+        try await expectSummary("37 token")
         let labels = try visibleLabels(in: host).map(\.0).joined(separator: " ")
         XCTAssertTrue(labels.contains("week") && !labels.contains("5h"), labels)
         try await tap("Gemini", expected: "gemini-weekly")

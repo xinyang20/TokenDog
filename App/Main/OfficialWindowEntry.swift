@@ -158,6 +158,9 @@ struct OfficialWindowEntry: View {
         case .factoryStandard: "Standard"
         case .factoryCore: "Droid Core"
         case .factoryPremium: "Premium"
+        case .agyGemini: "Gemini"
+        case .agyOther: "Other"
+        case .agyArgon: "Argon"
         case .prepaid: String(localized: "预付余额")
         }
     }

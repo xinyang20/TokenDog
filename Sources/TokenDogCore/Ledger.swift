@@ -108,10 +108,11 @@ public final class UsageLedger: @unchecked Sendable {
             let catalog = PriceBook.updates.snapshot()
             let stored = try LedgerProjection.setting(db, "catalog", String.self)
             let storedRules = stored?.components(separatedBy: "/").first
-            let incremental = PriceBook.rulesVersion == "2026.11.r5.6"
+            let incremental = PriceBook.rulesVersion == "2026.11.r5.7"
             let needsEarlierEstimates = incremental && ["2026.11.r5.1", "2026.11.r5.2", "2026.11.r5.3", "2026.11.r5.4", "2026.11.r5.5"].contains(storedRules)
             let migrateZCodeGo = incremental && ["2026.11.r5.1", "2026.11.r5.2", "2026.11.r5.3"].contains(storedRules)
-            if value < 10 || (storedRules != PriceBook.rulesVersion && !needsEarlierEstimates) {
+            let catalogOnly = incremental && storedRules == "2026.11.r5.6"
+            if value < 10 || (storedRules != PriceBook.rulesVersion && !needsEarlierEstimates && !catalogOnly) {
                 try rebuildAllFacts()
             } else {
                 if needsEarlierEstimates { try repriceUnpricedFacts() }
@@ -127,7 +128,7 @@ public final class UsageLedger: @unchecked Sendable {
                 if !repairedDroid.isEmpty { try refreshFacts([], changedMetadata: [.droid: repairedDroid], replaced: nil) }
                 let bundled = try LedgerProjection.setting(db, "officialRows", [String: [PriceRow]].self)
                 if stored != PriceBook.rulesVersion + "/" + catalog.version || (bundled != nil && bundled != catalog.official) {
-                    if try LedgerProjection.setting(db, "priceRows", [String: [PriceRow]].self) == nil {
+                    if try bundled == nil || LedgerProjection.setting(db, "priceRows", [String: [PriceRow]].self) == nil {
                         try rebuildAllFacts()
                     } else { try applyCatalog(catalog) }
                 } else if bundled == nil {

@@ -126,6 +126,15 @@ private extension SubscriptionWindowSample {
         default: return label.components(separatedBy: " · ").last ?? label
         }
     }
+
+    var agyUsagePool: SubscriptionPool {
+        switch groupLabel {
+        case "Gemini": .agyGemini
+        case "Other": .agyOther
+        case "Argon": .agyArgon
+        default: .plan
+        }
+    }
 }
 
 struct ScopedWindowUsage: View {
@@ -177,13 +186,19 @@ struct ScopedWindowUsage: View {
     var body: some View {
         let options = samples.filter { $0.cycle != .unknown && $0.pool != .prepaid }
         if let option = options.first(where: { $0.pickerID == saved }) ?? options.first(where: { $0.cycle == .weekly }) ?? options.first {
-            let rows = history.filter { $0.plan == plan && $0.pool == option.pool && $0.scope == scope && $0.windowKey == option.windowKey && ($0.cycle == option.cycle || $0.latest.durationMinutes == option.durationMinutes && option.durationMinutes != nil) && !$0.isSupersededForecast && !$0.isOutsideWindow }
+            let series = history.filter { $0.plan == plan && $0.pool == option.pool && $0.scope == scope && $0.windowKey == option.windowKey && ($0.cycle == option.cycle || $0.latest.durationMinutes == option.durationMinutes && option.durationMinutes != nil) }
+            // An unlinked agy session only provides its current report. It can still
+            // describe a real interval without persisting cross-account history.
+            let live = isAntigravity && !series.contains(where: { $0.latest.observedAt >= option.observedAt || ($0.end != nil && $0.end == option.resetsAt) })
+                ? SubscriptionWindowRecord.group([option]) : []
+            let rows = (live + series).filter { !$0.isSupersededForecast && !$0.isOutsideWindow }
                 .sorted { $0.latest.observedAt > $1.latest.observedAt }
             let now = Date.now
             let current = rows.first { WindowTimeFilter.classify($0, now: now) == .current || ($0.end == nil && $0.latest.observedAt == option.observedAt) }
             let past = rows.filter { WindowTimeFilter.classify($0, now: now) == .history }
             let visible = (current.map { [$0] } ?? []) + past.prefix(detail ? max(0,limit - (current == nil ? 0 : 1)) : 1)
-            let keys = visible.compactMap { row in row.interval.map { WindowUsageCache.Key(plan: plan, pool: option.pool, interval: $0) } }
+            let usagePool = isAntigravity ? option.agyUsagePool : option.pool
+            let keys = visible.compactMap { row in row.interval.map { WindowUsageCache.Key(plan: plan, pool: usagePool, interval: $0) } }
             let selection = UsageSelection(scope: scope, window: option.pickerID, service: service.map(ObjectIdentifier.init))
             VStack(alignment: .leading, spacing: 6) {
                 if (plan == .factory || isAntigravity) && options.count > 1 {
@@ -200,6 +215,9 @@ struct ScopedWindowUsage: View {
                 if detail {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 8) {
+                            if isAntigravity && visible.isEmpty {
+                                Text("周期边界不完整，同期金额未知。").font(Theme.small).foregroundStyle(Theme.muted)
+                            }
                             ForEach(visible) { row in
                                 WindowSummaryRow(row: row, account: current?.id == row.id ? String(localized: "本窗口") : String(localized: "历史窗口"),
                                                  usage: row.interval.flatMap { amounts[$0] }, failed: error)
@@ -214,11 +232,18 @@ struct ScopedWindowUsage: View {
                         guard let row, let interval = row.interval, let usage = amounts[interval], usage.primary.records > 0 else { return nil }
                         return (row, isCurrent, usage)
                     }
-                    if !summaries.isEmpty && [.chatGPT,.devin,.cursorLegacy,.xSubscription,.factory,.claude].contains(plan) {
+                    if !summaries.isEmpty && (isAntigravity || [.chatGPT,.devin,.cursorLegacy,.xSubscription,.factory,.claude].contains(plan)) {
                         Text("同期本地用量").font(Theme.small).foregroundStyle(Theme.muted).help("本地记录尚未确认实际扣款去向。")
                     }
                     ForEach(summaries, id: \.0.id) { row, isCurrent, usage in
                         compact(row, current: isCurrent, usage: usage, now: now)
+                    }
+                    if isAntigravity && summaries.isEmpty && !error {
+                        if keys.isEmpty {
+                            Text("周期边界不完整，同期金额未知。").font(Theme.small).foregroundStyle(Theme.muted)
+                        } else if !amounts.isEmpty {
+                            Text("本地没有此周期的用量记录。").font(Theme.small).foregroundStyle(Theme.muted)
+                        }
                     }
                     Button("详情", action: open).buttonStyle(.link)
                 }
