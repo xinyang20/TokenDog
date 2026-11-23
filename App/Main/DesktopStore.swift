@@ -218,6 +218,7 @@ struct CursorPreference: Codable {
             monthlyRates = try await service.monthlyRates()
             MoneyDisplay.shared.configure(moneyMode, rates: monthlyRates)
             if !demo {
+                try await service.setAntigravityProPeriods(AgyBilling.periods(DemoMode.defaults.data(forKey: AgyBilling.key) ?? Data()))
                 let aliases = DemoMode.defaults.dictionary(forKey: "projectAliases") as? [String:String] ?? [:]
                 try await service.setProjectAliases(aliases)
                 do { try await configureCursor() }

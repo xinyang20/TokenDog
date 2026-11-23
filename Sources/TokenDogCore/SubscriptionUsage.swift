@@ -91,7 +91,12 @@ public struct SubscriptionWindowUsage: Sendable {
   }
 
   public var primary: SubscriptionAmounts {
-    [.chatGPT, .devin, .cursorLegacy, .xSubscription, .factory, .claude, .googleAI].contains(plan) ? unattributed : confirmed
+    if plan == .googleAI {
+      var local = confirmed
+      local.add(unattributed)
+      return local
+    }
+    return [.chatGPT, .devin, .cursorLegacy, .xSubscription, .factory, .claude].contains(plan) ? unattributed : confirmed
   }
 
   public var status: SubscriptionUsageStatus {
@@ -261,7 +266,7 @@ struct SubscriptionAttribution {
       // Web windows have no local request log. Only agy windows select a local model group.
       let model = "CASE WHEN model_key GLOB 'google/gemini-*' OR model_key GLOB 'models/gemini-*' THEN substr(model_key, instr(model_key,'/') + 1) ELSE model_key END"
       let argon = "(\(model) = 'gemini-4-argon' OR \(model) GLOB 'gemini-4-argon-*')"
-      confirmed = "0"
+      confirmed = "channel='google_ai_pro'"
       switch pool {
       case .agyGemini: eligible = "source='antigravity' AND \(model) GLOB 'gemini-*' AND NOT \(argon)"
       case .agyArgon: eligible = "source='antigravity' AND \(argon)"

@@ -1,6 +1,20 @@
 import Foundation
 
 extension UsageLedger {
+  /// User-confirmed intervals belong to this ledger. Raw source events stay intact for reimport.
+  public func setAntigravityProPeriods(_ periods: [DateInterval]) throws {
+    try lock.withLock {
+      try db.transaction {
+        let previous = try LedgerProjection.setting(db, "confirmedAgyProPeriods", [DateInterval].self) ?? []
+        guard previous != periods else { return }
+        try LedgerProjection.save(db, "confirmedAgyProPeriods", periods)
+        let writer = try FactWriter(db)
+        try streamRows("WHERE source='antigravity'", []) { try writer.write($0) }
+        try LedgerProjection.flush(db)
+      }
+    }
+  }
+
   func rebuildAllFacts() throws {
     try db.execute("DELETE FROM event_facts")
     let writer = try FactWriter(db)

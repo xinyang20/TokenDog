@@ -10,6 +10,10 @@ actor LedgerQueryWorker {
 }
 
 extension TokenDogService {
+  public func setAntigravityProPeriods(_ periods: [DateInterval]) throws {
+    try ledger.setAntigravityProPeriods(periods)
+  }
+
   /// Read the reconciled Cursor records, including corrections to already imported exports.
   public nonisolated func recentCursorOutput(at now: Date = .now) async throws -> [String: [HarnessActivity.OutputReading]] {
     try await queryWorker.perform { ledger in

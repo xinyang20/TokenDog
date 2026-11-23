@@ -5,6 +5,7 @@ enum AntigravityReader {
     private struct Fields {
         var numbers = [Int: UInt64]()
         var payloads = [Int: Data]()
+        var nonIntegerFields = Set<Int>()
 
         init(_ data: Data) throws {
             let bytes = [UInt8](data)
@@ -35,6 +36,7 @@ enum AntigravityReader {
                     length = n
                 default: throw ImportError.incompatibleFormat
                 }
+                nonIntegerFields.insert(field)
                 guard length <= bytes.count - index else { throw ImportError.incompatibleFormat }
                 if tag & 7 == 2 { payloads[field] = Data(bytes[index..<(index + length)]) }
                 index += length
@@ -46,6 +48,7 @@ enum AntigravityReader {
             return String(data: data, encoding: .utf8)
         }
         func count(_ key: Int) throws -> Int? {
+            guard !nonIntegerFields.contains(key) else { throw ImportError.incompatibleFormat }
             guard let raw = numbers[key] else { return nil }
             guard let n = Int(exactly: raw) else { throw ImportError.incompatibleFormat }
             return n
@@ -108,9 +111,10 @@ enum AntigravityReader {
                     output = aggregate ?? sum.partialValue
                 } else { output = aggregate }
                 guard input != nil || output != nil || cache != nil else { continue }
+                // In a metered generation the scalar cache counter is omitted on a miss.
                 let event = UsageEvent(id: "antigravity/" + session + "/" + identity, source: .antigravity,
                     sessionID: session, project: project, model: model.text(19) ?? model.text(21),
-                    timestamp: stamp, input: input, output: output, cacheRead: cache)
+                    timestamp: stamp, input: input, output: output, cacheRead: cache ?? 0)
                 if let old = records[event.id], old != event { throw ImportError.incompatibleFormat }
                 records[event.id] = event
             }

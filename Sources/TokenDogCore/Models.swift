@@ -203,6 +203,7 @@ public struct UsageEvent: Identifiable, Codable, Equatable, Sendable {
 
     public var billingChannelCode: String {
         switch (source, billingProvider) {
+        case (.antigravity, "google-ai-pro"): "google_ai_pro"
         case (.zcode, "account:bigmodel-individual-coding-plan"): "glm_cn_coding"
         case (.zcode, "account:bigmodel-start-plan"): "glm_cn_start"
         case (.openCode, "opencode-go"), (.dsh, "opencode-go"), (.zcode, "opencode-go"): "opencode_go"

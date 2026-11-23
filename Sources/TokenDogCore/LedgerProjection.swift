@@ -193,11 +193,13 @@ final class FactWriter {
   private var known: [SourceKind: [String: SessionMetadata]] = [:]
   private var projectNames: [String: String] = [:]
   private let aliases: [String: String]
+  private let agyProPeriods: [DateInterval]
   let pricing: FactPricing
 
   init(_ db: SQLiteConnection) throws {
     self.db = db
     aliases = (try LedgerProjection.setting(db, "aliases", [String: String].self)) ?? [:]
+    agyProPeriods = try LedgerProjection.setting(db, "confirmedAgyProPeriods", [DateInterval].self) ?? []
     pricing = try FactPricing(db, catalog: PriceBook.updates.snapshot())
     insert = try db.prepare(
       """
@@ -248,9 +250,12 @@ final class FactWriter {
       override ?? m.projectName ?? project.map { ($0 as NSString).lastPathComponent } ?? ""
     let fallback = e.source == .codex ? m.model : nil
     let model = e.model ?? fallback
+    let usesAgyPro = e.source == .antigravity && e.provider == nil && e.timestamp.map { time in
+      agyProPeriods.contains { $0.start <= time && time < $0.end }
+    } == true
     var normalized = UsageEvent(
       id: e.id, source: e.source, sessionID: e.sessionID, project: e.project, model: model,
-      provider: e.provider,
+      provider: usesAgyPro ? "google-ai-pro" : e.provider,
       timestamp: e.timestamp, input: e.input, output: e.outputIncludingReasoning, cacheRead: e.cacheRead,
       cacheWrite: e.cacheWrite, reasoning: e.reasoning,
       reportedTotal: e.reportedTotal, durationMS: e.durationMS, firstTokenMS: e.firstTokenMS,

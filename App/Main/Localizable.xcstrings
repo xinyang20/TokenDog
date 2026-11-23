@@ -1,6 +1,47 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "将后续 Antigravity 本地用量归入 Google AI Pro": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Künftige lokale Antigravity-Nutzung Google AI Pro zuordnen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attribute future local Antigravity usage to Google AI Pro"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今後の Antigravity のローカル使用量を Google AI Pro に割り当てる"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이후 Antigravity 로컬 사용량을 Google AI Pro로 분류"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将后续 Antigravity 本地用量归入 Google AI Pro"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將後續 Antigravity 本機用量歸入 Google AI Pro"
+          }
+        }
+      }
+    },
     "将后续 agy 额度记录归入此订阅档案": {
       "extractionState": "manual",
       "localizations": {

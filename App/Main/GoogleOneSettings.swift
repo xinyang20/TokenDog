@@ -12,6 +12,25 @@ struct GoogleMembership: Codable, Equatable {
     var observedAt = Date.now
 }
 
+enum AgyBilling {
+    static let key = "usage.confirmedAgyProPeriods"
+    static func periods(_ data: Data) throws -> [DateInterval] {
+        data.isEmpty ? [] : try JSONDecoder().decode([DateInterval].self, from: data)
+    }
+
+    static func updated(_ data: Data, active: Bool, at time: Date) throws -> Data {
+        var ranges = try periods(data)
+        if let last = ranges.last, last.end == .distantFuture {
+            guard !active else { return data }
+            ranges.removeLast()
+            if last.start < time { ranges.append(DateInterval(start: last.start, end: time)) }
+        } else if active {
+            ranges.append(DateInterval(start: time, end: .distantFuture))
+        }
+        return try JSONEncoder().encode(ranges)
+    }
+}
+
 struct GoogleOneSettings: View {
     @ObservedObject var center: QuotaCenter
     @Environment(\.dismiss) private var dismiss
@@ -22,6 +41,7 @@ struct GoogleOneSettings: View {
     @State private var message: String?
     @State private var manualWindow = false
     @State private var manualCredits = ""
+    @AppStorage(AgyBilling.key, store: DemoMode.defaults) private var agyBilling = Data()
 
     init(center: QuotaCenter) {
         self.center = center
@@ -55,6 +75,9 @@ struct GoogleOneSettings: View {
                     Button("保存套餐") { saveMembership() }
                     Toggle("将后续 agy 额度记录归入此订阅档案", isOn: Binding(
                         get: { center.agyHistoryScope != nil }, set: center.linkAgyProfile))
+                    Toggle("将后续 Antigravity 本地用量归入 Google AI Pro", isOn: Binding(
+                        get: { (try? AgyBilling.periods(agyBilling).last?.end) == .distantFuture },
+                        set: { active in perform { agyBilling = try AgyBilling.updated(agyBilling, active: active, at: .now) } }))
                     Divider()
                     Text("Antigravity · JSON").font(.headline)
                     TextField("粘贴官方报告", text: $json, axis: .vertical).lineLimit(1...4)

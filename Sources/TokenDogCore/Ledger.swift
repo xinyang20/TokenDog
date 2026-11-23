@@ -19,7 +19,7 @@ public final class UsageLedger: @unchecked Sendable {
         try readDB.execute("PRAGMA query_only=ON")
         try db.transaction {
             let version = try db.prepare("PRAGMA user_version")
-            guard try version.next(), let value = version.integer(0), value <= 13 else { throw DatabaseError.invalidLedger }
+            guard try version.next(), let value = version.integer(0), value <= 14 else { throw DatabaseError.invalidLedger }
             _ = try version.next()
             if value == 0 {
                 try db.execute("""
@@ -159,8 +159,15 @@ public final class UsageLedger: @unchecked Sendable {
                     PRAGMA user_version=5;
                     """)
             }
-            if value < 13 {
-                try db.execute("PRAGMA user_version=13")
+            if value < 14 {
+                // Repair raw metering as well as the projection so that a repeated CLI/IDE
+                // import compares equal to the same generation returned by the new reader.
+                let omitted = "source='antigravity' AND id GLOB 'antigravity/*' AND cache_read IS NULL AND (input IS NOT NULL OR output IS NOT NULL)"
+                let writer = try FactWriter(db)
+                let repaired = try db.prepare("UPDATE events SET cache_read=0 WHERE " + omitted + " RETURNING " + LedgerProjection.eventColumns)
+                while try repaired.next() { try writer.write(LedgerProjection.raw(repaired)) }
+                try LedgerProjection.flush(db)
+                try db.execute("PRAGMA user_version=14")
                 if value > 0 && value < 12 { try LedgerProjection.save(db, "compactAfterMigration", true) }
             }
         }

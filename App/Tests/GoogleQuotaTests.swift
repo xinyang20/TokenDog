@@ -3,6 +3,17 @@ import TokenDogCore
 @testable import TokenDog
 
 @MainActor final class GoogleQuotaTests: XCTestCase {
+    func testEndingLocalProAttributionKeepsEarlierPeriods() throws {
+        let start = Date(timeIntervalSince1970: 1_795_430_000)
+        let end = start.addingTimeInterval(200)
+        let active = try AgyBilling.updated(Data(), active: true, at: start)
+        XCTAssertEqual(try AgyBilling.updated(active, active: true, at: end), active)
+        let stopped = try AgyBilling.updated(active, active: false, at: end)
+        let resumed = try AgyBilling.updated(stopped, active: true, at: end.addingTimeInterval(100))
+        XCTAssertEqual(try AgyBilling.periods(resumed), [DateInterval(start: start, end: end),
+            DateInterval(start: end.addingTimeInterval(100), end: .distantFuture)])
+    }
+
     func testPartialGeminiResponseAndFailureKeepDistinctTimestamps() throws {
         let center = QuotaCenter(demoState: .ready)
         center.applyReadingEnabled(true, for: .geminiWeb)

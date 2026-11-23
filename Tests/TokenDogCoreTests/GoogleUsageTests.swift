@@ -121,6 +121,46 @@ import Testing
         #expect(try ledger.subscriptionUsage(plan: .googleAI, interval: interval).primary.records == 0)
     }
 
+    @Test func omittedCacheCounterAndConfirmedSubscriptionSurviveUpgradeAndReimport() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let input = folder.appending(path: UUID().uuidString + ".db")
+        let source = try SQLiteConnection(input, flags: SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE)
+        try source.execute("CREATE TABLE gen_metadata(idx INTEGER, data BLOB)")
+        // One metered generation without field 5, one empty usage message.
+        try source.execute("INSERT INTO gen_metadata VALUES(0,X'0a162204100a18079a010d67656d696e692d342d6e656f6e'),(1,X'0a022200')")
+        let parsed = try AntigravityReader.read(input)
+        let row = try #require(parsed.first)
+        #expect(parsed.count == 1 && row.cacheRead == 0 && row.total == 17)
+        let time = Date(timeIntervalSince1970: 1_795_430_000)
+        func event(_ id: String, at stamp: Date, cache: Int?) -> UsageEvent {
+            UsageEvent(id: id, source: .antigravity, sessionID: row.sessionID, model: row.model, timestamp: stamp,
+                       input: row.input, output: row.output, cacheRead: cache)
+        }
+        let url = folder.appending(path: "ledger.sqlite")
+        let interval = DateInterval(start: time, duration: 86_400)
+        do {
+            let old = try UsageLedger(url: url)
+            try old.upsert([event(row.id, at: time, cache: nil), event(row.id + "later", at: interval.end, cache: 11)])
+            try old.db.execute("PRAGMA user_version=13")
+        }
+        let ledger = try UsageLedger(url: url)
+        #expect(try ledger.totals().pricedEvents == 2)
+        #expect(try ledger.upsert([event(row.id, at: time, cache: 0)], fileKey: "antigravity:fixture", stamp: "next").isEmpty)
+        try ledger.setAntigravityProPeriods([interval])
+        let usage = try ledger.subscriptionUsage(plan: .googleAI, pool: .agyGemini, interval: interval)
+        #expect(usage.confirmed.tokens == 17 && usage.primary.records == 1)
+        let details = try ledger.details()
+        #expect(details.first { $0.event.id == row.id }?.event.billingChannelCode == "google_ai_pro")
+        #expect(details.first { $0.event.id != row.id }?.event.billingChannelCode == "unknown")
+        #expect(try ledger.events().allSatisfy { $0.provider == nil })
+        try ledger.rebuildAllFacts()
+        #expect(try ledger.subscriptionUsage(plan: .googleAI, pool: .agyGemini, interval: interval).confirmed.tokens == 17)
+        try ledger.setAntigravityProPeriods([])
+        #expect(try ledger.details().allSatisfy { $0.event.billingChannelCode == "unknown" })
+    }
+
     @Test func selectedDatabasesAndDuplicates() async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
