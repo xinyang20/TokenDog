@@ -91,6 +91,52 @@ import XCTest
         XCTAssertEqual(DemoMode.defaults.string(forKey: key), "factoryCore/fiveHour")
     }
 
+    func testFactoryStandardAloneShowsOnlyPeriods() async throws {
+        let samples = [("fiveHour", 300), ("weekly", 10080)].map { key, duration in
+            SubscriptionWindowSample(plan: .factory, pool: .factoryStandard, scope: "standard-only", windowKey: key,
+                label: key, cycle: duration == 300 ? .fiveHours : .weekly, observedAt: .now, durationMinutes: duration)
+        }
+        let (panel, host) = window(ScopedWindowUsage(plan: .factory, scope: "standard-only", samples: samples, history: [],
+            service: nil, cache: .init(), revision: 1, reload: 0, detail: false, open: {}), size: CGSize(width: 250, height: 160))
+        defer { panel.orderOut(nil); panel.contentView = nil }
+        try await Task.sleep(for: .milliseconds(200))
+        let text = try visibleLabels(in: host).map(\.0).joined(separator: " ")
+        XCTAssertTrue(text.contains("5h") && text.contains("7d"), text)
+        XCTAssertFalse(text.contains("Standard"), text)
+    }
+
+    func testAntigravitySwitchesGroupAndSelectsAnAvailablePeriod() async throws {
+        let scope = "synthetic-agy"
+        let key = "quota.window.googleAI." + scope
+        let previous = DemoMode.defaults.object(forKey: key)
+        defer { DemoMode.defaults.set(previous, forKey: key) }
+        DemoMode.defaults.set("plan/gemini-weekly", forKey: key)
+        let groups = [("Gemini Models", "gemini", ["weekly", "5h"]), ("Third-party models", "3p", ["5h", "weekly"]),
+                      ("Gemini 4 Argon", "gemini-argon-wtu", ["weekly"])]
+        let samples = groups.flatMap { name, id, periods in
+            periods.map { period in
+                SubscriptionWindowSample(plan: .googleAI, pool: .plan, scope: scope, windowKey: id + "-" + period,
+                    label: name + " · " + period, cycle: period == "5h" ? .fiveHours : .weekly, observedAt: .now,
+                    durationMinutes: period == "5h" ? 300 : 10080)
+            }
+        }
+        let (panel, host) = window(ScopedWindowUsage(plan: .googleAI, scope: scope, samples: samples, history: [], isAntigravity: true,
+            service: nil, cache: .init(), revision: 1, reload: 0, detail: false, open: {}), size: CGSize(width: 240, height: 160))
+        defer { panel.orderOut(nil); panel.contentView = nil }
+        func tap(_ name: String, expected: String) async throws {
+            try await Task.sleep(for: .milliseconds(160))
+            try click(XCTUnwrap(visibleLabelPoint(name, in: host)), in: panel)
+            try await Task.sleep(for: .milliseconds(60))
+            XCTAssertEqual(DemoMode.defaults.string(forKey: key), "plan/" + expected)
+        }
+        try await tap("5h", expected: "gemini-5h")
+        try await tap("Other", expected: "3p-5h")
+        try await tap("Argon", expected: "gemini-argon-wtu-weekly")
+        let labels = try visibleLabels(in: host).map(\.0).joined(separator: " ")
+        XCTAssertTrue(labels.contains("week") && !labels.contains("5h"), labels)
+        try await tap("Gemini", expected: "gemini-weekly")
+    }
+
     func testMoreLoadsRemainingHistoryOnTheSamePage() async throws {
         let center = QuotaCenter(demoState: .ready)
         let scope = "demo"

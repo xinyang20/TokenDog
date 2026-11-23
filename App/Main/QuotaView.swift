@@ -330,7 +330,6 @@ struct QuotaView: View {
         }
         .task(id: HistoryRequest(root: codexRoot, revision: ledgerRevision, reload: reload)) {
             center.activateCodexRoot(codexRoot)
-            async let prepared: Void = center.prepareWindowHistory()
             if let codexRoot, let service {
                 do {
                     let rows = try await service.codexQuotaHistory(sourceRoot: codexRoot)
@@ -342,7 +341,11 @@ struct QuotaView: View {
                     historyReadError = String(localized: "Codex 本地窗口历史读取失败")
                 }
             }
-            await prepared
+        }
+        // QuotaCenter updates the archive when new observations arrive. Local token scans
+        // only change the Codex history above and the local usage totals in each card.
+        .task(id: HistoryRequest(root: codexRoot, revision: 0, reload: reload)) {
+            await center.prepareWindowHistory()
             if !Task.isCancelled { center.loadWindowHistory() }
         }
     }
@@ -356,7 +359,7 @@ struct QuotaView: View {
     @ViewBuilder private func windows(_ key: String, detail: Bool) -> some View {
         if let plan = planForWindow(key), let scope = center.menuQuotaScope(for: key) {
             let options = center.visibleWindowSamples(for: key, scope: scope)
-            ScopedWindowUsage(plan: plan, scope: scope, samples: options, history: center.windowHistory,
+            ScopedWindowUsage(plan: plan, scope: scope, samples: options, history: center.windowHistory, isAntigravity: key == "antigravity",
                               service: service, cache: usageCache, revision: ledgerRevision, reload: reload,
                               detail: detail, open: { windowKey = key; showsWindows = true })
         }
@@ -382,7 +385,7 @@ struct QuotaView: View {
                     if center.snapshots.isEmpty && center.liveCodex == nil && center.localCodex == nil && center.cursorReading == nil {
                         SectionHeading(title: String(localized: "还没有额度快照"), detail: String(localized: "可立即读取已登录的 Codex、Cursor 和 Claude Code，或连接下方的服务。"))
                     }
-                    TimelineView(.periodic(from: .now, by: 60)) { timeline in
+                    TimelineView(.everyMinute) { timeline in
                         let providers = center.cardOrder.filter { center.isVisible($0) }
                         let disconnected = providers.filter(center.isUnconfiguredProvider).compactMap(QuotaProvider.init(rawValue:))
                         if providers.isEmpty {

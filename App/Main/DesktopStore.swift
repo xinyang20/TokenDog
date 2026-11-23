@@ -100,7 +100,7 @@ struct CursorPreference: Codable {
     func refreshOpenedSurface(quotas: QuotaCenter) {
         guard refreshOnOpen, booted, !DemoMode.isEnabled, quotas.demoState == nil,
               ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
-        quotas.refreshOnPresentation()
+        quotas.refreshAutomatically()
         guard lastOpenScan.map({ Date.now.timeIntervalSince($0) >= 3 }) ?? true else { return }
         lastOpenScan = .now
         refresh()
@@ -181,7 +181,7 @@ struct CursorPreference: Codable {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 Task { @MainActor in
-                    if QuotaCenter.shared.nextRefreshAt.map({ $0 <= .now }) == true { QuotaCenter.shared.refreshAll(allowCredentialPrompt: false) }
+                    if QuotaCenter.shared.nextRefreshAt.map({ $0 <= .now }) == true { QuotaCenter.shared.refreshAutomatically() }
                     self?.refresh()
                     await self?.clockChanged()
                 }

@@ -6,26 +6,77 @@ import XCTest
 @testable import TokenDog
 
 @MainActor final class QuotaDisplayTests: XCTestCase {
-    func testOpenRefreshRequiresMoreThanOneMinuteSinceLastAttempt() {
+    func testAutomaticReadsShareTheSelectedIntervalAcrossSourcesAndRestarts() throws {
+        let suite = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let folder = FileManager.default.temporaryDirectory.appending(path: suite)
         let start = Date(timeIntervalSince1970: 1_800_000_000)
-        XCTAssertTrue(QuotaClock.shouldRefreshOnOpen(provider: "go", lastAttempt: nil, now: start))
-        for elapsed in [0.0, 3, 59.9, 60] {
-            XCTAssertFalse(QuotaClock.shouldRefreshOnOpen(provider: "go", lastAttempt: start, now: start.addingTimeInterval(elapsed)))
+        let later = start.addingTimeInterval(100)
+        prefs.set(["go": start, "geminiWeb": later], forKey: "quota.lastAttempts")
+        for minutes in [5, 15, 30] {
+            prefs.set(minutes, forKey: "quota.interval")
+            let center = QuotaCenter(historyDirectory: folder, accountDefaults: prefs)
+            for elapsed in [0, 7, 15, 61, 299] {
+                let now = start.addingTimeInterval(Double(elapsed))
+                XCTAssertEqual(center.automaticDeadline(for: "go", now: now), start.addingTimeInterval(Double(minutes * 60)))
+                XCTAssertEqual(center.automaticDeadline(for: "geminiWeb", now: now), later.addingTimeInterval(Double(minutes * 60)))
+            }
+            XCTAssertEqual(center.automaticDeadline(for: "factory", now: start), start)
         }
-        XCTAssertTrue(QuotaClock.shouldRefreshOnOpen(provider: "go", lastAttempt: start, now: start.addingTimeInterval(60.1)))
+        prefs.set(0, forKey: "quota.interval")
+        XCTAssertNil(QuotaCenter(historyDirectory: folder, accountDefaults: prefs).automaticDeadline(for: "go", now: later))
     }
 
-    func testOpeningTenTimesDoesNotRepeatProviderRequests() {
-        let start = Date(timeIntervalSince1970: 1_800_000_000)
-        var requests = [String: [Date]]()
-        for elapsed in Array(stride(from: 0, through: 36, by: 4)) + [60, 61, 300, 301] {
-            let now = start.addingTimeInterval(Double(elapsed))
-            QuotaClock.dispatchOnOpen(["devin", "cursor", "go"], now: now, lastActivity: { requests[$0]?.last }) { provider in
-                requests[provider, default: []].append(now)
-            }
+    func testAutomaticTriggersAndRestartDoNotRepeatLocalQuotaRead() async throws {
+        let suite = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let folder = FileManager.default.temporaryDirectory.appending(path: suite)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { prefs.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "quota.json")
+        try Data(#"{"product":"antigravity","plan_tier":"Example","quota":{},"observed_at":"2026-01-01T00:00:00Z"}"#.utf8).write(to: file)
+        prefs.set(file, forKey: "quota.agyProjection")
+        prefs.set(["codex", "cursor"], forKey: "quota.disabledDesktopSources")
+        prefs.set(["antigravity"], forKey: "quota.enabledDesktopSources")
+        let previous = Date.now.addingTimeInterval(-299)
+        prefs.set(["antigravity": previous], forKey: "quota.lastAttempts")
+        let center = QuotaCenter(historyDirectory: folder, accountDefaults: prefs)
+        center.start()
+        center.refreshAutomatically()
+        XCTAssertTrue(center.desktopRefreshing.isEmpty)
+        XCTAssertEqual(center.nextRefreshAt, previous.addingTimeInterval(300))
+        for _ in 0..<300 where center.snapshots["antigravity"] == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(center.snapshots["antigravity"]?.plan, "Example")
+        let first = try XCTUnwrap(center.lastRefreshAttempt)
+        XCTAssertGreaterThanOrEqual(first.timeIntervalSince(previous), 300)
+        for _ in 0..<10 { center.refreshAutomatically() }
+        let reopened = QuotaCenter(historyDirectory: folder, accountDefaults: prefs)
+        reopened.start()
+        reopened.refreshAutomatically()
+        XCTAssertEqual(center.lastRefreshAttempt, first)
+        XCTAssertEqual(reopened.lastRefreshAttempt, first)
+        XCTAssertEqual(reopened.nextRefreshAt, first.addingTimeInterval(300))
+        XCTAssertTrue(reopened.desktopRefreshing.isEmpty)
+        reopened.refreshAll()
+        XCTAssertGreaterThan(try XCTUnwrap(reopened.lastRefreshAttempt), first)
+    }
+
+    func testUpgradeUsesSavedReadingTimesWithoutRestoringAnUnconfirmedCursorAccount() throws {
+        let suite = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let folder = FileManager.default.temporaryDirectory.appending(path: suite)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { prefs.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: folder) }
+        let observed = Date.now.addingTimeInterval(-15)
+        prefs.set(["factory": "fixture-factory", "cursor.auto": "fixture-cursor"], forKey: "quota.scopes")
+        let data = try JSONEncoder().encode(QuotaSnapshot(observedAt: observed, metrics: []))
+        for name in ["fixture-cursor", "fixture-factory"] { try data.write(to: folder.appending(path: name + ".json")) }
+        let center = QuotaCenter(historyDirectory: folder, accountDefaults: prefs)
+        for key in ["cursor", "factory"] {
+            XCTAssertEqual(center.automaticDeadline(for: key, now: .now), observed.addingTimeInterval(300))
         }
-        for key in ["devin", "cursor"] { XCTAssertEqual(requests[key], [start, start.addingTimeInterval(301)]) }
-        XCTAssertEqual(requests["go"], [start, start.addingTimeInterval(61), start.addingTimeInterval(300)])
+        XCTAssertNil(center.cursorReading)
     }
 
     func testScheduledDeadlineFollowsLastAttemptEvenAfterOpeningOrChangingInterval() {

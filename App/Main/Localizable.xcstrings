@@ -452,43 +452,43 @@
         }
       }
     },
-    "按平台限频，避免反复打开窗口时重复查询。": {
+    "按下方间隔检查各账户的额度，同时更新本地账本。": {
       "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jeder Dienst begrenzt die Abfragehäufigkeit beim Öffnen des Fensters."
+            "value": "Kontingente im gewählten Intervall prüfen und das lokale Nutzungsprotokoll aktualisieren."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Each service limits how often reopening the window triggers a check."
+            "value": "Check each account at the interval below and update the local ledger."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ウインドウを開き直した際の取得頻度をサービスごとに制限します。"
+            "value": "下の間隔で各アカウントの利用枠を確認し、ローカルの利用記録も更新します。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "창을 다시 열 때 서비스별 조회 빈도를 제한합니다."
+            "value": "아래 간격에 따라 계정별 할당량을 확인하고 로컬 사용 기록을 업데이트합니다."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "按平台限频，避免反复打开窗口时重复查询。"
+            "value": "按下方间隔检查各账户的额度，同时更新本地账本。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "按平台限制頻率，避免反覆開啟視窗時重複查詢。"
+            "value": "依下方間隔檢查各帳戶的額度，並更新本機用量記錄。"
           }
         }
       }

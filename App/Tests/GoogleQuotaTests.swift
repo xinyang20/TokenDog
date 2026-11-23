@@ -24,12 +24,7 @@ import TokenDogCore
         XCTAssertNil(center.menuQuotaScope(for: "geminiWeb"))
     }
 
-    func testGoogleRefreshIntervalsAndOptIn() {
-        let now = Date.now
-        for key in ["geminiWeb", "googleCredits", "antigravity"] {
-            XCTAssertFalse(QuotaClock.shouldRefreshOnOpen(provider: key, lastAttempt: now, now: now.addingTimeInterval(299)))
-            XCTAssertTrue(QuotaClock.shouldRefreshOnOpen(provider: key, lastAttempt: now, now: now.addingTimeInterval(301)))
-        }
+    func testGoogleQuotaSourcesAreOptIn() {
         XCTAssertTrue(QuotaCenter.optInDesktopKeys.isSuperset(of: ["googleCredits", "antigravity"]))
         XCTAssertEqual(SubscriptionPlan.googleAI.windowTitle, "Google One · Google AI")
     }

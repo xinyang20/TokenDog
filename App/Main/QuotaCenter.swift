@@ -233,6 +233,7 @@ final class QuotaCenter: ObservableObject {
     private var scopes: [String: String]
     @Published private(set) var lastRefreshAttempt: Date?
     private var lastProviderAttempt: [String: Date] = [:]
+    private var lastAutomaticCheck: [String: Date] = [:]
     private var timer: Task<Void, Never>?
     @Published private(set) var nextRefreshAt: Date?
     private var resetTask: Task<Void, Never>?
@@ -315,6 +316,8 @@ final class QuotaCenter: ObservableObject {
         linkedAgyProfile = defaults.string(forKey: "quota.linkedAgyProfile")
         prefersManualFactory = defaults.bool(forKey: "quota.factory.preferManual")
         pinned = defaults.string(forKey: "quota.pinned") ?? ""
+        lastProviderAttempt = defaults.dictionary(forKey: "quota.lastAttempts") as? [String: Date] ?? [:]
+        lastRefreshAttempt = lastProviderAttempt.values.max()
         minutes = defaults.object(forKey: "quota.interval") as? Int ?? 5
         scopes = defaults.dictionary(forKey: "quota.scopes") as? [String: String] ?? [:]
         desktopEnabled.subtract(defaults.stringArray(forKey: "quota.disabledDesktopSources") ?? [])
@@ -323,9 +326,14 @@ final class QuotaCenter: ObservableObject {
         manualScopes = defaults.dictionary(forKey:"quota.manualWindowScopes") as? [String:String] ?? [:]
         enabled = Set(QuotaProvider.allCases.filter { accountDefaults.bool(forKey: "quota.enabled." + $0.rawValue) })
         for (key, scope) in scopes {
-            if key == "cursor.auto" || key == "codex.rpc" { continue }
+            if key == "codex.rpc" { continue }
+            if key == "cursor.auto", lastProviderAttempt["cursor"] != nil { continue }
             let url = folder.appending(path: scope + ".json")
-            if let data = try? Data(contentsOf: url), let snap = try? JSONDecoder().decode(QuotaSnapshot.self, from: data) { snapshots[key] = snap }
+            guard let data = try? Data(contentsOf: url), let snap = try? JSONDecoder().decode(QuotaSnapshot.self, from: data) else { continue }
+            if key == "cursor.auto" {
+                // Migrate only the request timing. The desktop login still confirms the current account.
+                lastProviderAttempt["cursor"] = snap.observedAt
+            } else { snapshots[key] = snap }
         }
     }
 
@@ -356,7 +364,8 @@ final class QuotaCenter: ObservableObject {
         lastImportedCodex = []
         publishHistory()
         if historyRequested { queueHistory([]) }
-        if started && minutes > 0 { refreshDesktop("codex") }
+        lastAutomaticCheck["codex"] = nil
+        if started { refreshAutomatically() }
     }
 
     func includeCodexHistory(_ windows:[CodexQuotaWindow],sourceRoot:URL?) {
@@ -454,43 +463,60 @@ final class QuotaCenter: ObservableObject {
     func start() {
         guard !started, demoState == nil else { return }
         started = true
-        schedule()
         scheduleResetDisplay()
-        if minutes > 0 { refreshAll(allowCredentialPrompt: false) }
+        refreshAutomatically()
+    }
+
+    private var automaticKeys: [String] {
+        enabled.map(\.rawValue) + desktopEnabled.filter { $0 != "codex" || activeCodexRoot != nil }
+    }
+
+    func automaticDeadline(for key: String, now: Date) -> Date? {
+        // Existing installations have snapshots but no saved attempt times until their first refresh.
+        let archivedRead = key == "cursor" ? nil : snapshots[key]?.observedAt
+        let lastRead = lastProviderAttempt[key] ?? archivedRead
+        let last = [lastRead, lastAutomaticCheck[key]].compactMap { $0 }.max()
+        guard let due = QuotaClock.nextRefresh(after: last, minutes: minutes, now: now) else { return nil }
+        let backoff = QuotaProvider(rawValue: key).flatMap { retryAfter[$0] } ?? desktopRetryAfter[key]
+        return max(due, backoff ?? due)
     }
 
     private func schedule() {
+        guard started else { return }
+        let now = Date.now
+        let deadline = automaticKeys.compactMap { automaticDeadline(for: $0, now: now) }.min()
+        if deadline == nextRefreshAt, timer != nil { return }
         timer?.cancel()
-        nextRefreshAt = nil
-        guard started, let deadline = QuotaClock.nextRefresh(after: lastRefreshAttempt, minutes: minutes) else { return }
-        nextRefreshAt = deadline
+        timer = nil
+        if deadline != nextRefreshAt { nextRefreshAt = deadline }
+        guard let deadline else { return }
         timer = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow))) } catch { return }
             guard !Task.isCancelled else { return }
-            self?.refreshAll(allowCredentialPrompt: false)
+            self?.timer = nil
+            self?.refreshAutomatically()
         }
     }
 
-    func refreshOnPresentation() {
+    func refreshAutomatically() {
         guard started else { return }
-        let keys = enabled.map(\.rawValue) + desktopEnabled
         let now = Date.now
-        let count = QuotaClock.dispatchOnOpen(keys, now: now) { key in
-            let observed: Date?
-            switch key {
-            case "cursor": observed = cursorReading?.snapshot.observedAt
-            case "codex": observed = liveCodex?.snapshot.observedAt
-            default: observed = snapshots[key]?.observedAt
-            }
-            return [lastProviderAttempt[key], observed].compactMap { $0 }.max()
-        } request: { key in
+        for key in automaticKeys {
+            guard let due = automaticDeadline(for: key, now: now), due <= now else { continue }
+            // A source may be unavailable or still running. Recheck on the next interval.
+            lastAutomaticCheck[key] = now
             if let provider = QuotaProvider(rawValue: key) { refresh(provider, allowCredentialPrompt: false) }
             else { refreshDesktop(key, allowCredentialPrompt: false) }
         }
-        if count > 0, count == keys.count {
-            lastRefreshAttempt = now
-            schedule()
-        }
+        schedule()
+    }
+
+    private func recordAttempt(_ key: String) {
+        let now = Date.now
+        lastRefreshAttempt = now
+        lastProviderAttempt[key] = now
+        if demoState == nil { defaults.set(lastProviderAttempt, forKey: "quota.lastAttempts") }
+        schedule()
     }
 
     func resetUnreadableCredentials() async throws -> URL {
@@ -543,6 +569,7 @@ final class QuotaCenter: ObservableObject {
             tasks[provider] = nil
             status[provider] = String(localized: "联网读取已停用")
         }
+        schedule()
     }
 
     func forget(_ provider: QuotaProvider) async throws {
@@ -557,11 +584,9 @@ final class QuotaCenter: ObservableObject {
         status[provider] = String(localized: "凭据已移除")
     }
 
-    func refreshAll(allowCredentialPrompt: Bool = true) {
-        lastRefreshAttempt = .now
-        schedule()
-        for provider in enabled { refresh(provider, allowCredentialPrompt: allowCredentialPrompt) }
-        for key in desktopEnabled { refreshDesktop(key, allowCredentialPrompt: allowCredentialPrompt) }
+    func refreshAll() {
+        for provider in enabled { refresh(provider, allowCredentialPrompt: true) }
+        for key in desktopEnabled { refreshDesktop(key, allowCredentialPrompt: true) }
     }
     func refresh(_ provider: QuotaProvider, allowCredentialPrompt: Bool = true) {
         guard demoState == nil, enabled.contains(provider), tasks[provider] == nil else { return }
@@ -586,7 +611,7 @@ final class QuotaCenter: ObservableObject {
     func beginProviderRefresh(_ provider: QuotaProvider) -> UUID {
         let version = UUID()
         generations[provider] = version
-        lastProviderAttempt[provider.rawValue] = .now
+        recordAttempt(provider.rawValue)
         problems.removeValue(forKey: provider)
         status[provider] = String(localized: "正在刷新")
         return version
@@ -618,6 +643,7 @@ final class QuotaCenter: ObservableObject {
                 applyReadingEnabled(false, for: provider)
             case .rateLimited(let until):
                 retryAfter[provider] = until ?? .now.addingTimeInterval(900)
+                schedule()
             default: break
             }
         }
@@ -726,6 +752,7 @@ extension QuotaCenter {
             else if key == "antigravity" || key == "googleCredits" { snapshots[key] = nil }
             publishHistory()
         }
+        schedule()
         defaults.set(Self.desktopKeys.filter { !Self.optInDesktopKeys.contains($0) && !desktopEnabled.contains($0) }, forKey: "quota.disabledDesktopSources")
         defaults.set(Self.desktopKeys.filter { Self.optInDesktopKeys.contains($0) && desktopEnabled.contains($0) }, forKey: "quota.enabledDesktopSources")
     }
@@ -750,7 +777,7 @@ extension QuotaCenter {
             guard root.standardizedFileURL.path == standard?.standardizedFileURL.path || (root.lastPathComponent == ".codex" && FileManager.default.fileExists(atPath: root.appending(path: "config.toml").path)) else { return }
             home = root
         }
-        lastProviderAttempt[key] = .now
+        recordAttempt(key)
         let request = UUID()
         desktopGenerations[key] = request
         desktopRefreshing.insert(key)
@@ -837,6 +864,7 @@ extension QuotaCenter {
             desktopProblems[key] = QuotaProblem(label, String(localized: "请在终端检查 agy 的版本和登录状态，然后点「立即刷新」。"))
         } else if case .rateLimited(let until) = error as? QuotaFailure {
             desktopRetryAfter[key] = until ?? .now.addingTimeInterval(900)
+            schedule()
             desktopProblems[key] = QuotaProblem(error)
         } else if let failed = error as? ClaudeQuotaFailure {
             if let scope = failed.scope, scope != scopes["claude"] { snapshots["claude"] = nil }

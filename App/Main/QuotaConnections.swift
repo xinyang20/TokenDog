@@ -44,7 +44,7 @@ struct QuotaConnections: View {
         }
         SettingsGroup(String(localized: "刷新时机"), footer: String(localized: "账户额度的刷新独立于本地文件扫描。")) {
             SettingsToggle(String(localized: "打开主窗口或菜单栏面板时刷新"),
-                           detail: String(localized: "按平台限频，避免反复打开窗口时重复查询。"), isOn: $store.refreshOnOpen)
+                           detail: String(localized: "按下方间隔检查各账户的额度，同时更新本地账本。"), isOn: $store.refreshOnOpen)
             SettingsRow(String(localized: "刷新账户额度")) {
                 ThemedPicker("刷新账户额度", selection: $center.minutes, values: [0, 5, 15, 30]) {
                     $0 == 0 ? String(localized: "仅手动") : String(localized: "\($0) 分钟")

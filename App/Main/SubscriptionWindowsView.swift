@@ -87,6 +87,45 @@ private extension SubscriptionWindowSample {
         default: windowKey == "billing" ? String(localized: "账期") : label
         }
     }
+
+    var groupLabel: String {
+        if plan == .factory {
+            switch pool {
+            case .factoryStandard: return "Standard"
+            case .factoryCore: return "Core"
+            case .factoryPremium: return "Premium"
+            default: return String(localized: "套餐")
+            }
+        }
+        // Bucket IDs are shared by CLI reports, status-line exports and older snapshots.
+        switch windowKey {
+        case "gemini-5h", "gemini-weekly": return "Gemini"
+        case "3p-5h", "3p-weekly": return "Other"
+        case "gemini-argon-wtu-5h", "gemini-argon-wtu-weekly": return "Argon"
+        default: break
+        }
+        var name = label
+        if let separator = name.range(of: " · ", options: .backwards) {
+            name = String(name[..<separator.lowerBound])
+        } else if let suffix = ["-5h", "-weekly"].first(where: name.hasSuffix) {
+            name.removeLast(suffix.count)
+        }
+        switch name.lowercased() {
+        case "gemini", "gemini models": return "Gemini"
+        case "3p", "other", "other models", "third-party models", "claude and gpt models", "claude & gpt models": return "Other"
+        case "argon", "gemini argon", "gemini 4 argon", "gemini-argon-wtu": return "Argon"
+        default: return name
+        }
+    }
+
+    var periodLabel: String {
+        if plan == .factory { return factoryPeriodLabel }
+        switch cycle {
+        case .fiveHours: return "5h"
+        case .weekly: return "week"
+        default: return label.components(separatedBy: " · ").last ?? label
+        }
+    }
 }
 
 struct ScopedWindowUsage: View {
@@ -95,6 +134,7 @@ struct ScopedWindowUsage: View {
     let scope: String
     let samples: [SubscriptionWindowSample]
     let history: [SubscriptionWindowRecord]
+    let isAntigravity: Bool
     let service: TokenDogService?
     let cache: WindowUsageCache
     let revision: Int
@@ -104,14 +144,16 @@ struct ScopedWindowUsage: View {
     @AppStorage private var saved: String
     @State private var limit = 12
     @State private var amounts: [DateInterval: SubscriptionWindowUsage] = [:]
+    @State private var loadedSelection: UsageSelection?
     @State private var error = false
 
-    init(plan: SubscriptionPlan, scope: String, samples: [SubscriptionWindowSample], history: [SubscriptionWindowRecord],
+    init(plan: SubscriptionPlan, scope: String, samples: [SubscriptionWindowSample], history: [SubscriptionWindowRecord], isAntigravity: Bool = false,
          service: TokenDogService?, cache: WindowUsageCache, revision: Int, reload: Int, detail: Bool, open: @escaping () -> Void) {
         self.plan = plan
         self.scope = scope
         self.samples = samples
         self.history = history
+        self.isAntigravity = isAntigravity
         self.service = service
         self.cache = cache
         self.revision = revision
@@ -122,9 +164,14 @@ struct ScopedWindowUsage: View {
     }
 
     private struct Request: Equatable {
+        let selection: UsageSelection
         let keys: [WindowUsageCache.Key]
         let revision: Int
         let reload: Int
+    }
+    private struct UsageSelection: Equatable {
+        let scope: String
+        let window: String
         let service: ObjectIdentifier?
     }
     var body: some View {
@@ -137,9 +184,10 @@ struct ScopedWindowUsage: View {
             let past = rows.filter { WindowTimeFilter.classify($0, now: now) == .history }
             let visible = (current.map { [$0] } ?? []) + past.prefix(detail ? max(0,limit - (current == nil ? 0 : 1)) : 1)
             let keys = visible.compactMap { row in row.interval.map { WindowUsageCache.Key(plan: plan, pool: option.pool, interval: $0) } }
+            let selection = UsageSelection(scope: scope, window: option.pickerID, service: service.map(ObjectIdentifier.init))
             VStack(alignment: .leading, spacing: 6) {
-                if plan == .factory && options.count > 1 {
-                    factoryPickers(options, selected: option)
+                if (plan == .factory || isAntigravity) && options.count > 1 {
+                    groupedPickers(options, selected: option)
                 } else if options.count > 1 {
                     let item = { (id: String) in options.first { $0.pickerID == id } }
                     let picker = SegmentStrip(options: options.map(\.pickerID), value: Binding(get: { option.pickerID }, set: { saved = $0; limit = 12 }),
@@ -176,39 +224,56 @@ struct ScopedWindowUsage: View {
                 }
                 if error { Text("同期用量读取失败").foregroundStyle(Theme.warning) }
             }
-            .task(id: Request(keys: keys, revision: revision, reload: reload, service: service.map(ObjectIdentifier.init))) {
-                amounts = [:]
-                error = false
+            .task(id: Request(selection: selection, keys: keys, revision: revision, reload: reload)) {
+                if loadedSelection != selection { amounts = [:]; error = false; loadedSelection = selection }
                 guard let service else { return }
-                do { amounts = try await cache.load(keys, service: service, revision: revision, reload: reload) }
-                catch { if !Task.isCancelled { self.error = true } }
+                do {
+                    let updated = try await cache.load(keys, service: service, revision: revision, reload: reload)
+                    try Task.checkCancellation()
+                    amounts = updated
+                    error = false
+                } catch {
+                    if !Task.isCancelled { amounts = [:]; self.error = true }
+                }
             }
         } else if detail {
             ContentUnavailableView("尚无可见的周期窗口", systemImage: "calendar")
         }
     }
 
-    private func factoryPickers(_ options: [SubscriptionWindowSample], selected: SubscriptionWindowSample) -> some View {
-        let pools: [(SubscriptionPool, String)] = [(.factoryStandard, "Standard"), (.factoryCore, "Core"), (.factoryPremium, "Premium"), (.plan, String(localized: "套餐"))]
-        let visiblePools = pools.filter { pool, _ in options.contains { $0.pool == pool } }
-        let poolPicker = SegmentStrip(options: visiblePools.map(\.0), value: Binding(get: { selected.pool }, set: { pool in
-            let periods = options.filter { $0.pool == pool }
+    @ViewBuilder private func groupedPickers(_ options: [SubscriptionWindowSample], selected: SubscriptionWindowSample) -> some View {
+        let groups = Dictionary(grouping: options, by: \.groupLabel)
+        let order = isAntigravity ? ["Gemini", "Other", "Argon"] : ["Standard", "Core", "Premium", String(localized: "套餐")]
+        let visibleGroups = order.filter { groups[$0] != nil } + groups.keys.filter { !order.contains($0) }.sorted()
+        let groupPicker = SegmentStrip(options: visibleGroups, value: Binding(get: { selected.groupLabel }, set: { group in
+            let periods = groups[group] ?? []
             if let next = periods.first(where: { $0.cycle == selected.cycle && $0.durationMinutes == selected.durationMinutes }) ?? periods.first(where: { $0.cycle == .weekly }) ?? periods.first {
                 saved = next.pickerID
                 limit = 12
             }
-        })) { pool in visiblePools.first { $0.0 == pool }?.1 ?? "" }
-        let periods = options.filter { $0.pool == selected.pool }
+        })) { $0 }
+        let groupPeriods = groups[selected.groupLabel] ?? []
+        let periods = isAntigravity ? groupPeriods.sorted { $0.cycle == .fiveHours && $1.cycle != .fiveHours } : groupPeriods
         let item = { (id: String) in periods.first { $0.pickerID == id } }
         let periodPicker = SegmentStrip(options: periods.map(\.pickerID), value: Binding(get: { selected.pickerID }, set: { saved = $0; limit = 12 }),
                                         accessibility: { id in item(id).map { QuotaLabel.display($0.label) } ?? id }) { id in
             guard let item = item(id) else { return id }
-            let namesClash = periods.contains { $0.pickerID != item.pickerID && $0.factoryPeriodLabel == item.factoryPeriodLabel }
-            return namesClash ? QuotaLabel.display(item.label) : item.factoryPeriodLabel
+            let namesClash = periods.contains { $0.pickerID != item.pickerID && $0.periodLabel == item.periodLabel }
+            return namesClash ? QuotaLabel.display(item.label) : item.periodLabel
         }
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { poolPicker; periodPicker }.fixedSize()
-            VStack(alignment: .leading, spacing: 4) { poolPicker; periodPicker }
+        if visibleGroups.count == 1 {
+            periodPicker
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { groupPicker; periodPicker }.fixedSize()
+                VStack(alignment: .leading, spacing: 4) {
+                    ViewThatFits(in: .horizontal) {
+                        groupPicker
+                        ScrollView(.horizontal) { groupPicker }
+                    }
+                    periodPicker
+                }
+            }
         }
     }
 
