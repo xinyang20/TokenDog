@@ -40,7 +40,7 @@ extension XCTestCase {
         ], plan: "旧版 Cursor"), scope: "demo-cursor"))
         XCTAssertEqual(quotas.currentSource("cursor"), "Cursor 官方读数")
         XCTAssertEqual(quotas.currentSource("codex"), "Codex app-server")
-        XCTAssertEqual(QuotaCenter.providerKeys.filter(quotas.isUnconfiguredProvider), ["deepSeek", "devin", "glmGlobal"])
+        XCTAssertEqual(QuotaCenter.providerKeys.filter(quotas.isUnconfiguredProvider), ["deepSeek", "devin", "glmGlobal", "geminiWeb"])
         try await capture(QuotaView(center: quotas), name: "quota-official",
                           size: CGSize(width: 1200, height: 750), dark: false)
     }

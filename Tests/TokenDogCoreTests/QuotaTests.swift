@@ -87,7 +87,8 @@ struct QuotaTests {
     }
 
     @Test func credentialHostsAndFailureClasses() throws {
-        for provider in QuotaProvider.allCases {
+        // Gemini Apps has a separate fixed-query Cookie contract in GoogleUsageTests.
+        for provider in QuotaProvider.allCases where provider != .geminiWeb {
             let request = try QuotaClient.request(provider, key: "Bearer example", org: "org_example")
             #expect(request.httpMethod == "GET")
             #expect(request.url?.scheme == "https")

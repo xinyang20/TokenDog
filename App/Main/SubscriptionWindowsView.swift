@@ -25,6 +25,7 @@ func windowDate(_ date: Date?) -> String {
 extension SubscriptionPlan {
     var tileKey: String {
         switch self {
+        case .googleAI: "geminiWeb"
         case .chatGPT: "codex"
         case .factory: "factory"
         case .devin: "devin"
@@ -43,6 +44,7 @@ extension SubscriptionPlan {
         case .glmDomestic: String(localized: "GLM 国内 Coding Plan")
         case .glmStart: String(localized: "GLM 国内 Start Plan")
         case .glmInternational: String(localized: "GLM 国际 Coding Plan")
+        case .googleAI: "Google One · Google AI"
         case .chatGPT: "Codex / ChatGPT"
         case .factory: "Factory Droid"
         case .devin: "Devin"

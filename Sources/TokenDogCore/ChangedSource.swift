@@ -26,6 +26,11 @@ private struct SourceFileScope {
         if isFile {
             openCodeHome = false
             trees = []
+        } else if source.kind == .antigravity {
+            openCodeHome = false
+            if root.lastPathComponent == "conversations" { trees = [root] }
+            else if ["antigravity-cli", "antigravity"].contains(root.lastPathComponent) { trees = [root.appending(path: "conversations")] }
+            else { trees = ["antigravity-cli/conversations", "antigravity/conversations"].map { root.appending(path: $0) } }
         } else if source.kind == .droid {
             openCodeHome = false
             let sessions = root.appending(path: "sessions")
@@ -100,6 +105,7 @@ private struct SourceFileScope {
             return openCodeHome && file.deletingLastPathComponent().path == root.path
                 && file.lastPathComponent.hasPrefix("opencode") && file.pathExtension == "db"
         }
+        if source.kind == .antigravity { return trees.contains { $0.path == file.deletingLastPathComponent().path } }
         return trees.contains { file.path.hasPrefix($0.path + "/") }
     }
 
@@ -164,7 +170,7 @@ private struct SourceFileScope {
             guard
                 let enumerator = fm.enumerator(
                     at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
-                    options: [.skipsHiddenFiles, .skipsPackageDescendants],
+                    options: source.kind == .antigravity ? [.skipsHiddenFiles, .skipsSubdirectoryDescendants] : [.skipsHiddenFiles, .skipsPackageDescendants],
                     errorHandler: { _, error in
                         traversalError = error
                         return true
@@ -209,7 +215,9 @@ private struct SourceFileScope {
 extension SourceLocator {
     /// Directories to watch for a source, including roots outside the selected directory.
     public static func watchRoots(for source: LocalSource) -> [URL] {
-        [source.url] + SourceFileScope(source).companions
+        let scope = SourceFileScope(source)
+        if source.kind == .antigravity && !scope.isFile { return scope.trees }
+        return [source.url] + scope.companions
     }
 
     static func files(for source: LocalSource) throws -> [URL] {

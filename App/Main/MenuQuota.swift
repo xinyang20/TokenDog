@@ -15,6 +15,7 @@ struct MenuQuotaID: Codable, Hashable {
         case "codex": .codex
         case "cursor": .cursor
         case "factory": .droid
+        case "antigravity": .antigravity
         case "claude": .claude
         // OpenCode Go is also used by DeepSeek Harness. Its account meter cannot identify a client.
         default: nil
@@ -142,6 +143,7 @@ extension QuotaCenter {
     private static func menuBalanceField(provider: String, metric: QuotaMetric) -> String? {
         guard metric.value.isFinite, metric.value >= 0, !metric.unit.isEmpty else { return nil }
         switch (provider, metric.label) {
+        case ("googleCredits", "Google AI credits") where metric.unit == "credits": return "remaining_credits"
         case ("deepSeek", "总余额"): return "total_balance"
         case ("deepSeek", "赠送余额"): return "granted_balance"
         case ("deepSeek", "充值余额"): return "topped_up_balance"

@@ -243,6 +243,7 @@ enum Theme {
         case .openCode: color(0x7952A5, 0xC3A1ED)
         case .zcode: color(0x484C54, 0x858994)
         case .cursor: color(0x191A1D, 0xF3F3F3)
+        case .antigravity: color(0x3161AE, 0x90B4F1)
         case .claude: reservedAnthropicColor
         case nil: muted
         }
@@ -256,6 +257,7 @@ enum Theme {
         case .openCode: "chevron.left.forwardslash.chevron.right"
         case .zcode: "sparkles"
         case .cursor: "cursorarrow"
+        case .antigravity: "sparkles"
         case .claude: "asterisk"
         case nil: "square.grid.2x2"
         }
@@ -516,6 +518,8 @@ struct ProviderTile: View {
         case "factory": SourceBrandMark(source: .droid, size: size)
         case "codex": SourceBrandMark(source: .codex, size: size)
         case "cursor": SourceBrandMark(source: .cursor, size: size)
+        case "antigravity": SourceBrandMark(source: .antigravity, size: size)
+        case "geminiWeb", "googleCredits": SourceBrandMark(source: nil, wordmark: "G", size: size)
         case "claude": SourceBrandMark(source: .claude, size: size)
         case "go": SourceBrandMark(source: .openCode, size: size)
         case "devin": SourceBrandMark(source: .devinDesktop, size: size)

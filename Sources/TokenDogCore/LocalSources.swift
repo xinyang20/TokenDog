@@ -5,6 +5,7 @@ public enum SourceLocator {
         let environment = ProcessInfo.processInfo.environment
         let data = environment["XDG_DATA_HOME"].map { URL(fileURLWithPath: $0) } ?? home.appending(path: ".local/share")
         let locations: [SourceKind: URL] = [
+            .antigravity: home.appending(path: ".gemini"),
             .claude: environment["CLAUDE_CONFIG_DIR"].map { URL(fileURLWithPath: $0) } ?? home.appending(path: ".claude"),
             .droid: environment["FACTORY_HOME_OVERRIDE"].map { URL(fileURLWithPath: $0) } ?? home.appending(path: ".factory"),
             .codex: environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) } ?? home.appending(path: ".codex"),
@@ -43,6 +44,7 @@ public enum SourceLocator {
             return ["session", "session.v3", "session.v4"].contains { stem in
                 [".jsonl", ".jsonl.zst", ".jsonl.zstd"].contains { name == stem + $0 }
             }
+        case .antigravity: return file.pathExtension == "db" && UUID(uuidString: file.deletingPathExtension().lastPathComponent) != nil
         case .droid: return name.hasSuffix(".settings.json")
         case .claude: return file.pathExtension == "jsonl" || name == ClaudeStatsCache.fileName
         case .devinDesktop: return name.hasSuffix(".ndjson")
@@ -127,6 +129,7 @@ public actor TokenDogService {
                 var windows: [CodexQuotaWindow] = []
                 var sessions: [SessionMetadata] = []
                 switch source.kind {
+                case .antigravity: events = try AntigravityReader.read(file)
                 case .droid:
                     let version = try indexReceipt()
                     if droidIndex?.stamp != version {
@@ -170,18 +173,18 @@ public actor TokenDogService {
                 }
                 try Task.checkCancellation()
                 guard try Self.stamp(file, source:source.kind) == before else { throw ImportError.sourceChanged }
-                try ledger.upsert(events, fileKey:key, stamp:receipt, quotas:windows, sessions:sessions, sourceRoot: source.url, latestCodex:latestQuota)
+                let accepted = try ledger.upsert(events, fileKey:key, stamp:receipt, quotas:windows, sessions:sessions, sourceRoot: source.url, latestCodex:latestQuota)
                 if source.kind == .openCode && file.pathExtension == "json" { legacyOpenCodeChanged = true }
                 let now = Date.now
                 let since = now.addingTimeInterval(-45)
-                for sample in HarnessActivity.recentRequests(events, now: now, collectOutput: collectOutput) {
+                for sample in HarnessActivity.recentRequests(accepted, now: now, collectOutput: collectOutput) {
                     report.observed(sample, collectOutput: collectOutput)
                 }
                 if let fileActivity, fileActivity.observedAt <= now, fileActivity.observedAt >= since {
                     report.observed(fileActivity, collectOutput: collectOutput)
                 }
                 report.filesRead += 1
-                report.imported += events.count
+                report.imported += accepted.count
             } catch is CancellationError { throw CancellationError() }
             catch {
                 report.filesFailed += 1

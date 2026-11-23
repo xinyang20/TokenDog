@@ -2,7 +2,7 @@ import Foundation
 
 public enum SubscriptionPlan: String, Codable, CaseIterable, Sendable {
   case deepSeekAPI, openCodeGo, glmDomestic, glmStart, glmInternational, chatGPT, devin,
-    cursorLegacy, xSubscription, factory, claude
+    cursorLegacy, xSubscription, factory, claude, googleAI
 }
 
 public enum SubscriptionPool: String, Codable, CaseIterable, Sendable {
@@ -264,6 +264,11 @@ struct SubscriptionAttribution {
       confirmed = "0"
       eligible = "source='codex' AND (channel='openai_unconfirmed' OR channel='unknown')"
       note = String(localized: "Codex 本地记录未区分 ChatGPT 订阅与 OpenAI API 结算，仅显示同期候选用量。", bundle: .module)
+      return
+    case .googleAI:
+      confirmed = "0"
+      eligible = "0"
+      note = String(localized: "账户额度", bundle: .module)
       return
     case .claude:
       confirmed = "0"

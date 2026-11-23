@@ -1,10 +1,11 @@
 import Foundation
 
 public enum QuotaProvider: String, CaseIterable, Codable, Sendable {
-    case deepSeek, go, devin, glmCN, glmGlobal, factory
+    case deepSeek, go, devin, glmCN, glmGlobal, factory, geminiWeb
 
     public var label: String {
         switch self {
+        case .geminiWeb: "Gemini Apps"
         case .factory: "Factory Droid"
         case .deepSeek: "DeepSeek"
         case .go: "OpenCode Go"
@@ -30,6 +31,8 @@ public struct QuotaSnapshot: Codable, Sendable {
     public let observedAt: Date
     public let metrics: [QuotaMetric]
     public var plan: String?
+    public var previouslyReportedWindows: [SubscriptionWindowSample]?
+    public var manuallyEnteredBalance: Bool?
     public var factoryIdentity: [String]?
     public let available: Bool?
     public var windowSamples: [SubscriptionWindowSample]?
@@ -69,6 +72,7 @@ public enum QuotaDecoder {
     }
 
     public static func decode(_ data: Data, for provider: QuotaProvider, at time: Date = .now) throws -> QuotaSnapshot {
+        if provider == .geminiWeb { return try GoogleQuota.gemini(data, at: time) }
         guard let body = (try? JSONSerialization.jsonObject(with: data)) as? LogFields else { throw QuotaFailure.invalidFormat }
         var metrics: [QuotaMetric] = []
         func record(_ label: String, _ value: Any?, _ unit: String, _ rawReset: Any? = nil) {
@@ -79,6 +83,7 @@ public enum QuotaDecoder {
         var details = [SubscriptionWindowSample]()
         var confirmedEmpty = false
         switch provider {
+        case .geminiWeb: throw QuotaFailure.invalidFormat
         case .factory: return try FactoryQuota.snapshot(body, at: time)
         case .deepSeek:
             guard let rows = body["balance_infos"] as? [LogFields] else { throw QuotaFailure.invalidFormat }
@@ -220,13 +225,14 @@ public enum QuotaDecoder {
 
 }
 
-private final class NoQuotaRedirect: NSObject, URLSessionTaskDelegate {
+final class NoQuotaRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }
 
 public enum QuotaClient {
     public static func normalizedKey(_ input: String, for provider: QuotaProvider) throws -> String {
+        if provider == .geminiWeb { return try GoogleQuota.cookie(input) }
         var value = input.trimmingCharacters(in: .whitespacesAndNewlines)
         if provider == .devin, value.lowercased().hasPrefix("authorization:") {
             value = String(value.dropFirst("authorization:".count)).trimmingCharacters(in: .whitespaces)
@@ -240,6 +246,7 @@ public enum QuotaClient {
         let bare = try normalizedKey(key, for: provider)
         let url: String
         switch provider {
+        case .geminiWeb: return GoogleQuota.request(cookie: bare)
         case .factory: url = "https://api.factory.ai/api/billing/limits"
         case .deepSeek: url = "https://api.deepseek.com/user/balance"
         case .go: url = "https://opencode.ai/zen/go/v1/usage"
@@ -290,6 +297,7 @@ public enum QuotaClient {
         func get(_ request: URLRequest) async throws -> Data {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw QuotaFailure.unavailable }
+            if provider == .geminiWeb, (300..<400).contains(http.statusCode) { throw QuotaFailure.credential }
             try check(http.statusCode, provider: provider, data: data, retryAfter: http.value(forHTTPHeaderField: "Retry-After"))
             return data
         }

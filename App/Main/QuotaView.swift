@@ -24,7 +24,7 @@ struct QuotaDisplayLine: Identifiable {
 extension QuotaCenter {
     nonisolated static func title(for key: String) -> String {
         if let provider = QuotaProvider(rawValue: key) { return provider.label }
-        return ["codex": "Codex", "cursor": "Cursor", "claude": "Claude"][key] ?? key.capitalized
+        return ["antigravity": "Antigravity", "googleCredits": "Google AI credits", "codex": "Codex", "cursor": "Cursor", "claude": "Claude"][key] ?? key.capitalized
     }
 
     func isUnconfiguredProvider(_ key: String) -> Bool {
@@ -165,7 +165,7 @@ extension QuotaCenter {
     }
 
     func favoriteLine(_ line: QuotaDisplayLine, key: String, scope: String?, retained: Bool) -> QuotaDisplayLine {
-        let name = (QuotaProvider(rawValue: key)?.label ?? key.capitalized) + " · " + QuotaLabel.display(line.label)
+        let name = Self.title(for: key) + " · " + QuotaLabel.display(line.label)
         var favorite = line
         if let scope {
             favorite.menuReadingSource = menuReadingSource(for: line, provider: key)
@@ -189,6 +189,20 @@ extension QuotaCenter {
         }
         if let source = currentSource(key) { return source }
         return QuotaProvider(rawValue: key).map { String(localized: "\($0.label) 官方接口") }
+    }
+
+    func quotaNotices(_ key: String, manual: Bool) -> [String] {
+        if key == "cursor", !manual { return cursorReading?.notices ?? [] }
+        guard key == "geminiWeb", let current = snapshots[key] else { return [] }
+        let known = Set((current.windowSamples ?? []).map(\.windowKey))
+        return [("GXU_FIVE_HOURLY", "5 小时"), ("GXU_WEEKLY", "每周")].compactMap { id, label in
+            guard !known.contains(id) else { return nil }
+            var text = QuotaLabel.display(label) + " · " + String(localized: "未提供额度")
+            if let old = current.previouslyReportedWindows?.first(where: { $0.windowKey == id }), let pct = old.percentUsed {
+                text += " · " + String(localized: "已用") + " " + Self.percentText(pct) + " (" + QuotaClock.time(old.observedAt) + ")"
+            }
+            return text
+        }
     }
 
     func displayedIssue(_ key: String) -> QuotaProblem? {
@@ -247,12 +261,12 @@ struct QuotaCardPresentation {
 
         if refreshing { label = String(localized: "正在刷新"); guidance = nil }
         else if let failed { label = stale ? String(localized: "保留的旧值") : failed.label; guidance = stale ? failed.label + "。" + failed.action : failed.action }
-        else if let provider = QuotaProvider(rawValue:key), !connected, !(key == "factory" && origin == String(localized: "手动记录")) {
+        else if let provider = QuotaProvider(rawValue:key), !connected, !(["factory", "geminiWeb"].contains(key) && origin == String(localized: "手动记录")) {
             label = configured ? String(localized: "读取已停用") : String(localized: "未连接")
             guidance = configured ? String(localized: "可在管理连接中重新启用读取。") : String(localized: "连接\(provider.label)后可读取账户额度。")
         } else if QuotaCenter.optInDesktopKeys.contains(key), !connected, snapshot == nil {
             label = String(localized: "未启用")
-            guidance = String(localized: "在「设置 → 联网额度」开启后读取 Claude Code 的订阅额度。")
+            guidance = String(localized: "在「设置 → 联网额度」开启自动读取。")
         } else if snapshot?.available == false {
             label = String(localized: "账户不可用"); guidance = String(localized: "服务商报告账户当前不可用。请在官方账务页面核对余额与账户状态。")
         } else if lines.isEmpty {
@@ -289,6 +303,7 @@ struct QuotaView: View {
     @State private var reload = 0
     @State private var historyReadError: String?
     @State private var showsVisibility = false
+    @State private var googleSettings = false
     @State private var showsDisconnected = false
     var body: some View {
         Group {
@@ -351,8 +366,16 @@ struct QuotaView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.spacing) {
                 HStack { PageHeading(title: String(localized: "额度"), subtitle: String(localized: "按账户的服务窗口查看\(NumberDisplay.shared.quotaLabel)、余额和下次重置时间。")); Spacer()
+                    Button("Google One") { googleSettings = true }.disabled(center.demoState != nil)
                     Button { showsVisibility = true } label: { Label("管理显示", systemImage: "slider.horizontal.3") }
                     Button { center.refreshAll() } label: { Label("立即刷新", systemImage: "arrow.clockwise") }.disabled(center.enabled.isEmpty && center.desktopEnabled.isEmpty)
+                }
+                if let membership = center.googleMembership {
+                    HStack {
+                        Text("Google One · " + membership.tier).font(Theme.label)
+                        if let price = membership.price { Text(price.formatted(.number) + " " + membership.currency) }
+                        if let renewal = membership.renewal { Text(String(localized: "续订日期") + " · " + renewal.formatted(date: .abbreviated, time: .omitted)) }
+                    }.font(Theme.small)
                 }
                 if let next = center.nextRefreshAt, !center.enabled.isEmpty || !center.desktopEnabled.isEmpty {
                     Text([center.lastRefreshAttempt.map { String(localized: "上次发起刷新 \(QuotaClock.time($0))") }, String(localized: "下次自动刷新 \(QuotaClock.time(next))")].compactMap { $0 }.joined(separator: " · ")).font(Theme.small).foregroundStyle(Theme.muted)
@@ -411,12 +434,14 @@ struct QuotaView: View {
         .sheet(item: $connect) { provider in QuotaConnectionSheet(provider: provider, center: center) }
         .sheet(isPresented: $cursor) { CursorQuotaForm(center: center) }
         .sheet(isPresented: $factoryEntry) { OfficialWindowEntry(center: center, plan: .factory) }
+        .sheet(isPresented: $googleSettings) { GoogleOneSettings(center: center) }
         .sheet(isPresented: $showsVisibility) { QuotaVisibilitySheet(center: center) }
     }
     private func planForWindow(_ key: String) -> SubscriptionPlan? {
         if let plan = center.displayedSnapshot(key)?.windowSamples?.first?.plan { return plan }
         switch key {
         case "codex": return .chatGPT
+        case "geminiWeb", "antigravity": return .googleAI
         case "claude": return .claude
         case "cursor": return center.displayedSnapshot(key)?.plan == "The X Subscription" ? .xSubscription : .cursorLegacy
         case "go": return .openCodeGo
@@ -453,7 +478,7 @@ struct QuotaView: View {
         let presentation = QuotaCardPresentation(key:key,lines:lines,snapshot:center.displayedSnapshot(key),
             refreshing:center.desktopRefreshing.contains(key) || (provider.map { center.status[$0] == String(localized: "正在刷新") } ?? false), failed:issue,
             connected:provider.map(center.enabled.contains) ?? center.desktopEnabled.contains(key), configured:provider.map(center.hasStoredConfiguration) ?? false,
-            minutes:center.minutes, now:now, origin:center.currentSource(key), notices:key == "cursor" && !manual ? (center.cursorReading?.notices ?? []) : [])
+            minutes:center.minutes, now:now, origin:center.currentSource(key), notices:center.quotaNotices(key, manual: manual))
         return Card {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {

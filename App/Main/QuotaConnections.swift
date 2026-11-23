@@ -5,14 +5,15 @@ struct QuotaConnections: View {
     @ObservedObject var center: QuotaCenter
     @ObservedObject var store: DesktopStore
     @State private var selected: QuotaProvider?
+    @State private var googleSettings = false
     @State private var manualFactory = false
     var body: some View {
         PageHeading(title: String(localized: "联网额度"), subtitle: String(localized: "手动填写的凭据保存在本机加密凭据库，每个平台可独立关闭。"))
         SettingsGroup(String(localized: "读取本机登录")) {
             ForEach(QuotaCenter.desktopKeys, id: \.self) { key in
                 SettingsLine {
-                    account(key: key, title: ["codex": String(localized: "Codex 账户"), "cursor": String(localized: "Cursor 账户")][key] ?? String(localized: "Claude Code 账户")) {
-                        Text(["codex": String(localized: "通过本机 codex app-server 读取当前限额"),
+                    account(key: key, title: ["antigravity": "Antigravity", "googleCredits": "Google AI credits", "codex": String(localized: "Codex 账户"), "cursor": String(localized: "Cursor 账户")][key] ?? String(localized: "Claude Code 账户")) {
+                        Text(["antigravity": "agy /usage", "googleCredits": "agy /credits", "codex": String(localized: "通过本机 codex app-server 读取当前限额"),
                               "cursor": String(localized: "首次取得的访问令牌保存在本机加密凭据库，失效后重新读取 Cursor 登录")][key]
                              ?? String(localized: "从钥匙串读取 Claude Code 的访问令牌，仅查询 api.anthropic.com 的订阅额度；令牌保存在本机加密凭据库，不刷新登录"))
                             .foregroundStyle(Theme.muted)
@@ -25,7 +26,7 @@ struct QuotaConnections: View {
                 }
             }
         }
-        SettingsGroup(String(localized: "使用 API key 连接")) {
+        SettingsGroup(String(localized: "手动配置凭据")) {
             ForEach(QuotaProvider.allCases, id: \.self) { provider in
                 SettingsLine {
                     account(key: provider.rawValue, title: provider.label) {
@@ -38,15 +39,17 @@ struct QuotaConnections: View {
                 }
             }
         }
+        Button("Google One · Google AI") { googleSettings = true }.disabled(center.demoState != nil)
         SettingsGroup(String(localized: "刷新时机"), footer: String(localized: "账户额度的刷新独立于本地文件扫描。")) {
             SettingsToggle(String(localized: "打开主窗口或菜单栏面板时刷新"),
-                           detail: String(localized: "按平台分别计时：Devin 和 Cursor 超过 5 分钟，其他平台超过 1 分钟时刷新。"), isOn: $store.refreshOnOpen)
+                           detail: String(localized: "按平台限频，避免反复打开窗口时重复查询。"), isOn: $store.refreshOnOpen)
             SettingsRow(String(localized: "刷新账户额度")) {
                 ThemedPicker("刷新账户额度", selection: $center.minutes, values: [0, 5, 15, 30]) {
                     $0 == 0 ? String(localized: "仅手动") : String(localized: "\($0) 分钟")
                 }.labelsHidden()
             }
         }
+        .sheet(isPresented: $googleSettings) { GoogleOneSettings(center: center) }
         .sheet(item: $selected) { QuotaConnectionSheet(provider: $0, center: center) }
         .sheet(isPresented: $manualFactory) { OfficialWindowEntry(center: center, plan: .factory) }
     }
@@ -78,11 +81,13 @@ struct QuotaConnectionSheet: View {
     @State private var org = ""
     @State private var issue: String?
     @State private var saving = false
+    @State private var sameAccount = false
     @State private var unreadable = false
     @State private var confirmReset = false
     private var steps: [String] {
         switch provider {
         case .factory: [String(localized: "在 Factory 账户的 API Keys 页面创建个人 Key。"), String(localized: "仅向 api.factory.ai 查询额度、账期和账户。也可从 /limits 手动录入窗口。")]
+        case .geminiWeb: [String(localized: "在本机填写 Gemini Apps 会话 Cookie，仅用于查询网页额度。")]
         case .devin: [
             String(localized: "登录 Devin 官网，选择组织，进入 Settings → Usage & limits。"),
             String(localized: "在浏览器开发者工具的 Network 中找到成功的 billing/quota/usage 请求。"),
@@ -97,7 +102,7 @@ struct QuotaConnectionSheet: View {
     }
     private var validation: String? {
         if key.isEmpty { return nil }
-        guard (try? QuotaClient.normalizedKey(key, for: provider)) != nil else { return String(localized: "请输入纯密钥，Devin 也可粘贴一整行 Authorization: Bearer …。") }
+        guard (try? QuotaClient.normalizedKey(key, for: provider)) != nil else { return provider == .geminiWeb ? String(localized: "请输入单行 Cookie。") : String(localized: "请输入纯密钥，Devin 也可粘贴一整行 Authorization: Bearer …。") }
         if provider == .devin, org.range(of: #"^org[-_][A-Za-z0-9_-]+$"#, options: .regularExpression) == nil { return String(localized: "请输入 org- 或 org_ 开头的内部组织 ID。") }
         return nil
     }
@@ -111,8 +116,12 @@ struct QuotaConnectionSheet: View {
                     }
                 }
             }
+            if provider == .geminiWeb {
+                Link("Gemini Apps · Usage", destination: URL(string: "https://gemini.google.com/usage")!)
+                if center.hasStoredConfiguration(provider) { Toggle("沿用当前账户的额度历史", isOn: $sameAccount) }
+            }
             if provider == .devin { TextField("组织 ID", text: $org).themedField() }
-            SecureField(provider == .devin ? String(localized: "Authorization 行或 Bearer 值") : String(localized: "账户 API key"), text: $key).themedField()
+            SecureField(provider == .geminiWeb ? "Cookie" : provider == .devin ? String(localized: "Authorization 行或 Bearer 值") : String(localized: "账户 API key"), text: $key).themedField()
             if let problem = validation ?? issue { Text(problem).foregroundStyle(Theme.danger).font(Theme.label) }
             if center.vaultNeedsReset || unreadable {
                 Button("重置无法解密的凭据库…", role: .destructive) { confirmReset = true }.buttonStyle(DashboardButton(destructive: true))
@@ -132,7 +141,7 @@ struct QuotaConnectionSheet: View {
             Spacer()
             Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
             Button("连接并查询") {
-                updateCredential { try await center.configure(provider, key: key, org: org) }
+                updateCredential { try await center.configure(provider, key: key, org: org, sameAccount: sameAccount) }
             }.buttonStyle(DashboardButton(prominent: true)).disabled(key.isEmpty || validation != nil || center.demoState != nil)
         }
         .frame(width: 510)

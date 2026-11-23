@@ -58,7 +58,7 @@ public enum SessionTranscript {
                 case .claude:
                     guard file.deletingPathExtension().lastPathComponent == sessionID else { continue }
                     try lines(file, kind: .claude, sessionID: sessionID, page: &page)
-                case .cursor: break
+                case .cursor, .antigravity: break
                 }
             } catch Stop.differentSession { continue }
             catch Stop.full {}

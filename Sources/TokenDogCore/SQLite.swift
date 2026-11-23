@@ -133,6 +133,11 @@ final class SQLiteStatement {
         return String(decoding: UnsafeBufferPointer(start: pointer, count: count), as: UTF8.self)
     }
 
+    func blob(_ index: Int32) -> Data? {
+        guard sqlite3_column_type(handle, index) == SQLITE_BLOB, let bytes = sqlite3_column_blob(handle, index) else { return nil }
+        return Data(bytes: bytes, count: Int(sqlite3_column_bytes(handle, index)))
+    }
+
     func integer(_ index: Int32) -> Int? {
         guard sqlite3_column_type(handle, index) == SQLITE_INTEGER else { return nil }
         return Int(sqlite3_column_int64(handle, index))

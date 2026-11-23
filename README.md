@@ -23,6 +23,36 @@ open build/Xcode/Build/Products/Release/TokenDog.app
 open -n build/Xcode/Build/Products/Release/TokenDog.app --args -TokenDogDemo
 ```
 
+## Google One、Antigravity 与 Gemini Apps
+
+在「设置 → 联网额度」分别启用 **Antigravity** 和 **Google AI credits**。TokenDog 使用本机已登录的 agy（1.1.11 或更高版本）读取模型组的额度窗口和账户积分余额。应用运行期间沿用全局刷新间隔，默认每 5 分钟一次。打开「Google One · Google AI」可以填写会员页显示的套餐、个人或家庭范围、续订日及价格。只有确认 agy 与当前档案属于同一账户时，才勾选将后续额度记录归入该档案。
+
+**Gemini Apps** 有独立的连接入口。用户可以在本机安全输入框填写自己网页会话的 Cookie。TokenDog 将其加密保存在本机，仅向 `gemini.google.com` 发送固定的网页额度查询，显示该账户返回的五小时和每周用量。会话失效后请重新连接。该查询来自网页内部实现，字段可能随网页更新。可在同一账户的官方页面对照读数。[Gemini Apps 额度页](https://gemini.google.com/usage)
+
+要离线查看两个 agy 报告，可在终端导出 JSON，在「Google One · Google AI」选择实际查看时间后一次导入两个文件。关闭相应来源的自动读取后，额度卡显示导入的报告。
+
+```sh
+agy -p /usage --output-format json > antigravity-usage.json
+agy -p /credits --output-format json > antigravity-credits.json
+```
+
+已有自定义 agy 状态栏的用户也可以选择由状态栏更新模型额度。在当前状态栏脚本读取标准输入的位置，可用以下片段将额度字段写到本机文件。示例依赖 `jq`。最后一行把相同输入交给原有状态栏命令，请换成自己的命令。随后在 TokenDog 的「选择状态栏导出」中选中生成的 `quota.json`。观测时间随交互式 CLI 使用更新。
+
+```sh
+input=$(cat)
+(
+  umask 077
+  dir="$HOME/.config/tokendog"
+  mkdir -p "$dir" || exit 1
+  tmp=$(mktemp "$dir/quota.XXXXXX") || exit 1
+  trap 'rm -f "$tmp"' EXIT
+  printf '%s' "$input" | jq -ce 'select(.product == "antigravity" and (.quota | type) == "object") | {product, plan_tier, quota: (.quota | with_entries(.value |= {remaining_fraction, reset_time, disabled})), observed_at: (now | todateiso8601)}' > "$tmp" && mv "$tmp" "$dir/quota.json"
+)
+printf '%s' "$input" | /path/to/original-statusline
+```
+
+本机 token 记录可在「设置 → 数据来源」选择 Antigravity。支持已识别的 CLI 和 IDE 会话数据库；同一响应跨目录出现时只计一次。未能核对的思考 token 分项保留为空。
+
 ## 技术栈
 
 界面使用 Swift 6、SwiftUI、AppKit 和 Swift Charts。核心库 `TokenDogCore` 由 Swift Package Manager 管理，负责读取工具记录、汇总用量和计算估值。账本使用系统 SQLite，压缩日志由随包编译的 Zstandard 解码器读取。

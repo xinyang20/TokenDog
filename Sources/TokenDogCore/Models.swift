@@ -1,7 +1,7 @@
 import Foundation
 
 public enum SourceKind: String, CaseIterable, Codable, Sendable {
-    case codex, dsh, devinCLI, devinDesktop, openCode, zcode, cursor, droid, claude
+    case codex, dsh, devinCLI, devinDesktop, openCode, zcode, cursor, droid, claude, antigravity
 
     /// Reporting uses one tool identity while ingestion and session lookups retain their source.
     public var tool: Self { self == .devinDesktop ? .devinCLI : self }
@@ -18,6 +18,7 @@ public enum SourceKind: String, CaseIterable, Codable, Sendable {
 
     public var label: String {
         switch self {
+        case .antigravity: "Antigravity"
         case .droid: "Factory Droid"
         case .claude: "Claude Code"
         case .codex: "Codex"

@@ -178,20 +178,21 @@ public final class UsageLedger: @unchecked Sendable {
     }
 
     public func upsert(_ events: [UsageEvent]) throws {
-        try write(events, progress: nil)
+        _ = try write(events, progress: nil)
     }
 
-    public func upsert(_ events: [UsageEvent], fileKey: String, stamp: String, quotas: [CodexQuotaWindow] = [], sessions: [SessionMetadata] = [], sourceRoot: URL? = nil, latestCodex: CodexLocalQuotaSnapshot? = nil) throws {
+    @discardableResult public func upsert(_ events: [UsageEvent], fileKey: String, stamp: String, quotas: [CodexQuotaWindow] = [], sessions: [SessionMetadata] = [], sourceRoot: URL? = nil, latestCodex: CodexLocalQuotaSnapshot? = nil) throws -> [UsageEvent] {
         guard let separator = fileKey.firstIndex(of: ":"),
               let source = SourceKind(rawValue: String(fileKey[..<separator])),
               events.allSatisfy({ $0.source == source }), sessions.allSatisfy({ $0.source == source }), (quotas.isEmpty && latestCodex == nil) || source == .codex else {
             throw DatabaseError.invalidLedger
         }
-        try write(events, progress: (fileKey, source, stamp), quotas: quotas, sessions: sessions, sourceRoot: sourceRoot, latestCodex:latestCodex)
+        return try write(events, progress: (fileKey, source, stamp), quotas: quotas, sessions: sessions, sourceRoot: sourceRoot, latestCodex:latestCodex)
     }
 
-    private func write(_ events: [UsageEvent], progress: (String, SourceKind, String)?, quotas: [CodexQuotaWindow] = [], sessions: [SessionMetadata] = [], sourceRoot: URL? = nil, latestCodex: CodexLocalQuotaSnapshot? = nil) throws {
+    private func write(_ events: [UsageEvent], progress: (String, SourceKind, String)?, quotas: [CodexQuotaWindow] = [], sessions: [SessionMetadata] = [], sourceRoot: URL? = nil, latestCodex: CodexLocalQuotaSnapshot? = nil) throws -> [UsageEvent] {
         try lock.withLock {
+            var accepted = progress?.1 == .antigravity ? [] : events
             try db.transaction {
                 if let (key, source, _) = progress, source == .cursor {
                     let path = String(key.dropFirst(source.rawValue.count + 1))
@@ -208,15 +209,26 @@ public final class UsageLedger: @unchecked Sendable {
                     INSERT OR REPLACE INTO events (\(LedgerProjection.eventColumns))
                     VALUES (\(Array(repeating: "?", count: LedgerProjection.eventColumns.split(separator: ",").count).joined(separator: ",")))
                     """)
+                let prior = progress?.1 == .antigravity ? try db.prepare("SELECT \(LedgerProjection.eventColumns) FROM events WHERE source='antigravity' AND id=?") : nil
                 for event in events {
                     try Task.checkCancellation()
+                    if let prior {
+                        try prior.bind(.text(event.id), at: 1)
+                        if try prior.next() {
+                            guard try LedgerProjection.raw(prior) == event else { throw ImportError.incompatibleFormat }
+                            try prior.reset()
+                            continue
+                        }
+                        try prior.reset()
+                        accepted.append(event)
+                    }
                     guard !event.id.isEmpty, !event.sessionID.isEmpty else { throw DatabaseError.invalidLedger }
                     try statement.bind(LedgerProjection.bindings(event))
                     _ = try statement.next()
                     try statement.reset()
                 }
                 let changedMetadata = try mergeMetadata(sessions)
-                try refreshFacts(events, changedMetadata: changedMetadata, replaced: progress?.1)
+                try refreshFacts(accepted, changedMetadata: changedMetadata, replaced: progress?.1)
                 if !quotas.isEmpty {
                     let insert = try db.prepare("INSERT OR REPLACE INTO codex_quota_windows(limit_id,slot,observed_at,snapshot,source_root) VALUES(?,?,?,?,?)")
                     let encoder = JSONEncoder()
@@ -250,6 +262,7 @@ public final class UsageLedger: @unchecked Sendable {
                     _ = try cursor.next()
                 }
             }
+            return accepted
         }
     }
 

@@ -60,7 +60,7 @@ struct QuotaProblem: Equatable {
     private let database = CredentialDatabase(directory: URL.applicationSupportDirectory.appending(path: "TokenDog/Credentials"))
 
     func save(_ login: Login, for provider: QuotaProvider, replacingLegacy: Bool) throws {
-        try database.store(JSONEncoder().encode(login), for: provider, removeLegacyAfterSave: replacingLegacy && provider != .factory)
+        try database.store(JSONEncoder().encode(login), for: provider, removeLegacyAfterSave: replacingLegacy && provider != .factory && provider != .geminiWeb)
     }
 
     nonisolated static func readQuery(_ provider: QuotaProvider, allowCredentialPrompt: Bool) -> [String: Any] {
@@ -91,7 +91,7 @@ struct QuotaProblem: Equatable {
             }
             return login
         }
-        guard provider != .factory else { throw QuotaFailure.credential }
+        guard provider != .factory && provider != .geminiWeb else { throw QuotaFailure.credential }
         guard allowCredentialPrompt else {
             let attributes = Self.legacyPresenceQuery(provider)
             let status = try QuotaKeychain.withInteraction(allowed: false) {
@@ -124,7 +124,7 @@ struct QuotaProblem: Equatable {
     }
 
     private func removeLegacy(_ provider: QuotaProvider) throws {
-        guard provider != .factory else { return }
+        guard provider != .factory && provider != .geminiWeb else { return }
         let status = SecItemDelete(Self.query(provider) as CFDictionary)
         guard [errSecSuccess, errSecItemNotFound].contains(status) else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
@@ -132,10 +132,10 @@ struct QuotaProblem: Equatable {
 
 @MainActor
 final class QuotaCenter: ObservableObject {
-    static let providerKeys = ["codex", "cursor", "claude"] + QuotaProvider.allCases.map(\.rawValue)
-    static let desktopKeys = ["codex", "cursor", "claude"]
+    static let providerKeys = desktopKeys + QuotaProvider.allCases.map(\.rawValue)
+    static let desktopKeys = ["codex", "cursor", "claude", "antigravity", "googleCredits"]
     /// Automatic sources that read another client's login stay off until the user enables them.
-    nonisolated static let optInDesktopKeys: Set<String> = ["claude"]
+    nonisolated static let optInDesktopKeys: Set<String> = ["claude", "antigravity", "googleCredits"]
     private let visibilityDefaults: UserDefaults?
     @Published private(set) var cardOrder: [String] {
         didSet { visibilityDefaults?.set(cardOrder, forKey: "quota.cardOrder") }
@@ -194,6 +194,8 @@ final class QuotaCenter: ObservableObject {
     @Published private(set) var desktopRefreshing: Set<String> = []
     @Published private(set) var desktopEnabled: Set<String> = Set(QuotaCenter.desktopKeys).subtracting(QuotaCenter.optInDesktopKeys)
     private var desktopTasks: [String: Task<Void, Never>] = [:]
+    private var desktopRetryAfter: [String: Date] = [:]
+    private var agySignInRequired = Set<String>()
     private var desktopGenerations: [String: UUID] = [:]
     private let cursorClient = CursorQuotaClient()
     private let claudeClient = ClaudeQuotaClient()
@@ -220,10 +222,13 @@ final class QuotaCenter: ObservableObject {
     @Published var minutes: Int {
         didSet { if demoState == nil { defaults.set(minutes, forKey: "quota.interval"); schedule() } }
     }
-    private let defaults = UserDefaults.standard
+    private let defaults: UserDefaults
     private var tasks: [QuotaProvider: Task<Void, Never>] = [:]
     private var generations: [QuotaProvider: UUID] = [:]
     private var retryAfter: [QuotaProvider: Date] = [:]
+    @Published private(set) var googleMemberships: [String: GoogleMembership] = [:]
+    @Published private(set) var agyProjection: URL?
+    @Published private(set) var linkedAgyProfile: String?
     private var prefersManualFactory = false
     private var scopes: [String: String]
     @Published private(set) var lastRefreshAttempt: Date?
@@ -247,8 +252,10 @@ final class QuotaCenter: ObservableObject {
     private var activeCodexRoot: String?
     private var activeCodexScope: String?
 
-    init(demoState: DemoMode.State? = nil, historyDirectory: URL? = nil, visibilityDefaults: UserDefaults? = nil) {
+    init(demoState: DemoMode.State? = nil, historyDirectory: URL? = nil, visibilityDefaults: UserDefaults? = nil,
+         accountDefaults: UserDefaults = .standard) {
         self.demoState = demoState
+        self.defaults = accountDefaults
         let displayStore = visibilityDefaults ?? (demoState == nil ? .standard : nil)
         self.visibilityDefaults = displayStore
         var seen = Set<String>()
@@ -303,6 +310,9 @@ final class QuotaCenter: ObservableObject {
             }
             return
         }
+        googleMemberships = defaults.data(forKey: "quota.googleMemberships").flatMap { try? JSONDecoder().decode([String: GoogleMembership].self, from: $0) } ?? [:]
+        agyProjection = defaults.url(forKey: "quota.agyProjection")
+        linkedAgyProfile = defaults.string(forKey: "quota.linkedAgyProfile")
         prefersManualFactory = defaults.bool(forKey: "quota.factory.preferManual")
         pinned = defaults.string(forKey: "quota.pinned") ?? ""
         minutes = defaults.object(forKey: "quota.interval") as? Int ?? 5
@@ -311,7 +321,7 @@ final class QuotaCenter: ObservableObject {
         desktopEnabled.formUnion(Set(defaults.stringArray(forKey: "quota.enabledDesktopSources") ?? []).intersection(Self.optInDesktopKeys))
         claudeFromCache = defaults.bool(forKey: "quota.claude.fromCache")
         manualScopes = defaults.dictionary(forKey:"quota.manualWindowScopes") as? [String:String] ?? [:]
-        enabled = Set(QuotaProvider.allCases.filter { UserDefaults.standard.bool(forKey: "quota.enabled." + $0.rawValue) })
+        enabled = Set(QuotaProvider.allCases.filter { accountDefaults.bool(forKey: "quota.enabled." + $0.rawValue) })
         for (key, scope) in scopes {
             if key == "cursor.auto" || key == "codex.rpc" { continue }
             let url = folder.appending(path: scope + ".json")
@@ -387,6 +397,7 @@ final class QuotaCenter: ObservableObject {
         if activeCodexRoot != nil || liveCodex != nil { visible.insert(codexLiveScope) }
         if cursorScopeConfirmed, let scope = cursorReading?.scope { visible.insert(scope) }
         if demoState != nil { visible.insert("demo") }
+        if let agyHistoryScope { visible.insert(agyHistoryScope) }
         return visible
     }
 
@@ -495,7 +506,7 @@ final class QuotaCenter: ObservableObject {
         return backup
     }
 
-    func configure(_ provider: QuotaProvider, key: String, org: String) async throws {
+    func configure(_ provider: QuotaProvider, key: String, org: String, sameAccount: Bool = false) async throws {
         guard demoState == nil else { throw QuotaFailure.unavailable }
         let parsed = try QuotaClient.normalizedKey(key, for: provider)
         try await QuotaVault.shared.save(Login(key: parsed, organization: org), for: provider, replacingLegacy: hasStoredConfiguration(provider))
@@ -503,9 +514,13 @@ final class QuotaCenter: ObservableObject {
         tasks[provider] = nil
         generations[provider] = UUID()
         retryAfter.removeValue(forKey: provider)
-        scopes[provider.rawValue] = UUID().uuidString
+        let replaceScope = provider != .geminiWeb || !sameAccount || scopes[provider.rawValue] == nil
+        if replaceScope {
+            if provider == .geminiWeb { detachGoogleProfile() }
+            scopes[provider.rawValue] = UUID().uuidString
+        }
         defaults.set(scopes, forKey: "quota.scopes")
-        snapshots[provider.rawValue] = nil
+        if replaceScope { snapshots[provider.rawValue] = nil }
         if historyRequested { queueHistory([]) }
         if provider == .factory { selectManualFactory(false) }
         setEnabled(true, provider)
@@ -534,6 +549,7 @@ final class QuotaCenter: ObservableObject {
         guard demoState == nil else { return }
         try await QuotaVault.shared.remove(provider)
         setEnabled(false, provider)
+        if provider == .geminiWeb { detachGoogleProfile() }
         scopes.removeValue(forKey: provider.rawValue)
         defaults.set(scopes, forKey: "quota.scopes")
         snapshots[provider.rawValue] = nil
@@ -578,7 +594,13 @@ final class QuotaCenter: ObservableObject {
 
     func acceptProvider(_ snapshot: QuotaSnapshot, for provider: QuotaProvider) throws {
         let key = provider.rawValue
-        try keep(snapshot, key: key)
+        var current = snapshot
+        if provider == .geminiWeb, let previous = snapshots[key] {
+            let fresh = Set((current.windowSamples ?? []).map(\.windowKey))
+            current.previouslyReportedWindows = ((previous.windowSamples ?? []) + (previous.previouslyReportedWindows ?? []))
+                .filter { !fresh.contains($0.windowKey) }
+        }
+        try keep(current, key: key)
         if snapshots[key]?.observedAt == snapshot.observedAt { menuReadFailures.removeValue(forKey: provider) }
         problems.removeValue(forKey: provider)
         status[provider] = String(localized: "已更新")
@@ -622,6 +644,7 @@ final class QuotaCenter: ObservableObject {
         if let start = sample.startsAt, let end = sample.resetsAt, start >= end { throw QuotaFailure.invalidFormat }
         let provider: String?
         switch sample.plan {
+        case .googleAI: provider = "geminiWeb"
         case .openCodeGo: provider = "go"
         case .factory: provider = "factory"
         case .devin: provider = "devin"
@@ -631,8 +654,8 @@ final class QuotaCenter: ObservableObject {
         case .deepSeekAPI: provider = "deepSeek"
         default: provider = nil
         }
-        if sample.plan == .factory {
-            let key = "factory.manual"
+        if sample.plan == .factory || sample.plan == .googleAI {
+            let key = sample.plan == .factory ? "factory.manual" : "geminiWeb.manual"
             let scope = newScope ? UUID().uuidString : scopes[key] ?? UUID().uuidString
             var points = scopes[key] == scope ? snapshots[key]?.windowSamples ?? [] : []
             let point = sample.scopedForHistory(scope, origin: .manual)
@@ -645,7 +668,7 @@ final class QuotaCenter: ObservableObject {
             if usesDiskHistory { try await historyArchive.add([point]) }
             try keep(current, key: key, scopeOverride: scope, historyAlreadySaved: true)
             if !usesDiskHistory { queueHistory([point]) }
-            selectManualFactory(true)
+            if sample.plan == .factory { selectManualFactory(true) }
             return
         }
         let id = sample.plan.rawValue
@@ -692,6 +715,7 @@ extension QuotaCenter {
     func setDesktopEnabled(_ key: String, _ value: Bool) {
         guard demoState == nil, Self.desktopKeys.contains(key) else { return }
         if value {
+            agySignInRequired.remove(key)
             desktopEnabled.insert(key)
             refreshDesktop(key, allowCredentialPrompt: true)
         } else {
@@ -699,6 +723,7 @@ extension QuotaCenter {
             cancelDesktop(key)
             if key == "codex" { liveCodex = nil }
             else if key == "cursor" { cursorReading = nil }
+            else if key == "antigravity" || key == "googleCredits" { snapshots[key] = nil }
             publishHistory()
         }
         defaults.set(Self.desktopKeys.filter { !Self.optInDesktopKeys.contains($0) && !desktopEnabled.contains($0) }, forKey: "quota.disabledDesktopSources")
@@ -714,6 +739,8 @@ extension QuotaCenter {
 
     func refreshDesktop(_ key: String, allowCredentialPrompt: Bool = false) {
         guard demoState == nil, desktopEnabled.contains(key), desktopTasks[key] == nil else { return }
+        if let until = desktopRetryAfter[key], until > .now { return }
+        if agySignInRequired.contains(key), !allowCredentialPrompt { return }
         var home: URL?
         if key == "codex" {
             guard let path = activeCodexRoot else { return }
@@ -739,6 +766,19 @@ extension QuotaCenter {
                     let result = try await CodexLiveQuota.fetch(codexHome: home)
                     guard desktopGenerations[key] == request, !Task.isCancelled else { return }
                     acceptCodex(result)
+                } else if key == "antigravity" || key == "googleCredits" {
+                    let snapshot: QuotaSnapshot
+                    if key == "antigravity", let file = agyProjection {
+                        snapshot = try await Task.detached { try AgyReport.projection(AgyReport.readFile(file)) }.value
+                    } else { snapshot = try await AgyReport.fetch(credits: key == "googleCredits") }
+                    guard desktopGenerations[key] == request, !Task.isCancelled else { return }
+                    if snapshot.observedAt > (snapshots[key]?.observedAt ?? .distantPast) {
+                        snapshots[key] = snapshot
+                        recordLinkedAgyWindows(snapshot, key: key)
+                    }
+                    desktopProblems.removeValue(forKey: key)
+                    agySignInRequired.remove(key)
+                    scheduleResetDisplay()
                 } else if key == "claude" {
                     let result = try await claudeClient.fetch(allowCredentialPrompt: allowCredentialPrompt)
                     guard desktopGenerations[key] == request, !Task.isCancelled else { return }
@@ -784,7 +824,21 @@ extension QuotaCenter {
     }
 
     func rejectDesktop(_ key: String, error: Error) {
-        if let failed = error as? ClaudeQuotaFailure {
+        if let failure = error as? AgyReportFailure {
+            let label: String
+            switch failure {
+            case .missingExecutable: label = String(localized: "找不到 agy")
+            case .unsupportedVersion: label = String(localized: "需要 agy 1.1.11 或更高版本")
+            case .signInRequired:
+                agySignInRequired.insert(key)
+                label = String(localized: "请先登录 agy")
+            case .commandFailed: label = String(localized: "agy 报告读取失败")
+            }
+            desktopProblems[key] = QuotaProblem(label, String(localized: "请在终端检查 agy 的版本和登录状态，然后点「立即刷新」。"))
+        } else if case .rateLimited(let until) = error as? QuotaFailure {
+            desktopRetryAfter[key] = until ?? .now.addingTimeInterval(900)
+            desktopProblems[key] = QuotaProblem(error)
+        } else if let failed = error as? ClaudeQuotaFailure {
             if let scope = failed.scope, scope != scopes["claude"] { snapshots["claude"] = nil }
             desktopProblems[key] = QuotaProblem(failed.issue.label, failed.issue.guidance)
         } else if let failed = error as? CursorQuotaFailure {
@@ -816,7 +870,75 @@ extension QuotaCenter {
         publishHistory()
     }
 
+    var googleMembershipScope: String { scopes["geminiWeb"] ?? "google-one-manual" }
+    var googleMembership: GoogleMembership? { googleMemberships[googleMembershipScope] }
+    var agyHistoryScope: String? {
+        linkedAgyProfile == googleMembershipScope ? "agy-" + googleMembershipScope : nil
+    }
+
+    func linkAgyProfile(_ active: Bool) {
+        linkedAgyProfile = active ? googleMembershipScope : nil
+        defaults.set(linkedAgyProfile, forKey: "quota.linkedAgyProfile")
+        // A request started before the user's selection cannot establish account continuity.
+        for key in ["antigravity", "googleCredits"] {
+            cancelDesktop(key)
+            if desktopEnabled.contains(key) { refreshDesktop(key) }
+        }
+        queueHistory([])
+    }
+
+    private func detachGoogleProfile() {
+        if linkedAgyProfile != nil { linkAgyProfile(false) }
+        scopes.removeValue(forKey: "geminiWeb.manual")
+        snapshots.removeValue(forKey: "geminiWeb.manual")
+    }
+
+    private func recordLinkedAgyWindows(_ snapshot: QuotaSnapshot, key: String) {
+        guard key == "antigravity", let scope = agyHistoryScope else { return }
+        queueHistory(SubscriptionWindowSample.sourceSamples(snapshot, provider: key, scope: scope))
+    }
+
+    func saveGoogleMembership(_ value: GoogleMembership?) throws {
+        guard demoState == nil else { throw QuotaFailure.unavailable }
+        var updated = googleMemberships
+        updated[googleMembershipScope] = value
+        defaults.set(try JSONEncoder().encode(updated), forKey: "quota.googleMemberships")
+        googleMemberships = updated
+    }
+
+    func setAgyProjection(_ url: URL?) throws {
+        guard demoState == nil else { throw QuotaFailure.unavailable }
+        if let url { _ = try AgyReport.projection(AgyReport.readFile(url)) }
+        cancelDesktop("antigravity")
+        agyProjection = url
+        defaults.set(url, forKey: "quota.agyProjection")
+        snapshots["antigravity"] = nil
+        if url != nil { setDesktopEnabled("antigravity", true) }
+        else if desktopEnabled.contains("antigravity") { refreshDesktop("antigravity") }
+    }
+
+    func importAgy(_ report: (key: String, snapshot: QuotaSnapshot), manual: Bool = false) throws {
+        guard demoState == nil, ["antigravity", "googleCredits"].contains(report.key) else { throw QuotaFailure.invalidFormat }
+        let key = report.key + ".import"
+        if let previous = snapshots[key], previous.observedAt >= report.snapshot.observedAt { return }
+        var snapshot = report.snapshot
+        snapshot.manuallyEnteredBalance = manual
+        let scope = scopes[key] ?? UUID().uuidString
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        // An imported report has no account identity. Keep just the current observation on disk.
+        try JSONEncoder().encode(snapshot).write(to: folder.appending(path: scope + ".json"), options: .atomic)
+        scopes[key] = scope
+        defaults.set(scopes, forKey: "quota.scopes")
+        snapshots[key] = snapshot
+        if !manual { recordLinkedAgyWindows(report.snapshot, key: report.key) }
+        scheduleResetDisplay()
+    }
+
     func displayedSnapshot(_ key: String) -> QuotaSnapshot? {
+        if key == "antigravity" || key == "googleCredits" {
+            return desktopEnabled.contains(key) ? snapshots[key] : snapshots[key + ".import"]
+        }
+        if key == "geminiWeb", snapshots[key] == nil { return snapshots["geminiWeb.manual"] }
         if key == "factory", let manual = snapshots["factory.manual"],
            snapshots[key] == nil || prefersManualFactory { return manual }
         if key == "codex" { return liveCodex?.snapshot }
@@ -845,6 +967,7 @@ extension QuotaCenter {
     }
 
     func menuQuotaScope(for key: String) -> String? {
+        if key == "geminiWeb", snapshots[key] == nil, snapshots["geminiWeb.manual"] != nil { return scopes["geminiWeb.manual"] }
         if key == "factory", displaysManualFactory { return scopes["factory.manual"] }
         if let provider = QuotaProvider(rawValue: key) {
             guard enabled.contains(provider), let scope = scopes[key] ?? (demoState != nil ? "demo" : nil),
@@ -852,6 +975,9 @@ extension QuotaCenter {
             return scope
         }
         switch key {
+        case "antigravity", "googleCredits":
+            guard displayedSnapshot(key) != nil else { return nil }
+            return agyHistoryScope ?? (desktopEnabled.contains(key) ? "agy-local" : scopes[key + ".import"])
         case "codex" where liveCodex != nil: return codexLiveScope
         case "codex": return activeCodexScope ?? (demoState != nil ? "demo-local" : nil)
         case "cursor" where !showsManualCursor && desktopEnabled.contains(key) && cursorReading != nil:
@@ -872,6 +998,15 @@ extension QuotaCenter {
     }
 
     func currentSource(_ key: String) -> String? {
+        if key == "geminiWeb", snapshots[key] != nil { return "Gemini Apps · Web" }
+        if key == "antigravity" || key == "googleCredits" {
+            guard displayedSnapshot(key) != nil else { return nil }
+            if !desktopEnabled.contains(key) {
+                return snapshots[key + ".import"]?.manuallyEnteredBalance == true ? String(localized: "手动录入") : "agy JSON"
+            }
+            return key == "antigravity" && agyProjection != nil ? "agy statusLine" : "agy"
+        }
+        if key == "geminiWeb", snapshots[key] == nil, snapshots["geminiWeb.manual"] != nil { return String(localized: "手动记录") }
         if key == "factory" { return displaysManualFactory ? String(localized: "手动记录") : snapshots[key] == nil ? nil : "Factory API" }
         if key == "codex" {
             if liveCodex != nil { return "Codex app-server" }
@@ -913,6 +1048,9 @@ extension QuotaCenter {
                     && ($0.resetsAt != nil || $0.observedAt == record.latest.observedAt)
             }
         }
+        if record.scope == agyHistoryScope {
+            return matches(displayedSnapshot("antigravity")?.windowSamples ?? [])
+        }
         if record.scope == activeCodexScope {
             if let liveCodex { return matches(liveCodex.snapshot.windowSamples ?? []) }
             return matches(codexWindows.compactMap { SubscriptionWindowSample.codex($0, scope: record.scope) })
@@ -934,7 +1072,7 @@ extension QuotaCenter {
 
     func confirmsCurrentWindow(_ record: SubscriptionWindowRecord) -> Bool {
         guard record.latest.origin != .manual, isCurrentObservation(record) else { return false }
-        return record.scope == activeCodexScope || record.scope == codexLiveScope || scopes.values.contains(record.scope)
+        return record.scope == activeCodexScope || record.scope == codexLiveScope || record.scope == agyHistoryScope || scopes.values.contains(record.scope)
     }
 }
 
