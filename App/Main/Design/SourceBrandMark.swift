@@ -9,7 +9,7 @@ struct SourceBrandMark: View {
 
     @MainActor private static var images: [SourceKind: NSImage] = [:]
     @MainActor private static var missing = Set<SourceKind>()
-    @MainActor static let geminiImage = applicationIcon("com.google.GeminiMacOS") ?? NSImage(resource: .geminiMark)
+    @MainActor static let geminiImage = applicationIcon("com.google.GeminiMacOS") ?? Bundle.main.image(forResource: "GeminiMark")
 
     @MainActor static func installedImage(for source: SourceKind) -> NSImage? {
         if source == .claude { return AnthropicMark.image }
@@ -26,8 +26,7 @@ struct SourceBrandMark: View {
         case .antigravity: "com.google.antigravity"
         case .claude: ""
         }
-        let fallback = source == .antigravity ? NSImage(resource: .antigravityMark) : nil
-        guard let icon = applicationIcon(bundle) ?? fallback else {
+        guard let icon = applicationIcon(bundle) ?? (source == .antigravity ? Bundle.main.image(forResource: "AntigravityMark") : nil) else {
             Self.missing.insert(source)
             return nil
         }

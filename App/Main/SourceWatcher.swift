@@ -54,7 +54,9 @@ import Foundation
                 Unmanaged<Target>.fromOpaque(context).takeUnretainedValue().owner?.receive(changed, full: reset)
             }
         }
-        let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot | kFSEventStreamCreateFlagNoDefer)
+        // Watch the configured paths. WatchRoot also opens every ancestor for each
+        // root, exhausting the process file limit for deep, overlapping layouts.
+        let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer)
         guard let ref = withExtendedLifetime(target, {
             FSEventStreamCreate(nil, callback, &context, Array(next) as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.25, flags)
         }) else { return }
@@ -65,9 +67,10 @@ import Foundation
 
     private func receive(_ paths: Set<URL>, full: Bool) {
         let relevant = paths.filter(interested)
-        guard full || !relevant.isEmpty else { return }
+        let rescan = full || paths.contains { roots.contains($0.standardizedFileURL.path) }
+        guard rescan || !relevant.isEmpty else { return }
         pending.formUnion(relevant)
-        fullScan = fullScan || full
+        fullScan = fullScan || rescan
         if pending.count > 4_096 { pending.removeAll(); fullScan = true }
         let start = burstStart ?? .now
         burstStart = start

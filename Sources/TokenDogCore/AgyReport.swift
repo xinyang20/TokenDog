@@ -105,8 +105,9 @@ public enum AgyReport {
 
         func run(_ arguments: [String], timeout: Duration) async throws -> Data {
             try Task.checkCancellation()
-            let pipe = Pipe()
-            let fd = pipe.fileHandleForReading.fileDescriptor
+            guard let pipe = try? SubprocessPipe() else { throw QuotaFailure.unavailable }
+            defer { try? pipe.reader.close() }
+            let fd = pipe.reader.fileDescriptor
             var actions: posix_spawn_file_actions_t?
             var attributes: posix_spawnattr_t?
             guard posix_spawn_file_actions_init(&actions) == 0 else { throw QuotaFailure.unavailable }
@@ -116,7 +117,7 @@ public enum AgyReport {
             guard posix_spawn_file_actions_addchdir_np(&actions, directory.path) == 0,
                   posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0) == 0,
                   posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0) == 0,
-                  posix_spawn_file_actions_adddup2(&actions, pipe.fileHandleForWriting.fileDescriptor, STDOUT_FILENO) == 0,
+                  posix_spawn_file_actions_adddup2(&actions, pipe.writer.fileDescriptor, STDOUT_FILENO) == 0,
                   posix_spawnattr_setpgroup(&attributes, 0) == 0,
                   posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT)) == 0,
                   fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { throw QuotaFailure.unavailable }
@@ -133,7 +134,7 @@ public enum AgyReport {
                     while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
                 }
             }
-            try pipe.fileHandleForWriting.close()
+            try pipe.writer.close()
             let deadline = ContinuousClock.now.advanced(by: timeout)
             var output = Data(), buffer = [UInt8](repeating: 0, count: 16_384)
             while true {

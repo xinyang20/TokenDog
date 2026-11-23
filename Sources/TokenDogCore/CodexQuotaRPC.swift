@@ -4,11 +4,15 @@ import Foundation
 /// One bounded stdio exchange. A dedicated process group also owns descendants
 /// of launcher scripts, so no helper survives a cancelled or timed-out probe.
 final class CodexQuotaRPC {
-  private let input = Pipe(), output = Pipe()
+  private let input: SubprocessPipe, output: SubprocessPipe
   private let processID: pid_t
   private var buffer = Data()
 
   init(executable: URL, environment: [String: String]) throws {
+    do {
+      input = try SubprocessPipe()
+      output = try SubprocessPipe()
+    } catch { throw CodexRPCFailure.unavailable }
     var actions: posix_spawn_file_actions_t?
     var attrs: posix_spawnattr_t?
     guard posix_spawn_file_actions_init(&actions) == 0 else { throw CodexRPCFailure.unavailable }
@@ -17,14 +21,14 @@ final class CodexQuotaRPC {
     defer { posix_spawnattr_destroy(&attrs) }
     guard
       posix_spawn_file_actions_adddup2(
-        &actions, input.fileHandleForReading.fileDescriptor, STDIN_FILENO) == 0,
+        &actions, input.reader.fileDescriptor, STDIN_FILENO) == 0,
       posix_spawn_file_actions_adddup2(
-        &actions, output.fileHandleForWriting.fileDescriptor, STDOUT_FILENO) == 0,
+        &actions, output.writer.fileDescriptor, STDOUT_FILENO) == 0,
       posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0) == 0,
       posix_spawnattr_setpgroup(&attrs, 0) == 0,
       posix_spawnattr_setflags(&attrs, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT))
         == 0,
-      fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0
+      fcntl(input.writer.fileDescriptor, F_SETNOSIGPIPE, 1) == 0
     else { throw CodexRPCFailure.unavailable }
 
     let args =
@@ -37,15 +41,15 @@ final class CodexQuotaRPC {
       throw status == ENOENT ? CodexRPCFailure.missingExecutable : .unavailable
     }
     processID = pid
-    try? input.fileHandleForReading.close()
-    try? output.fileHandleForWriting.close()
+    try? input.reader.close()
+    try? output.writer.close()
   }
 
   func shutdown() {
     // Keep the direct child unreaped until signalling is complete so its
     // process-group ID cannot be reused, even if a launcher exits first.
-    try? input.fileHandleForWriting.close()
-    try? output.fileHandleForReading.close()
+    try? input.writer.close()
+    try? output.reader.close()
     usleep(90_000)
     _ = kill(-processID, SIGTERM)
     usleep(120_000)
@@ -71,13 +75,13 @@ final class CodexQuotaRPC {
     let bytes =
       try JSONSerialization.data(withJSONObject: message, options: .withoutEscapingSlashes)
       + Data([10])
-    do { try input.fileHandleForWriting.write(contentsOf: bytes) } catch {
+    do { try input.writer.write(contentsOf: bytes) } catch {
       throw CodexRPCFailure.unavailable
     }
   }
 
   private func response(id: Int, deadline: ContinuousClock.Instant) throws -> Data {
-    let descriptor = output.fileHandleForReading.fileDescriptor
+    let descriptor = output.reader.fileDescriptor
     var chunk = [UInt8](repeating: 0, count: 8192)
     while true {
       try Task.checkCancellation()

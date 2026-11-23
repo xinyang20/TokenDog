@@ -3,6 +3,30 @@ import TokenDogCore
 @testable import TokenDog
 
 @MainActor final class DiscoveryTests: XCTestCase {
+    func testManyDeepWatchRootsLeaveFileDescriptorsAvailableAndObserveRecreatedDirectory() async throws {
+        let base = FileManager.default.temporaryDirectory.appending(path: "TokenDog-watch-\(UUID())").resolvingSymlinksInPath()
+        let roots = (0..<32).map { base.appending(path: "\($0)/local/source/sessions") }
+        defer { try? FileManager.default.removeItem(at: base) }
+        for url in roots { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+
+        let watcher = SourceWatcher()
+        defer { watcher.stop() }
+        func openFiles() throws -> Int { try FileManager.default.contentsOfDirectory(atPath: "/dev/fd").count }
+        let before = try openFiles()
+        let eventFile = roots[0].appending(path: "new.jsonl")
+        var observed = false
+        watcher.observe(roots, interested: { $0.path == eventFile.path }) { paths in
+            if paths == nil || paths?.contains(where: { $0.path == eventFile.path }) == true { observed = true }
+        }
+        XCTAssertLessThan(try openFiles() - before, 16)
+        try FileManager.default.removeItem(at: roots[0])
+        try FileManager.default.createDirectory(at: roots[0], withIntermediateDirectories: false)
+        try Data("{}".utf8).write(to: eventFile)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while !observed && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(observed)
+    }
+
     func testMergedProjectCanBeRenamedAndRestored() {
         var aliases: [String:String] = [:]
         XCTAssertEqual(DesktopStore.editAliases(&aliases, project: "A", name: "B"), "alias:B")

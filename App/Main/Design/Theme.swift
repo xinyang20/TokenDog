@@ -520,7 +520,7 @@ struct ProviderTile: View {
         case "cursor": SourceBrandMark(source: .cursor, size: size)
         case "antigravity", "googleCredits": SourceBrandMark(source: .antigravity, size: size)
         case "geminiWeb":
-            Image(nsImage: SourceBrandMark.geminiImage).resizable().scaledToFit()
+            (SourceBrandMark.geminiImage.map(Image.init(nsImage:)) ?? Image(systemName: "sparkles")).resizable().scaledToFit()
                 .frame(width: size, height: size).accessibilityHidden(true)
         case "claude": SourceBrandMark(source: .claude, size: size)
         case "go": SourceBrandMark(source: .openCode, size: size)

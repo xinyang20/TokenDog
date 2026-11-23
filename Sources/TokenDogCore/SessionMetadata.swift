@@ -153,11 +153,12 @@ struct ProjectResolver {
     command.environment = [
       "PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "GIT_OPTIONAL_LOCKS": "0",
     ]
-    let pipe = Pipe()
-    command.standardOutput = pipe
+    guard let pipe = try? SubprocessPipe() else { return nil }
+    command.standardOutput = pipe.writer
     command.standardError = FileHandle.nullDevice
     do { try command.run() } catch { return nil }
-    let output = pipe.fileHandleForReading.readDataToEndOfFile()
+    try? pipe.writer.close()
+    let output = pipe.reader.readDataToEndOfFile()
     command.waitUntilExit()
     guard command.terminationStatus == 0, output.count < 4096 else { return nil }
     return normalizedOrigin(
