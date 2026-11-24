@@ -5,7 +5,7 @@ enum LedgerProjection {
   static let eventColumns =
     "source,id,session_id,project,model,provider,event_time,input,output,cache_read,cache_write,reasoning,reported_total,duration_ms,first_token_ms,reported_speed,context_tokens,context_window,turn_duration_ms,turn_first_token_ms,outcome,turn_output_tokens,factory_credits,observation_start,observation_end,cache_write_1h,service_mode"
   static let metadataColumns =
-    "source,id,title,project,project_name,directory,started_at,updated_at,parent_id,role,model,git_origin,git_branch,title_updated_at"
+    "source,id,title,project,project_name,directory,started_at,updated_at,parent_id,role,model,git_origin,git_branch,title_updated_at,project_root"
   static let dimensions =
     "source,session_id,hour,project_key,display_name,model_key,channel,bot,price_reason,price_tier,rate_provider,quarter"
   static let metrics = [
@@ -120,7 +120,7 @@ enum LedgerProjection {
       startedAt: q.real(6).map(Date.init(timeIntervalSince1970:)),
       updatedAt: q.real(7).map(Date.init(timeIntervalSince1970:)),
       parentID: q.text(8), role: q.text(9), model: q.text(10), gitOrigin: q.text(11),
-      gitBranch: q.text(12), titleUpdatedAt: q.real(13).map(Date.init(timeIntervalSince1970:)))
+      gitBranch: q.text(12), titleUpdatedAt: q.real(13).map(Date.init(timeIntervalSince1970:)), projectRoot: q.text(14))
   }
   static func bindings(_ e: UsageEvent) -> [SQLiteValue] {
     [
@@ -140,7 +140,7 @@ enum LedgerProjection {
       .text(m.directory),
       .real(m.startedAt?.timeIntervalSince1970), .real(m.updatedAt?.timeIntervalSince1970),
       .text(m.parentID), .text(m.role), .text(m.model), .text(m.gitOrigin), .text(m.gitBranch),
-      .real(m.titleUpdatedAt?.timeIntervalSince1970),
+      .real(m.titleUpdatedAt?.timeIntervalSince1970), .text(m.projectRoot),
     ]
   }
   static func setting<T: Decodable>(_ db: SQLiteConnection, _ key: String, _ type: T.Type) throws
@@ -191,7 +191,7 @@ final class FactWriter {
   private let insert: SQLiteStatement
   private let lookup: SQLiteStatement
   private var known: [SourceKind: [String: SessionMetadata]] = [:]
-  private var projectNames: [String: String] = [:]
+  private var projectResolver = ProjectResolver()
   private let aliases: [String: String]
   private let agyProPeriods: [DateInterval]
   let pricing: FactPricing
@@ -234,17 +234,11 @@ final class FactWriter {
   func write(_ e: UsageEvent, bot: Bool = false) throws {
     try Task.checkCancellation()
     let m = try session(e)
-    var project = m.project ?? e.project
+    var project = m.projectRoot ?? m.project ?? e.project
     if m.project == nil, let folder = project {
-      if let name = projectNames[folder] {
-        project = name
-      } else {
-        let resolved = ProjectGrouping.displayNames(for: [folder], aliases: [:])[folder] ?? folder
-        projectNames[folder] = resolved
-        project = resolved
-      }
+      project = projectResolver.resolve(directory: folder).key ?? folder
     }
-    let override = project.flatMap { aliases[$0] } ?? e.project.flatMap { aliases[$0] }
+    let override = project.flatMap { aliases[$0] } ?? m.project.flatMap { aliases[$0] } ?? e.project.flatMap { aliases[$0] }
     let key = override.map { "alias:" + $0 } ?? project ?? ""
     let display =
       override ?? m.projectName ?? project.map { ($0 as NSString).lastPathComponent } ?? ""

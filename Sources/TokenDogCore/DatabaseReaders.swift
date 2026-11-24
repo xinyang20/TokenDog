@@ -25,7 +25,10 @@ public enum DatabaseReaders {
         let project = !join.isEmpty && sessions.contains("working_directory") ? "s.working_directory" : "NULL"
         let sessionModel = !join.isEmpty && sessions.contains("model") ? "s.model" : "NULL"
         let created = nodes.contains("created_at") ? "m.created_at" : "NULL"
+        let branches = try DevinBranches.supported(db)
+        let owner = branches ? "coalesce(owned.branch,m.session_id)" : "m.session_id"
         let query = try db.prepare("""
+            \(branches ? DevinBranches.ownership : "")
             SELECT m.session_id, \(row), json_extract(m.chat_message,'$.metadata.request_id'), \(project),
                    coalesce(nullif(json_extract(m.chat_message,'$.metadata.generation_model'),''), \(sessionModel)),
                    \(created), json_extract(m.chat_message,'$.metadata.metrics.input_tokens'),
@@ -36,8 +39,8 @@ public enum DatabaseReaders {
                    json_extract(m.chat_message,'$.metadata.metrics.ttft_ms'),
                    json_extract(m.chat_message,'$.metadata.metrics.tokens_per_sec'),
                    json_extract(m.chat_message,'$.metadata.num_tokens'),
-                   json_extract(m.chat_message,'$.metadata.metrics.context_input_tokens')
-            FROM message_nodes m \(join) WHERE json_valid(m.chat_message)
+                   json_extract(m.chat_message,'$.metadata.metrics.context_input_tokens'), \(owner)
+            FROM message_nodes m \(join) \(branches ? DevinBranches.join : "") WHERE json_valid(m.chat_message)
                 AND json_extract(m.chat_message,'$.role')='assistant' ORDER BY \(row)
             """)
         var events: [String: UsageEvent] = [:]
@@ -55,7 +58,7 @@ public enum DatabaseReaders {
             let id = "\(session.utf8.count):\(session):\(request)"
             let duration = positive(query.real(10))
             let timestamp = query.real(5).map { Date(timeIntervalSince1970: $0 - (duration ?? 0) / 1000) }
-            let event = UsageEvent(id: id, source: .devinCLI, sessionID: session,
+            let event = UsageEvent(id: id, source: .devinCLI, sessionID: query.text(15) ?? session,
                 project: nonempty(query.text(3)), model: nonempty(query.text(4)), provider: "devin",
                 timestamp: timestamp, input: input, output: output ?? fallbackOutput, cacheRead: read, cacheWrite: write,
                 durationMS: duration, firstTokenMS: query.real(11).flatMap { $0 >= 0 ? $0 : nil }, reportedSpeed: positive(query.real(12)),

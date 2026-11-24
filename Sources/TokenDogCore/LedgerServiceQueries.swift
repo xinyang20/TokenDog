@@ -74,6 +74,12 @@ extension TokenDogService {
       try $0.sessions(filter, search: search, sort: sort, limit: limit, offset: offset, groupByDay: groupByDay)
     }
   }
+  public nonisolated func sessionFamilies(_ filter: LedgerFilter, search: String, sort: LedgerSessionSort,
+                                           limit: Int, offset: Int, groupByDay: Bool = false) async throws -> [SessionFamily] {
+    try await queryWorker.perform {
+      try $0.sessionFamilies(filter, search: search, sort: sort, limit: limit, offset: offset, groupByDay: groupByDay)
+    }
+  }
   public nonisolated func session(source: SourceKind, id: String, filter: LedgerFilter = .init())
     async throws -> LedgerSession?
   { try await queryWorker.perform { try $0.session(source: source, id: id, filter: filter) } }

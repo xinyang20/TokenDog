@@ -53,14 +53,14 @@ public struct UsageEvent: Identifiable, Codable, Equatable, Sendable {
     public let model: String?
     public let provider: String?
     public let timestamp: Date?
-    public let input: Int?
+    public internal(set) var input: Int?
     public let output: Int?
     public let cacheRead: Int?
     public let cacheWrite: Int?
     public let reasoning: Int?
     public let reportedTotal: Int?
-    public let durationMS: Double?
-    public let firstTokenMS: Double?
+    public internal(set) var durationMS: Double?
+    public internal(set) var firstTokenMS: Double?
     public let reportedSpeed: Double?
     public let outcome: RequestOutcome?
     public internal(set) var contextTokens: Int?
@@ -173,7 +173,7 @@ public struct UsageEvent: Identifiable, Codable, Equatable, Sendable {
 
     public var generationRate: Double? {
         guard let output, output > 0, let durationMS, durationMS.isFinite,
-              let firstTokenMS, firstTokenMS.isFinite, firstTokenMS > 0,
+              let firstTokenMS, firstTokenMS.isFinite, firstTokenMS >= 0,
               durationMS > firstTokenMS else { return nil }
         return Double(output) * 1000 / (durationMS - firstTokenMS)
     }

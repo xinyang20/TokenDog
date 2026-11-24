@@ -12,7 +12,7 @@ struct LogProjection: Decodable {
         case cacheReadTokens, cacheWriteTokens, input_tokens, output_tokens, reasoning_output_tokens, total_tokens
         case turn_token_usage, model_context_window, duration_ms, time_to_first_token_ms, contextWindow
         case cached_input_tokens, cache_read_input_tokens, cache_write_input_tokens, window_minutes, resets_at, used_percent
-        case thread_settings, service_tier
+        case thread_settings, service_tier, subagent, thread_spawn, parent_thread_id
     }
 
     let fields: LogFields
@@ -49,12 +49,15 @@ struct LogProjection: Decodable {
             switch key {
             case .title: break
             case .payload, .info, .turn_token_usage, .last_token_usage, .total_token_usage, .usage, .data, .header,
-                 .config, .message, .source, .replayState, .response, .chunk, .rate_limits, .primary, .secondary, .thread_settings:
+                 .config, .message, .source, .replayState, .response, .chunk, .rate_limits, .primary, .secondary, .thread_settings, .thread_spawn:
                 result[key.rawValue] = (try? values.decode(Self.self, forKey: key))?.fields
+            case .subagent:
+                if let agent = try? values.decode(Self.self, forKey: key) { result[key.rawValue] = agent.fields }
+                else if (try? values.decode(String.self, forKey: key)) != nil { result[key.rawValue] = LogFields() }
             case .stream:
                 result[key.rawValue] = (try? values.decode([Self].self, forKey: key))?.map(\.fields)
             case .type, .timestamp, .id, .cwd, .model, .model_provider, .thread_source, .turn_id, .thread_id,
-                 .response_id, .forked_from_id, .provider, .responseModel, .attemptId, .retryId, .compactionId,
+                 .response_id, .forked_from_id, .parent_thread_id, .provider, .responseModel, .attemptId, .retryId, .compactionId,
                  .limit_id, .limit_name, .service_tier:
                 result[key.rawValue] = try? values.decode(String.self, forKey: key)
             case .used_percent:

@@ -19,7 +19,7 @@ public final class UsageLedger: @unchecked Sendable {
         try readDB.execute("PRAGMA query_only=ON")
         try db.transaction {
             let version = try db.prepare("PRAGMA user_version")
-            guard try version.next(), let value = version.integer(0), value <= 14 else { throw DatabaseError.invalidLedger }
+            guard try version.next(), let value = version.integer(0), value <= 15 else { throw DatabaseError.invalidLedger }
             _ = try version.next()
             if value == 0 {
                 try db.execute("""
@@ -47,6 +47,9 @@ public final class UsageLedger: @unchecked Sendable {
                     """)
             }
             try LedgerProjection.install(db, upgrading: value < 3)
+            if value < 15, try !db.columns(in: "sessions").contains("project_root") {
+                try db.execute("ALTER TABLE sessions ADD COLUMN project_root TEXT")
+            }
             if value < 13 {
                 for table in ["events", "event_facts"] {
                     let existing = try db.columns(in: table)
@@ -170,6 +173,10 @@ public final class UsageLedger: @unchecked Sendable {
                 try db.execute("PRAGMA user_version=14")
                 if value > 0 && value < 12 { try LedgerProjection.save(db, "compactAfterMigration", true) }
             }
+            if value < 15 {
+                if value > 0 { try migrateProjectPaths() }
+                try db.execute("PRAGMA user_version=15")
+            }
         }
         if try LedgerProjection.setting(db, "compactAfterMigration", Bool.self) == true {
             try db.execute("VACUUM")
@@ -218,14 +225,25 @@ public final class UsageLedger: @unchecked Sendable {
                     VALUES (\(Array(repeating: "?", count: LedgerProjection.eventColumns.split(separator: ",").count).joined(separator: ",")))
                     """)
                 let prior = progress?.1 == .antigravity ? try db.prepare("SELECT \(LedgerProjection.eventColumns) FROM events WHERE source='antigravity' AND id=?") : nil
-                for event in events {
+                for var event in events {
                     try Task.checkCancellation()
                     if let prior {
                         try prior.bind(.text(event.id), at: 1)
                         if try prior.next() {
-                            guard try LedgerProjection.raw(prior) == event else { throw ImportError.incompatibleFormat }
-                            try prior.reset()
-                            continue
+                            var stored = try LedgerProjection.raw(prior)
+                            let before = stored
+                            // CLI and IDE can hold the same generation with different optional timing coverage.
+                            for key in [\UsageEvent.durationMS, \.firstTokenMS] {
+                                event[keyPath: key] = event[keyPath: key] ?? stored[keyPath: key]
+                                stored[keyPath: key] = stored[keyPath: key] ?? event[keyPath: key]
+                            }
+                            for key in [\UsageEvent.contextTokens, \.contextWindow] {
+                                event[keyPath: key] = event[keyPath: key] ?? stored[keyPath: key]
+                                stored[keyPath: key] = stored[keyPath: key] ?? event[keyPath: key]
+                            }
+                            if stored.input == nil && event.input == 0 { stored.input = 0 }
+                            guard stored == event else { throw ImportError.incompatibleFormat }
+                            if before == event { try prior.reset(); continue }
                         }
                         try prior.reset()
                         accepted.append(event)

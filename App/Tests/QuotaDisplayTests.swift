@@ -62,6 +62,41 @@ import XCTest
         XCTAssertGreaterThan(try XCTUnwrap(reopened.lastRefreshAttempt), first)
     }
 
+    func testCardRefreshAtMinuteThreeKeepsGlobalTickAtMinuteFive() async throws {
+        let suite = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let folder = FileManager.default.temporaryDirectory.appending(path: suite)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { prefs.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "quota.json")
+        func write(_ name: String, day: String) throws {
+            let json = #"{"product":"antigravity","plan_tier":"\#(name)","quota":{},"observed_at":"2026-01-\#(day)T00:00:00Z"}"#
+            try Data(json.utf8).write(to: file)
+        }
+        try write("Manual", day: "01")
+        prefs.set(file, forKey: "quota.agyProjection")
+        prefs.set(["codex", "cursor"], forKey: "quota.disabledDesktopSources")
+        prefs.set(["antigravity"], forKey: "quota.enabledDesktopSources")
+        let start = Date.now.addingTimeInterval(-180)
+        let due = start.addingTimeInterval(300)
+        prefs.set(start, forKey: "quota.globalTick")
+        let center = QuotaCenter(historyDirectory: folder, accountDefaults: prefs)
+        center.start()
+        center.refreshCard("antigravity")
+        for _ in 0..<150 where center.desktopRefreshing.contains("antigravity") { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(center.snapshots["antigravity"]?.plan, "Manual")
+        XCTAssertEqual(Set((prefs.dictionary(forKey: "quota.lastAttempts") ?? [:]).keys), ["antigravity"])
+        XCTAssertEqual(center.nextRefreshAt, due)
+        try write("Scheduled", day: "02")
+        center.refreshAutomatically(now: due.addingTimeInterval(-1))
+        XCTAssertEqual(center.snapshots["antigravity"]?.plan, "Manual")
+        center.refreshAutomatically(now: due)
+        for _ in 0..<150 where center.desktopRefreshing.contains("antigravity") { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(center.snapshots["antigravity"]?.plan, "Scheduled")
+        XCTAssertEqual(center.nextRefreshAt, due.addingTimeInterval(300))
+        XCTAssertEqual(prefs.object(forKey: "quota.globalTick") as? Date, due)
+    }
+
     func testUpgradeUsesSavedReadingTimesWithoutRestoringAnUnconfirmedCursorAccount() throws {
         let suite = UUID().uuidString
         let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))

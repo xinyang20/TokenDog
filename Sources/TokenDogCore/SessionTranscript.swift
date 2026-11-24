@@ -58,7 +58,10 @@ public enum SessionTranscript {
                 case .claude:
                     guard file.deletingPathExtension().lastPathComponent == sessionID else { continue }
                     try lines(file, kind: .claude, sessionID: sessionID, page: &page)
-                case .cursor, .antigravity: break
+                case .antigravity:
+                    guard file.deletingPathExtension().lastPathComponent.lowercased() == sessionID.lowercased() else { continue }
+                    try AntigravityReader.messages(file) { try page.append(role: $0, text: $1) }
+                case .cursor: break
                 }
             } catch Stop.differentSession { continue }
             catch Stop.full {}
@@ -276,11 +279,14 @@ public enum SessionTranscript {
         if kind == .devinCLI {
             let columns = try db.columns(in: "message_nodes")
             guard columns.isSuperset(of: ["session_id", "chat_message"]) else { throw ImportError.incompatibleFormat }
+            let branches = try DevinBranches.supported(db)
+            let owner = branches ? "coalesce(owned.branch,m.session_id)" : "m.session_id"
             let query = try db.statement("""
+                \(branches ? DevinBranches.ownership : "")
                 SELECT json_extract(chat_message,'$.role'), json_extract(chat_message,'$.content'),
                        json_type(chat_message,'$.content'), nullif(json_extract(chat_message,'$.message_id'),'')
-                FROM message_nodes WHERE session_id=? AND json_valid(chat_message)
-                  AND json_extract(chat_message,'$.role') IN ('user','assistant') ORDER BY rowid
+                FROM message_nodes m \(branches ? DevinBranches.join : "") WHERE \(owner)=? AND json_valid(chat_message)
+                  AND json_extract(chat_message,'$.role') IN ('user','assistant') ORDER BY m.rowid
                 """, [.text(session)])
             try collect(query, page: &page, messageIDColumn: 3)
             return

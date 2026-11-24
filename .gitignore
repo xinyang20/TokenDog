@@ -1,6 +1,7 @@
 # 本地协作说明和参考仓库
 /AGENTS.md
 /references/
+/reference/
 
 # docs 中的文件默认忽略，保留目录匹配以支持逐个公开文件。
 # 如需公开某份文档，在下面追加具体路径，例如 !/docs/guide/setup.md。

@@ -8,6 +8,11 @@ public struct SessionMetadata: Codable, Equatable, Sendable {
   public let titleUpdatedAt: Date?
   public let project: String?
   public let projectName: String?
+  public let projectRoot: String?
+  public var isSubagent: Bool {
+    if parentID != nil && parentID != id { return true }
+    return ["subagent", "subagent_child", "workflow_child", "guardian_review", "agent_created_thread"].contains(role?.lowercased() ?? "")
+  }
   public let directory: String?
   public let startedAt: Date?
   public let updatedAt: Date?
@@ -23,8 +28,9 @@ public struct SessionMetadata: Codable, Equatable, Sendable {
     directory: String? = nil, startedAt: Date? = nil, updatedAt: Date? = nil,
     parentID: String? = nil,
     role: String? = nil, model: String? = nil, gitOrigin: String? = nil, gitBranch: String? = nil,
-    titleUpdatedAt: Date? = nil
+    titleUpdatedAt: Date? = nil, projectRoot: String? = nil
   ) {
+    self.projectRoot = projectRoot
     self.source = source
     self.id = id
     self.title = title
@@ -46,6 +52,7 @@ struct ProjectIdentity {
   let key: String?
   let name: String?
   let origin: String?
+  var registeredPath: String? = nil
 }
 
 /// Per-read caches keep repository discovery proportional to directories, not thread count.
@@ -106,7 +113,7 @@ struct ProjectResolver {
       return ProjectIdentity(
         key: "codex-project:\(registered.id)",
         name: registered.name ?? URL(fileURLWithPath: registered.path).lastPathComponent,
-        origin: nil)
+        origin: nil, registeredPath: registered.path)
     }
     if let path = normalized, let temporaryRoot, Self.contains(temporaryRoot, path) {
       return ProjectIdentity(key: "codex:projectless", name: "Codex 临时任务", origin: nil)

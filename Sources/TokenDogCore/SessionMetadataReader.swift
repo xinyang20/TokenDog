@@ -52,7 +52,8 @@ public enum SessionMetadataReader {
       }
       return Array(byID.values)
     case .devinCLI:
-      return try sessions(db, source: source, table: "sessions", resolver: &resolver)
+      let parents = try sessions(db, source: source, table: "sessions", resolver: &resolver)
+      return try parents + DevinBranches.metadata(db, parents: parents)
     case .zcode:
       return try sessions(db, source: source, table: "session", resolver: &resolver)
     default:
@@ -115,9 +116,9 @@ public enum SessionMetadataReader {
             ?? time(query.real(5), milliseconds: false),
           updatedAt: time(query.real(6), milliseconds: true)
             ?? time(query.real(7), milliseconds: false),
-          parentID: parents[id] ?? clean(query.text(8)),
+          parentID: parents[id] ?? (query.text(9) == "user" ? nil : clean(query.text(8))),
           role: clean(query.text(9)) ?? clean(query.text(10)),
-          model: clean(query.text(11)), gitOrigin: location.origin, gitBranch: clean(query.text(13))
+          model: clean(query.text(11)), gitOrigin: location.origin, gitBranch: clean(query.text(13)), projectRoot: location.registeredPath
         ))
     }
     return rows
@@ -143,7 +144,7 @@ public enum SessionMetadataReader {
       let location = resolver.resolve(directory: cwd)
       let role = clean(query.text(6))
       let hasParent =
-        source == .openCode
+        source == .openCode || devin
         || (source == .zcode && ["subagent_child", "workflow_child"].contains(role))
       rows.append(
         SessionMetadata(

@@ -40,12 +40,21 @@ extension UsageLedger {
     }
   }
 
+  func updateCodexLineage(_ sessions: [SessionMetadata], fileKey: String, stamp: String) throws {
+    try lock.withLock {
+      try db.transaction {
+        _ = try mergeMetadata(sessions)
+        try db.run("UPDATE scan_progress SET stamp=? WHERE file_key=? AND source='codex'", [.text(stamp), .text(fileKey)])
+      }
+    }
+  }
+
   func mergeMetadata(_ rows: [SessionMetadata]) throws -> [SourceKind: Set<String>] {
     guard !rows.isEmpty else { return [:] }
     let get = try db.prepare(
       "SELECT \(LedgerProjection.metadataColumns) FROM sessions WHERE source=? AND id=?")
     let save = try db.prepare(
-      "INSERT OR REPLACE INTO sessions(\(LedgerProjection.metadataColumns)) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+      "INSERT OR REPLACE INTO sessions(\(LedgerProjection.metadataColumns)) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
     )
     var changes: [SourceKind: Set<String>] = [:]
     for incoming in rows {
@@ -57,6 +66,10 @@ extension UsageLedger {
       let preserveTitle =
         incoming.source == .dsh
         && (incoming.titleUpdatedAt ?? .distantPast) < (old?.titleUpdatedAt ?? .distantPast)
+      let userThread = incoming.source == .codex && incoming.role == "user"
+      let parent = userThread ? incoming.parentID : incoming.parentID ?? old?.parentID
+      let role = incoming.role == "subagent" && old?.isSubagent == true
+        ? old?.role ?? incoming.role : incoming.role ?? old?.role
       let row = SessionMetadata(
         source: incoming.source, id: incoming.id,
         title: (preserveTitle ? old?.title : incoming.title) ?? old?.title,
@@ -65,17 +78,18 @@ extension UsageLedger {
         directory: incoming.directory ?? old?.directory,
         startedAt: [incoming.startedAt, old?.startedAt].compactMap { $0 }.min(),
         updatedAt: [incoming.updatedAt, old?.updatedAt].compactMap { $0 }.max(),
-        parentID: incoming.parentID ?? old?.parentID, role: incoming.role ?? old?.role,
+        parentID: parent, role: role,
         model: incoming.source == .droid ? incoming.model : incoming.model ?? old?.model,
         gitOrigin: incoming.gitOrigin ?? old?.gitOrigin,
         gitBranch: incoming.gitBranch ?? old?.gitBranch,
-        titleUpdatedAt: [incoming.titleUpdatedAt, old?.titleUpdatedAt].compactMap { $0 }.max())
+        titleUpdatedAt: [incoming.titleUpdatedAt, old?.titleUpdatedAt].compactMap { $0 }.max(),
+        projectRoot: incoming.project == nil ? old?.projectRoot : incoming.projectRoot)
       guard row != old else { continue }
       try save.bind(LedgerProjection.metadataBindings(row))
       _ = try save.next()
       try save.reset()
       if old?.model != row.model || old?.project != row.project
-        || old?.projectName != row.projectName
+        || old?.projectName != row.projectName || old?.projectRoot != row.projectRoot
       {
         changes[row.source, default: []].insert(row.id)
       }
@@ -139,27 +153,40 @@ extension UsageLedger {
           THEN input+output+coalesce(cache_read,0)+coalesce(cache_write,0) END)) FROM events INDEXED BY raw_by_session
       WHERE source IN ('devinCLI','devinDesktop') AND session_id=? GROUP BY source
       """)
-    for id in ids {
-      try remove.bind(.text(id), at: 1)
-      _ = try remove.next()
-      try remove.reset()
-      try choice.bind(.text(id), at: 1)
-      var hasCLI = false
-      var cliPositive = false
-      var desktopPositive = false
-      while try choice.next() {
-        if choice.text(0) == SourceKind.devinCLI.rawValue {
-          hasCLI = true
-          cliPositive = (choice.integer(1) ?? 0) > 0
-        } else {
-          desktopPositive = (choice.integer(1) ?? 0) > 0
-        }
+    // Desktop totals cover the entire physical session, including its CLI branches.
+    let branches = try db.prepare("SELECT id,parent_id FROM sessions WHERE source='devinCLI' AND role='subagent' AND id GLOB 'devin-branch:*' AND parent_id IS NOT NULL")
+    var ownerByBranch = [String: String](), branchesByOwner = [String: [String]]()
+    while try branches.next() {
+      if let child = branches.text(0), let owner = branches.text(1) {
+        ownerByBranch[child] = owner
+        branchesByOwner[owner, default: []].append(child)
       }
-      try choice.reset()
+    }
+    for owner in Set(ids.map { ownerByBranch[$0] ?? $0 }) {
+      let family = [owner] + (branchesByOwner[owner] ?? [])
+      var hasCLI = false, cliPositive = false, desktopPositive = false
+      for id in family {
+        try remove.bind(.text(id), at: 1)
+        _ = try remove.next()
+        try remove.reset()
+        try choice.bind(.text(id), at: 1)
+        while try choice.next() {
+          let positive = (choice.integer(1) ?? 0) > 0
+          if choice.text(0) == SourceKind.devinCLI.rawValue {
+            hasCLI = true
+            cliPositive = cliPositive || positive
+          } else {
+            desktopPositive = desktopPositive || positive
+          }
+        }
+        try choice.reset()
+      }
       let kind: SourceKind = cliPositive || (hasCLI && !desktopPositive) ? .devinCLI : .devinDesktop
-      try streamRows(
-        "WHERE source=? AND session_id=?", [.text(kind.rawValue), .text(id)], bySession: true
-      ) { try writer.write($0) }
+      for id in kind == .devinCLI ? family : [owner] {
+        try streamRows(
+          "WHERE source=? AND session_id=?", [.text(kind.rawValue), .text(id)], bySession: true
+        ) { try writer.write($0) }
+      }
     }
   }
 
@@ -263,10 +290,10 @@ extension UsageLedger {
         for key in keys { try db.run("INSERT INTO alias_changes VALUES(?)", [.text(key)]) }
         let select = try db.prepare(
           """
-          SELECT DISTINCT f.source,f.session_id,f.project,s.project,s.project_name
+          SELECT DISTINCT f.source,f.session_id,f.project,s.project,s.project_name,s.project_root
           FROM event_facts f LEFT JOIN sessions s ON f.source=s.source AND f.session_id=s.id
           WHERE f.project_key IN (SELECT key FROM alias_changes) OR f.project IN (SELECT key FROM alias_changes)
-                 OR s.project IN (SELECT key FROM alias_changes)
+                 OR s.project IN (SELECT key FROM alias_changes) OR s.project_root IN (SELECT key FROM alias_changes)
           """)
         struct Edit {
           let source: String
@@ -276,19 +303,16 @@ extension UsageLedger {
           let display: String
         }
         var edits: [Edit] = []
-        var resolved: [String: String] = [:]
+        var resolver = ProjectResolver()
         while try select.next() {
           try Task.checkCancellation()
           guard let source = select.text(0), let session = select.text(1) else { continue }
           let raw = select.text(2)
-          var canonical = select.text(3)
+          var canonical = select.text(5) ?? select.text(3)
           if canonical == nil, let raw {
-            if resolved[raw] == nil {
-              resolved[raw] = ProjectGrouping.displayNames(for: [raw], aliases: [:])[raw] ?? raw
-            }
-            canonical = resolved[raw]
+            canonical = resolver.resolve(directory: raw).key ?? raw
           }
-          let alias = canonical.flatMap { aliases[$0] } ?? raw.flatMap { aliases[$0] }
+          let alias = canonical.flatMap { aliases[$0] } ?? select.text(3).flatMap { aliases[$0] } ?? raw.flatMap { aliases[$0] }
           let key = alias.map { "alias:" + $0 } ?? canonical ?? ""
           let display =
             alias ?? select.text(4) ?? canonical.map { ($0 as NSString).lastPathComponent } ?? ""
@@ -308,6 +332,26 @@ extension UsageLedger {
         try LedgerProjection.flush(db)
       }
     }
+  }
+
+  // Older path-only sources grouped repositories by their folder, while other
+  // harnesses already used the Git origin. Re-key aggregates without repricing.
+  func migrateProjectPaths() throws {
+    let paths = try db.prepare("SELECT DISTINCT project_key FROM hourly WHERE project_key GLOB '/*'")
+    var resolver = ProjectResolver()
+    let aliases = try LedgerProjection.setting(db, "aliases", [String:String].self) ?? [:]
+    var edits = [(String, String, String)]()
+    while try paths.next() {
+      guard let path = paths.text(0) else { continue }
+      let project = resolver.resolve(directory: path)
+      guard let canonical = project.key, canonical != path else { continue }
+      let alias = aliases[canonical] ?? aliases[path]
+      edits.append((path, alias.map { "alias:" + $0 } ?? canonical, alias ?? project.name ?? path))
+    }
+    for (old, key, display) in edits {
+      try db.run("UPDATE event_facts SET project_key=?,display_name=? WHERE project_key=?", [.text(key), .text(display), .text(old)])
+    }
+    if !edits.isEmpty { try LedgerProjection.flush(db) }
   }
 
   public func reprice() throws {

@@ -23,7 +23,12 @@ struct SessionLine: View {
         HStack(spacing: 10) {
             SourceBrandMark(source: session.metadata.source)
             VStack(alignment: .leading, spacing: 3) {
-                Text(session.displayTitle).lineLimit(1).font(Theme.label.weight(.medium))
+                HStack(spacing: 6) {
+                    Text(session.displayTitle).lineLimit(1).font(Theme.label.weight(.medium))
+                    if session.metadata.isSubagent {
+                        Text("子代理").font(Theme.small).foregroundStyle(Theme.muted)
+                    }
+                }
                 Text("\(session.metadata.source.label)  ·  \(session.projectLabel)").font(Theme.small)
                     .foregroundStyle(Theme.muted)
             }
@@ -37,6 +42,34 @@ struct SessionLine: View {
             Text(session.totals.costText + " · " + session.totals.priceComposition).font(Theme.small.monospacedDigit()).foregroundStyle(Theme.muted)
                 .frame(minWidth: 55, alignment: .trailing)
         }.padding(.vertical, 7).contentShape(Rectangle())
+    }
+}
+
+private struct SessionFamilyRow: View {
+    let family: SessionFamily
+    let open: (LedgerSession) -> Void
+    @State private var expanded = false
+
+    private func row(_ session: LedgerSession) -> some View {
+        Button { open(session) } label: { SessionLine(session: session) }
+            .buttonStyle(.plain).help("会话详情").accessibilityIdentifier("sessions.row")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                if !family.children.isEmpty {
+                    Button { expanded.toggle() } label: {
+                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                            .frame(width: 18, height: 24)
+                    }.buttonStyle(.plain).accessibilityLabel("子会话")
+                }
+                row(family.main)
+            }
+            if expanded {
+                ForEach(family.children, id: \.stableID) { child in row(child).padding(.leading, 24) }
+            }
+        }
     }
 }
 
@@ -61,7 +94,7 @@ struct SessionsView: View {
     @State private var sort = SessionOrdering.recent
     @State private var page = 0
     @State private var hasMore = false
-    @State private var rows: [LedgerSession] = []
+    @State private var rows: [SessionFamily] = []
     @State private var projects: [LedgerGroup] = []
     @State private var localSummary: (LedgerTotals, Int, Int)?
     @State private var phase = QueryPhase.loading
@@ -167,7 +200,7 @@ struct SessionsView: View {
 
     private var dayList: some View {
         let calendar = Calendar.current
-        let keyed = rows.map { ($0.metadata.updatedAt.map { calendar.startOfDay(for: $0) }, $0) }
+        let keyed = rows.map { ($0.main.metadata.updatedAt.map { calendar.startOfDay(for: $0) }, $0) }
         let byDay = Dictionary(grouping: keyed, by: { $0.0 })
         var seen: Set<Date?> = []
         let days = keyed.compactMap { row in seen.insert(row.0).inserted ? Optional.some(row.0) : nil }
@@ -177,8 +210,8 @@ struct SessionsView: View {
                     ForEach(days, id: \.self) { day in
                         Text(day.map { calendar.isDateInToday($0) ? String(localized: "今天") : calendar.isDateInYesterday($0) ? String(localized: "昨天") : $0.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: AppLanguage.locale)) } ?? String(localized: "时间未知"))
                             .font(Theme.heading).padding(.top, 6)
-                        ForEach(byDay[day] ?? [], id: \.1.stableID) { entry in
-                            sessionButton(entry.1)
+                        ForEach(byDay[day] ?? [], id: \.1.main.stableID) { entry in
+                            SessionFamilyRow(family: entry.1, open: openSession)
                         }
                     }
                 }
@@ -186,11 +219,9 @@ struct SessionsView: View {
             PagingControls(page: $page, hasMore: hasMore, count: rows.count)
         }
     }
-    private func sessionButton(_ session: LedgerSession) -> some View {
-        Button {
-            store.sessionOpenedFromLink = false
-            store.selectedSession = session.stableID
-        } label: { SessionLine(session: session) }.buttonStyle(.plain).help("会话详情").accessibilityIdentifier("sessions.row")
+    private func openSession(_ session: LedgerSession) {
+        store.sessionOpenedFromLink = false
+        store.selectedSession = session.stableID
     }
     private struct ProjectJump: Equatable { let id: String?; let loaded: Bool }
     private var projectList: some View {
@@ -228,7 +259,7 @@ struct SessionsView: View {
                 localSummary = (data.totals, data.sessionCount, data.projectCount)
             }
             if request.grouping == .time {
-                let all = try await service.sessions(request.filter, search: request.search, sort: request.sort.sql,
+                let all = try await service.sessionFamilies(request.filter, search: request.search, sort: request.sort.sql,
                                                      limit: pageSize + 1, offset: request.page * pageSize, groupByDay: true)
                 guard !Task.isCancelled else { return }
                 if all.isEmpty, page > 0 { page -= 1; return }
@@ -310,7 +341,7 @@ private struct ProjectSessionRows: View {
     let search: String
     let sort: LedgerSessionSort
     let open: (LedgerSession) -> Void
-    @State private var rows: [LedgerSession] = []
+    @State private var rows: [SessionFamily] = []
     @State private var page = 0
     @State private var more = false
     @State private var phase = QueryPhase.loading
@@ -324,8 +355,8 @@ private struct ProjectSessionRows: View {
     var body: some View {
         let key = Key(filter: filter, search: search, sort: sort, revision: store.revision)
         VStack(alignment: .leading) {
-            ForEach(rows, id: \.stableID) { session in
-                Button { open(session) } label: { SessionLine(session: session) }.buttonStyle(.plain)
+            ForEach(rows, id: \.main.stableID) { family in
+                SessionFamilyRow(family: family, open: open)
             }
             if phase == .failed { Button("重试") { Task { await load() } } }
             if phase == .loading { ProgressView().controlSize(.small) }
@@ -336,7 +367,7 @@ private struct ProjectSessionRows: View {
     private func load() async {
         guard let service = store.queryService else { return }
         do {
-            let items = try await service.sessions(filter, search: search, sort: sort, limit: 101, offset: page * 100)
+            let items = try await service.sessionFamilies(filter, search: search, sort: sort, limit: 101, offset: page * 100)
             guard !Task.isCancelled else { return }
             if items.isEmpty && page > 0 { page -= 1; return }
             rows = Array(items.prefix(100))

@@ -233,7 +233,8 @@ final class QuotaCenter: ObservableObject {
     private var scopes: [String: String]
     @Published private(set) var lastRefreshAttempt: Date?
     private var lastProviderAttempt: [String: Date] = [:]
-    private var lastAutomaticCheck: [String: Date] = [:]
+    private var lastGlobalTick: Date?
+    private var automaticBatchTime: Date?
     private var timer: Task<Void, Never>?
     @Published private(set) var nextRefreshAt: Date?
     private var resetTask: Task<Void, Never>?
@@ -318,6 +319,7 @@ final class QuotaCenter: ObservableObject {
         pinned = defaults.string(forKey: "quota.pinned") ?? ""
         lastProviderAttempt = defaults.dictionary(forKey: "quota.lastAttempts") as? [String: Date] ?? [:]
         lastRefreshAttempt = lastProviderAttempt.values.max()
+        lastGlobalTick = defaults.object(forKey: "quota.globalTick") as? Date
         minutes = defaults.object(forKey: "quota.interval") as? Int ?? 5
         scopes = defaults.dictionary(forKey: "quota.scopes") as? [String: String] ?? [:]
         desktopEnabled.subtract(defaults.stringArray(forKey: "quota.disabledDesktopSources") ?? [])
@@ -364,7 +366,6 @@ final class QuotaCenter: ObservableObject {
         lastImportedCodex = []
         publishHistory()
         if historyRequested { queueHistory([]) }
-        lastAutomaticCheck["codex"] = nil
         if started { refreshAutomatically() }
     }
 
@@ -462,6 +463,7 @@ final class QuotaCenter: ObservableObject {
 
     func start() {
         guard !started, demoState == nil else { return }
+        prepareGlobalClock()
         started = true
         scheduleResetDisplay()
         refreshAutomatically()
@@ -471,14 +473,19 @@ final class QuotaCenter: ObservableObject {
         enabled.map(\.rawValue) + desktopEnabled.filter { $0 != "codex" || activeCodexRoot != nil }
     }
 
+    private func previousRead(_ key: String) -> Date? {
+        lastProviderAttempt[key] ?? (key == "cursor" ? nil : snapshots[key]?.observedAt)
+    }
+
+    private func prepareGlobalClock() {
+        guard lastGlobalTick == nil, !automaticKeys.isEmpty else { return }
+        // Migrate staggered legacy attempts once, respecting the most recent read.
+        lastGlobalTick = automaticKeys.compactMap { previousRead($0) }.max() ?? .distantPast
+        defaults.set(lastGlobalTick, forKey: "quota.globalTick")
+    }
+
     func automaticDeadline(for key: String, now: Date) -> Date? {
-        // Existing installations have snapshots but no saved attempt times until their first refresh.
-        let archivedRead = key == "cursor" ? nil : snapshots[key]?.observedAt
-        let lastRead = lastProviderAttempt[key] ?? archivedRead
-        let last = [lastRead, lastAutomaticCheck[key]].compactMap { $0 }.max()
-        guard let due = QuotaClock.nextRefresh(after: last, minutes: minutes, now: now) else { return nil }
-        let backoff = QuotaProvider(rawValue: key).flatMap { retryAfter[$0] } ?? desktopRetryAfter[key]
-        return max(due, backoff ?? due)
+        QuotaClock.nextRefresh(after: lastGlobalTick ?? previousRead(key), minutes: minutes, now: now)
     }
 
     private func schedule() {
@@ -498,21 +505,41 @@ final class QuotaCenter: ObservableObject {
         }
     }
 
-    func refreshAutomatically() {
-        guard started else { return }
-        let now = Date.now
+    func refreshAutomatically(now: Date = .now) {
+        guard started, !automaticKeys.isEmpty, minutes > 0 else { schedule(); return }
+        prepareGlobalClock()
+        guard let due = QuotaClock.nextRefresh(after: lastGlobalTick, minutes: minutes, now: now), due <= now else {
+            schedule()
+            return
+        }
+        lastGlobalTick = now
+        defaults.set(now, forKey: "quota.globalTick")
+        automaticBatchTime = now
         for key in automaticKeys {
-            guard let due = automaticDeadline(for: key, now: now), due <= now else { continue }
-            // A source may be unavailable or still running. Recheck on the next interval.
-            lastAutomaticCheck[key] = now
             if let provider = QuotaProvider(rawValue: key) { refresh(provider, allowCredentialPrompt: false) }
             else { refreshDesktop(key, allowCredentialPrompt: false) }
         }
+        automaticBatchTime = nil
         schedule()
     }
 
+    func canRefreshCard(_ key: String) -> Bool {
+        guard demoState == nil, automaticKeys.contains(key) else { return false }
+        if let provider = QuotaProvider(rawValue: key) {
+            return tasks[provider] == nil && (retryAfter[provider] ?? .distantPast) <= .now
+        }
+        return !desktopRefreshing.contains(key) && (desktopRetryAfter[key] ?? .distantPast) <= .now
+    }
+
+    func refreshCard(_ key: String) {
+        guard canRefreshCard(key) else { return }
+        prepareGlobalClock()
+        if let provider = QuotaProvider(rawValue: key) { refresh(provider) }
+        else { refreshDesktop(key, allowCredentialPrompt: true) }
+    }
+
     private func recordAttempt(_ key: String) {
-        let now = Date.now
+        let now = automaticBatchTime ?? .now
         lastRefreshAttempt = now
         lastProviderAttempt[key] = now
         if demoState == nil { defaults.set(lastProviderAttempt, forKey: "quota.lastAttempts") }

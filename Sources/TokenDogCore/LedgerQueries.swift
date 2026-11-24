@@ -375,13 +375,43 @@ extension UsageLedger {
   ) throws -> [LedgerSession] {
     try read { try readSessions(filter, search: search, sort: sort, limit: limit, offset: offset, groupByDay: groupByDay) }
   }
+  public func sessionFamilies(_ filter: LedgerFilter, search: String, sort: LedgerSessionSort,
+                              limit: Int, offset: Int, groupByDay: Bool = false) throws -> [SessionFamily] {
+    try read {
+      let all = try readSessions(filter, search: "", sort: sort, limit: nil, offset: 0, groupByDay: groupByDay)
+      // A parent may have no metered requests in the selected period. Keep its
+      // metadata as a disclosure header without importing usage from outside the filter.
+      var present = Dictionary(grouping: all, by: { $0.metadata.source }).mapValues { Set($0.map { $0.metadata.id }) }
+      let visibleParent = filter.hidesCodexAutoReview ? " AND (source<>'codex' OR (coalesce(role,'')<>'guardian_review' AND NOT codex_review_model(model)))" : ""
+      let parentQuery = try readDB.prepare("SELECT \(LedgerProjection.metadataColumns) FROM sessions WHERE source=? AND id=?" + visibleParent)
+      var withParents = [LedgerSession]()
+      for row in all {
+        withParents.append(row)
+        var child = row.metadata
+        while child.isSubagent, let parent = child.parentID,
+              present[child.source, default: []].insert(parent).inserted {
+          try parentQuery.bind([.text(child.source.rawValue), .text(parent)])
+          let meta = try parentQuery.next() ? try LedgerProjection.metadata(parentQuery) : nil
+          try parentQuery.reset()
+          guard let meta else { break }
+          withParents.append(LedgerSession(metadata: meta, totals: LedgerTotals()))
+          child = meta
+        }
+      }
+      return try SessionFamily.page(withParents, search: search, limit: max(0, min(limit, 500)), offset: max(0, offset))
+    }
+  }
+
   public func session(source: SourceKind, id: String, filter: LedgerFilter = .init()) throws
     -> LedgerSession?
   {
     try read {
-      try readSessions(
-        filter, search: "", sort: .recent, limit: 1, offset: 0, identity: (source, id)
-      ).first
+      if let row = try readSessions(filter, search: "", sort: .recent, limit: 1, offset: 0, identity: (source, id)).first {
+        return row
+      }
+      let q = try readDB.statement("SELECT \(LedgerProjection.metadataColumns) FROM sessions WHERE source=? AND id=? AND EXISTS (SELECT 1 FROM sessions child WHERE child.source=? AND child.parent_id=?)",
+        [.text(source.rawValue), .text(id), .text(source.rawValue), .text(id)])
+      return try q.next() ? LedgerSession(metadata: try LedgerProjection.metadata(q), totals: LedgerTotals()) : nil
     }
   }
   // Return only header keys. Expanded groups use the ordinary bounded sessions query.
@@ -427,7 +457,7 @@ extension UsageLedger {
     }
   }
   private func readSessions(
-    _ filter: LedgerFilter, search: String, sort: LedgerSessionSort, limit: Int, offset: Int,
+    _ filter: LedgerFilter, search: String, sort: LedgerSessionSort, limit: Int?, offset: Int,
     identity: (SourceKind, String)? = nil, groupByDay: Bool = false
   ) throws -> [LedgerSession] {
     let slices = Slices(filter, session: identity)
@@ -465,14 +495,14 @@ extension UsageLedger {
                   ELSE min(s.started_at,min(d.first_at)) END,
              CASE WHEN s.updated_at IS NULL THEN max(d.last_at) WHEN max(d.last_at) IS NULL THEN s.updated_at
                   ELSE max(s.updated_at,max(d.last_at)) END AS last,
-             s.parent_id,s.role,coalesce(s.model,nullif(min(d.model_key),'')),s.git_origin,s.git_branch,s.title_updated_at,
+             s.parent_id,s.role,coalesce(s.model,nullif(min(d.model_key),'')),s.git_origin,s.git_branch,s.title_updated_at,s.project_root,
              \(sums("d.")) FROM page JOIN d ON d.source=page.source AND d.session_id=page.session_id LEFT JOIN sessions s ON s.source=d.source AND s.id=d.session_id
       GROUP BY d.source,d.session_id ORDER BY \(groupOrder)page.ordering \(direction),d.source,d.session_id
-      """, params + [.integer(max(0, min(limit, 500))), .integer(max(0, offset))])
+      """, params + [.integer(limit.map { max(0, min($0, 500)) } ?? -1), .integer(max(0, offset))])
     var result: [LedgerSession] = []
     while try q.next() {
       result.append(
-        LedgerSession(metadata: try LedgerProjection.metadata(q), totals: amount(q, 14)))
+        LedgerSession(metadata: try LedgerProjection.metadata(q), totals: amount(q, 15)))
     }
     return result
   }

@@ -479,6 +479,10 @@ struct QuotaView: View {
                 HStack {
                     ProviderTile(key: key)
                     Text(QuotaCenter.title(for: key)).font(Theme.heading); Spacer()
+                    Button { center.refreshCard(key) } label: { Image(systemName: "arrow.clockwise") }
+                        .buttonStyle(.plain).help("立即刷新").accessibilityLabel("立即刷新")
+                        .accessibilityIdentifier("quota.refresh." + key)
+                        .disabled(!center.canRefreshCard(key))
                     Text(presentation.label).font(Theme.small)
                         .foregroundStyle(issue != nil ? Theme.danger : presentation.label == String(localized: "正常") ? Theme.good : Theme.muted)
                         .padding(.horizontal, 7).padding(.vertical, 3).background(Theme.layer, in: Capsule())

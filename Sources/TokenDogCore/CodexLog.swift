@@ -82,6 +82,7 @@ struct CodexLog {
     init(quotasOnly: Bool = false) { self.quotasOnly = quotasOnly }
     private var session: String?
     private var ownsHeader = false
+    private(set) var lineage: SessionMetadata?
     private var model: String?
     private var provider: String?
     private var project: String?
@@ -137,6 +138,12 @@ struct CodexLog {
                 session = id
                 replaying = payload.string("forked_from_id") != nil
                 userFork = payload.string("thread_source") == "user"
+                let agent = payload.field("source")?.field("subagent")
+                let isAgent = agent != nil || ["subagent", "guardian_review", "agent_created_thread"].contains(payload.string("thread_source"))
+                if isAgent {
+                    let parent = agent?.field("thread_spawn")?.string("parent_thread_id") ?? payload.string("forked_from_id")
+                    lineage = SessionMetadata(source: .codex, id: id, parentID: parent == id ? nil : parent, role: "subagent")
+                }
                 ownsHeader = true
             }
             project = payload.string("cwd") ?? project

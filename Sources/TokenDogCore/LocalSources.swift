@@ -119,7 +119,7 @@ public actor TokenDogService {
                 // A file may be selected directly and later under a containing directory.
                 // Usage stays deduplicated, but each selected scope needs its own quota observations.
                 let receipt = before.hasPrefix("quota-v5:")
-                    ? before + "|" + source.url.resolvingSymlinksInPath().standardizedFileURL.path : before
+                    ? before + "|" + source.url.resolvingSymlinksInPath().standardizedFileURL.path + "|lineage1" : before
                 let previousStamp = try ledger.stamp(for: key)
                 let reapplyDatabase = source.kind == .openCode && file.pathExtension == "db" && legacyOpenCodeChanged
                 if !reapplyDatabase, previousStamp == receipt { report.filesSkipped += 1; continue }
@@ -129,7 +129,7 @@ public actor TokenDogService {
                 var windows: [CodexQuotaWindow] = []
                 var sessions: [SessionMetadata] = []
                 switch source.kind {
-                case .antigravity: events = try AntigravityReader.read(file)
+                case .antigravity: (events, sessions) = try AntigravityReader.observation(file)
                 case .droid:
                     let version = try indexReceipt()
                     if droidIndex?.stamp != version {
@@ -149,9 +149,16 @@ public actor TokenDogService {
                     sessions = try SessionMetadataReader.readDatabase(file,source:.codex)
                 case .codex:
                     // The old file fingerprint proves these requests are already in the ledger.
+                    if let previousStamp, receipt == previousStamp + "|lineage1" {
+                        sessions = try LogReaders.codexLineage(file)
+                        guard try Self.stamp(file, source: source.kind) == before else { throw ImportError.sourceChanged }
+                        try ledger.updateCodexLineage(sessions, fileKey: key, stamp: receipt)
+                        report.filesRead += 1
+                        continue
+                    }
                     let prior = previousStamp?.split(separator:"|",maxSplits:1).first.map(String.init)
                     let meterOnly = prior == before
-                    (events, windows, latestQuota, fileActivity) = try LogReaders.readCodexWindows(file, quotasOnly: meterOnly)
+                    (events, windows, latestQuota, fileActivity, sessions) = try LogReaders.readCodexWindows(file, quotasOnly: meterOnly)
                 case .dsh: (events, sessions, fileActivity) = try LogReaders.readDSH(file)
                 case .claude where file.lastPathComponent == ClaudeStatsCache.fileName:
                     let result = try ClaudeStatsCache.read(file, coveredDays: try ledger.claudeTranscriptDays())
@@ -225,7 +232,8 @@ public actor TokenDogService {
         }
         if source == .codex && SourceLocator.codexStateVersion(file) == nil { return "quota-v5:" + result }
         // A new prefix makes the next scan read the file again with the current reader.
-        if [.dsh, .devinCLI].contains(source) { return "analytics-v2:" + result }
+        if source == .antigravity || source == .devinCLI || (source == .codex && SourceLocator.codexStateVersion(file) != nil) { return "sessions-v3:" + result }
+        if source == .dsh { return "analytics-v2:" + result }
         if [.openCode, .zcode].contains(source) { return "analytics-v1:" + result }
         if source == .claude { return "claude-v1:" + result }
         if source == .cursor { return "v3:" + result }
