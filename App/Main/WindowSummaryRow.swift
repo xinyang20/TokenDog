@@ -6,6 +6,7 @@ struct WindowSummaryRow: View {
     let account: String?
     let usage: SubscriptionWindowUsage?
     let failed: Bool
+    let showsWindowUsage: Bool
 
     /// When only a future reset is known, report activity since the first in-window
     /// reading instead of assuming a start date. Never use a corrected or expired reading.
@@ -34,40 +35,42 @@ struct WindowSummaryRow: View {
                 Text(officialAmounts.joined(separator: "   ·   ")).font(Theme.label.monospacedDigit())
             }
 
-            if row.boundarySource == .firstObservation {
-                Text(String(localized: "部分周期 · 仅统计 \(windowDate(row.first.observedAt)) 首次读取后的活动。"))
-                    .font(Theme.small).foregroundStyle(Theme.muted)
-            }
-            if interval == nil {
-                Text("周期边界不完整，同期金额未知。").font(Theme.small).foregroundStyle(Theme.muted)
-            } else if let usage {
-                if usage.confirmed.records > 0 {
-                    amounts(String(localized: "同渠道同期活动"), usage.confirmed)
+            if showsWindowUsage {
+                if row.boundarySource == .firstObservation {
+                    Text(String(localized: "部分周期 · 仅统计 \(windowDate(row.first.observedAt)) 首次读取后的活动。"))
+                        .font(Theme.small).foregroundStyle(Theme.muted)
                 }
-                if usage.unattributed.records > 0 {
-                    amounts(String(localized: "同期活动 · 渠道待确认"), usage.unattributed)
+                if interval == nil {
+                    Text("周期边界不完整，同期金额未知。").font(Theme.small).foregroundStyle(Theme.muted)
+                } else if let usage {
+                    if usage.confirmed.records > 0 {
+                        amounts(String(localized: "同渠道同期活动"), usage.confirmed)
+                    }
+                    if usage.unattributed.records > 0 {
+                        amounts(String(localized: "同期活动 · 渠道待确认"), usage.unattributed)
+                    }
+                    if usage.confirmed.records + usage.unattributed.records == 0 {
+                        Text("本地没有此周期的用量记录。").font(Theme.small).foregroundStyle(Theme.muted)
+                    }
+                    let value = usage.primary
+                    Text(String(localized: "输入 \(count(value.input)) · 输出 \(count(value.output)) · 缓存读 \(count(value.cacheRead)) · 缓存写 \(count(value.cacheWrite)) · 其中推理 \(count(value.reasoning))")).font(Theme.small)
+                    Text(String(localized: "请求 \(count(value.requests)) · 可定价 token \(value.pricedTokens.formatted(.number.locale(AppLanguage.locale))) · 未定价 \(String(value.records - value.pricedRecords)) 条 · 覆盖率 \((value.priceCoverage?.formatted(.percent.locale(AppLanguage.locale).precision(.fractionLength(0...1))) ?? "—"))")).font(Theme.small)
+                    if usage.incompleteHistory { Text("本地记录不完整").font(Theme.small) }
+                    DisclosureGroup("按模型和工具查看") {
+                        VStack(alignment: .leading) {
+                            ForEach(usage.models.keys.sorted(), id: \.self) { name in
+                                if let amount = usage.models[name] { amounts(name, amount) }
+                            }
+                            ForEach(usage.tools.keys.sorted(), id: \.self) { name in
+                                if let amount = usage.tools[name] { amounts(SourceKind(rawValue: name)?.label ?? name, amount) }
+                            }
+                            Text("缺时间 \(usage.untimedRecords) 条 · 跨窗口 \(usage.crossingRecords) 条")
+                            Text(usage.note)
+                        }.font(Theme.small)
+                    }
+                } else {
+                    Text(failed ? String(localized: "同期用量读取失败") : String(localized: "同期用量暂无数据")).font(Theme.small)
                 }
-                if usage.confirmed.records + usage.unattributed.records == 0 {
-                    Text("本地没有此周期的用量记录。").font(Theme.small).foregroundStyle(Theme.muted)
-                }
-                let value = usage.primary
-                Text(String(localized: "输入 \(count(value.input)) · 输出 \(count(value.output)) · 缓存读 \(count(value.cacheRead)) · 缓存写 \(count(value.cacheWrite)) · 其中推理 \(count(value.reasoning))")).font(Theme.small)
-                Text(String(localized: "请求 \(count(value.requests)) · 可定价 token \(value.pricedTokens.formatted(.number.locale(AppLanguage.locale))) · 未定价 \(String(value.records - value.pricedRecords)) 条 · 覆盖率 \((value.priceCoverage?.formatted(.percent.locale(AppLanguage.locale).precision(.fractionLength(0...1))) ?? "—"))")).font(Theme.small)
-                if usage.incompleteHistory { Text("本地记录不完整").font(Theme.small) }
-                DisclosureGroup("按模型和工具查看") {
-                    VStack(alignment: .leading) {
-                        ForEach(usage.models.keys.sorted(), id: \.self) { name in
-                            if let amount = usage.models[name] { amounts(name, amount) }
-                        }
-                        ForEach(usage.tools.keys.sorted(), id: \.self) { name in
-                            if let amount = usage.tools[name] { amounts(SourceKind(rawValue: name)?.label ?? name, amount) }
-                        }
-                        Text("缺时间 \(usage.untimedRecords) 条 · 跨窗口 \(usage.crossingRecords) 条")
-                        Text(usage.note)
-                    }.font(Theme.small)
-                }
-            } else {
-                Text(failed ? String(localized: "同期用量读取失败") : String(localized: "同期用量暂无数据")).font(Theme.small)
             }
             Text(row.boundarySource.label + (row.endedEarly ? String(localized: " · 提前结束") : "") + (row.truncatedAtObservation ? String(localized: " · 边界按读数截断") : "")).font(Theme.small)
             Text(String(localized: "\(row.observationCount) 次读数 · \(windowDate(row.first.observedAt)) — \(windowDate(row.latest.observedAt)) · \(row.latest.origin.label)")).font(Theme.small)

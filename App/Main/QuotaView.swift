@@ -361,7 +361,7 @@ struct QuotaView: View {
             let options = center.visibleWindowSamples(for: key, scope: scope)
             ScopedWindowUsage(plan: plan, scope: scope, samples: options, history: center.windowHistory, isAntigravity: key == "antigravity",
                               service: service, cache: usageCache, revision: ledgerRevision, reload: reload,
-                              detail: detail, open: { windowKey = key; showsWindows = true })
+                              detail: detail, showsWindowUsage: center.showsWindowUsage, open: { windowKey = key; showsWindows = true })
         }
     }
 

@@ -35,7 +35,7 @@ import XCTest
         func tap(_ text: String) async throws {
             try await Task.sleep(for: .milliseconds(220))
             let labels = try visibleLabels(in: host)
-            let point = try XCTUnwrap(labels.first { $0.0 == text }?.1, "未找到 " + text + "：" + labels.map(\.0).joined(separator: "、"))
+            let point = try XCTUnwrap(visibleLabelPoint(text, in: host), "未找到 " + text + "：" + labels.map(\.0).joined(separator: "、"))
             try click(point, in: window)
         }
         XCTAssertFalse(try visibleLabels(in: host).contains { $0.0 == "窗口用量" })

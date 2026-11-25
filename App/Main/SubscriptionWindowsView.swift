@@ -149,6 +149,7 @@ struct ScopedWindowUsage: View {
     let revision: Int
     let reload: Int
     let detail: Bool
+    let showsWindowUsage: Bool
     let open: () -> Void
     @AppStorage private var saved: String
     @State private var limit = 12
@@ -157,7 +158,7 @@ struct ScopedWindowUsage: View {
     @State private var error = false
 
     init(plan: SubscriptionPlan, scope: String, samples: [SubscriptionWindowSample], history: [SubscriptionWindowRecord], isAntigravity: Bool = false,
-         service: TokenDogService?, cache: WindowUsageCache, revision: Int, reload: Int, detail: Bool, open: @escaping () -> Void) {
+         service: TokenDogService?, cache: WindowUsageCache, revision: Int, reload: Int, detail: Bool, showsWindowUsage: Bool = true, open: @escaping () -> Void) {
         self.plan = plan
         self.scope = scope
         self.samples = samples
@@ -167,6 +168,7 @@ struct ScopedWindowUsage: View {
         self.cache = cache
         self.revision = revision
         self.reload = reload
+        self.showsWindowUsage = showsWindowUsage
         self.detail = detail
         self.open = open
         _saved = AppStorage(wrappedValue: "", "quota.window." + plan.rawValue + "." + scope, store: DemoMode.defaults)
@@ -198,12 +200,12 @@ struct ScopedWindowUsage: View {
             let past = rows.filter { WindowTimeFilter.classify($0, now: now) == .history }
             let visible = (current.map { [$0] } ?? []) + past.prefix(detail ? max(0,limit - (current == nil ? 0 : 1)) : 1)
             let usagePool = isAntigravity ? option.agyUsagePool : option.pool
-            let keys = visible.compactMap { row in row.interval.map { WindowUsageCache.Key(plan: plan, pool: usagePool, interval: $0) } }
+            let keys = showsWindowUsage ? visible.compactMap { row in row.interval.map { WindowUsageCache.Key(plan: plan, pool: usagePool, interval: $0) } } : []
             let selection = UsageSelection(scope: scope, window: option.pickerID, service: service.map(ObjectIdentifier.init))
             VStack(alignment: .leading, spacing: 6) {
-                if (plan == .factory || isAntigravity) && options.count > 1 {
+                if (detail || showsWindowUsage) && (plan == .factory || isAntigravity) && options.count > 1 {
                     groupedPickers(options, selected: option)
-                } else if options.count > 1 {
+                } else if (detail || showsWindowUsage) && options.count > 1 {
                     let item = { (id: String) in options.first { $0.pickerID == id } }
                     let picker = SegmentStrip(options: options.map(\.pickerID), value: Binding(get: { option.pickerID }, set: { saved = $0; limit = 12 }),
                                               accessibility: { id in item(id).map { QuotaLabel.display($0.label) } ?? id }) { id in item(id)?.pickerLabel ?? id }
@@ -215,19 +217,19 @@ struct ScopedWindowUsage: View {
                 if detail {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 8) {
-                            if isAntigravity && visible.isEmpty {
+                            if showsWindowUsage && isAntigravity && visible.isEmpty {
                                 Text("周期边界不完整，同期金额未知。").font(Theme.small).foregroundStyle(Theme.muted)
                             }
                             ForEach(visible) { row in
                                 WindowSummaryRow(row: row, account: current?.id == row.id ? String(localized: "本窗口") : String(localized: "历史窗口"),
-                                                 usage: row.interval.flatMap { amounts[$0] }, failed: error)
+                                                 usage: row.interval.flatMap { amounts[$0] }, failed: error, showsWindowUsage: showsWindowUsage)
                             }
                             if rows.count > visible.count && past.count > visible.filter({ $0.end ?? .distantFuture <= now }).count {
                                 Button(String(localized: "更多")) { limit += 12 }
                             }
                         }
                     }
-                } else {
+                } else if showsWindowUsage {
                     let summaries = [(current, true), (past.first, false)].compactMap { row, isCurrent -> (SubscriptionWindowRecord, Bool, SubscriptionWindowUsage)? in
                         guard let row, let interval = row.interval, let usage = amounts[interval], usage.primary.records > 0 else { return nil }
                         return (row, isCurrent, usage)
@@ -245,11 +247,12 @@ struct ScopedWindowUsage: View {
                             Text("本地没有此周期的用量记录。").font(Theme.small).foregroundStyle(Theme.muted)
                         }
                     }
-                    Button("详情", action: open).buttonStyle(.link)
                 }
-                if error { Text("同期用量读取失败").foregroundStyle(Theme.warning) }
+                if !detail { Button("详情", action: open).buttonStyle(.link) }
+                if showsWindowUsage && error { Text("同期用量读取失败").foregroundStyle(Theme.warning) }
             }
-            .task(id: Request(selection: selection, keys: keys, revision: revision, reload: reload)) {
+            .task(id: showsWindowUsage ? Request(selection: selection, keys: keys, revision: revision, reload: reload) : nil) {
+                guard showsWindowUsage else { amounts = [:]; error = false; return }
                 if loadedSelection != selection { amounts = [:]; error = false; loadedSelection = selection }
                 guard let service else { return }
                 do {

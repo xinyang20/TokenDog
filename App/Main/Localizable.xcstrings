@@ -1,6 +1,47 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "显示同期本地用量": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lokale Nutzung im selben Zeitraum anzeigen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show local usage for the same period"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同じ期間のローカル使用量を表示"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "같은 기간의 로컬 사용량 표시"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示同期本地用量"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "顯示同期本機用量"
+          }
+        }
+      }
+    },
     "子代理": {
       "extractionState": "manual",
       "localizations": {

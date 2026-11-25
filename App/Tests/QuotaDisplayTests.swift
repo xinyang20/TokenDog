@@ -6,6 +6,34 @@ import XCTest
 @testable import TokenDog
 
 @MainActor final class QuotaDisplayTests: XCTestCase {
+    func testOnlyBankedResetDatesStrictlyInsideSevenDaysAreHighlighted() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let week: TimeInterval = 7 * 86_400
+        let dates = [-1, 0, 1, week - 1, week, week + 1].map { now.addingTimeInterval($0) }
+        for (date, highlighted) in zip(dates, [false, false, true, true, false, false]) {
+            let stamp = BankedResetView.expirationTimes([date], now: now)
+            XCTAssertEqual(stamp.foregroundColor, highlighted ? Theme.danger : nil)
+        }
+        let mixed = BankedResetView.expirationTimes([dates[2], dates[4]], now: now)
+        let emphasized = mixed.runs.filter { $0.foregroundColor == Theme.danger }
+        XCTAssertEqual(emphasized.count, 1)
+        let range = try XCTUnwrap(emphasized.first?.range)
+        XCTAssertEqual(String(mixed[range].characters), QuotaClock.time(dates[2]))
+    }
+
+    func testWindowUsageIsEnabledByDefaultAndRemembersChanges() throws {
+        let suite = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        func reopen() -> QuotaCenter { QuotaCenter(demoState: .empty, visibilityDefaults: prefs) }
+        let center = reopen()
+        XCTAssertTrue(center.showsWindowUsage)
+        center.showsWindowUsage = false
+        XCTAssertFalse(reopen().showsWindowUsage)
+        center.showsWindowUsage = true
+        XCTAssertTrue(reopen().showsWindowUsage)
+    }
+
     func testAutomaticReadsShareTheSelectedIntervalAcrossSourcesAndRestarts() throws {
         let suite = UUID().uuidString
         let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))

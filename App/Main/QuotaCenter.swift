@@ -137,6 +137,9 @@ final class QuotaCenter: ObservableObject {
     /// Automatic sources that read another client's login stay off until the user enables them.
     nonisolated static let optInDesktopKeys: Set<String> = ["claude", "antigravity", "googleCredits"]
     private let visibilityDefaults: UserDefaults?
+    @Published var showsWindowUsage: Bool {
+        didSet { visibilityDefaults?.set(showsWindowUsage, forKey: "quota.showsWindowUsage") }
+    }
     @Published private(set) var cardOrder: [String] {
         didSet { visibilityDefaults?.set(cardOrder, forKey: "quota.cardOrder") }
     }
@@ -260,6 +263,7 @@ final class QuotaCenter: ObservableObject {
         self.defaults = accountDefaults
         let displayStore = visibilityDefaults ?? (demoState == nil ? .standard : nil)
         self.visibilityDefaults = displayStore
+        showsWindowUsage = displayStore?.object(forKey: "quota.showsWindowUsage") as? Bool ?? true
         var seen = Set<String>()
         let savedOrder = displayStore?.stringArray(forKey: "quota.cardOrder") ?? []
         cardOrder = (savedOrder + Self.providerKeys).filter { Self.providerKeys.contains($0) && seen.insert($0).inserted }
@@ -1087,7 +1091,9 @@ extension QuotaCenter {
         let ends = snapshots.values.flatMap { $0.metrics.compactMap(\.reset) + ($0.windowSamples ?? []).compactMap(\.resetsAt) }
             + codexWindows.compactMap(\.resetsAt)
         let creditExpirations = liveCodex?.bankedResets?.expirations ?? []
-        guard let next = (ends + creditExpirations).filter({ $0 > now }).min() else { return }
+        // Repaint the menu when a credit enters the strictly-less-than-seven-days range.
+        let warningDates = creditExpirations.map { $0.addingTimeInterval(-CodexBankedResets.warningInterval + 0.001) }
+        guard let next = (ends + creditExpirations + warningDates).filter({ $0 > now }).min() else { return }
         resetTask = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(next.timeIntervalSince(now))) } catch { return }
             self?.objectWillChange.send()

@@ -60,6 +60,41 @@ import XCTest
         XCTAssertEqual(center.visibleWindowSamples(for: "go", scope: scope).map(\.windowKey), [weekly.windowKey])
     }
 
+    func testDisablingWindowUsageHidesLocalSummaryAndPreservesQuotaHistory() async throws {
+        let center = QuotaCenter(demoState: .ready)
+        let samples = center.visibleWindowSamples(for: "go", scope: "demo")
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let db = folder.appending(path: "usage.sqlite")
+        let ledger = try UsageLedger(url: db)
+        let service = try TokenDogService(databaseURL: db)
+        removeFixture(folder, after: service)
+        try ledger.upsert([UsageEvent(id: "fixture", source: .openCode, sessionID: "sample", model: "deepseek-v4-flash",
+                                     provider: "opencode-go", timestamp: .now.addingTimeInterval(-60), input: 113,
+                                     output: 0, cacheRead: 0, cacheWrite: 0)])
+        for detail in [false, true] {
+            func view(_ enabled: Bool) -> some View {
+                ScopedWindowUsage(plan: .openCodeGo, scope: "demo", samples: samples, history: center.windowHistory,
+                                  service: service, cache: .init(), revision: 1, reload: 0, detail: detail,
+                                  showsWindowUsage: enabled, open: {})
+                    .padding().frame(width: 680, height: 600, alignment: .topLeading)
+                    .background(Theme.background).foregroundStyle(Theme.ink)
+            }
+            let host = NSHostingView(rootView: view(true))
+            let panel = NSWindow(contentRect: .init(x: 0, y: 0, width: 680, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+            panel.contentView = host
+            panel.orderBack(nil)
+            defer { panel.orderOut(nil); panel.contentView = nil }
+            for enabled in [true, false, true] {
+                host.rootView = view(enabled)
+                try await Task.sleep(for: .milliseconds(250))
+                let labels = try visibleLabels(in: host).map(\.0).joined(separator: " ")
+                XCTAssertEqual(labels.contains("113 token"), enabled, labels)
+                XCTAssertTrue(labels.contains(detail ? "78%" : "详情"), labels)
+                if !enabled { XCTAssertFalse(labels.contains("同期用量暂无数据"), labels) }
+            }
+        }
+    }
+
     func testFactoryCardAtNarrowWidthSwitchesPoolAndKeepsPeriod() async throws {
         let scope = "synthetic-picker"
         let key = "quota.window." + SubscriptionPlan.factory.rawValue + "." + scope

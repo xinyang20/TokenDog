@@ -10,10 +10,29 @@ extension QuotaCenter {
     }
 }
 
+extension CodexBankedResets {
+    static let warningInterval: TimeInterval = 7 * 24 * 60 * 60
+}
+
 struct BankedResetView: View {
     let inventory: CodexBankedResets
     let now: Date
     let retained: Bool
+
+    static func expirationTimes(_ dates: [Date], now: Date) -> AttributedString {
+        var text = AttributedString()
+        for date in dates {
+            if !text.characters.isEmpty { text += AttributedString(" · ") }
+            var stamp = AttributedString(Calendar.current.isDate(now, equalTo: date, toGranularity: .year)
+                ? QuotaClock.time(date) : windowDate(date))
+            let remaining = date.timeIntervalSince(now)
+            if remaining > 0 && remaining < CodexBankedResets.warningInterval {
+                stamp.foregroundColor = Theme.danger
+            }
+            text += stamp
+        }
+        return text
+    }
 
     var body: some View {
         let count = inventory.remaining(at: now)
@@ -25,11 +44,7 @@ struct BankedResetView: View {
                 Text("剩余 \(count) 次").fontWeight(.semibold).monospacedDigit()
             }.font(Theme.label).foregroundStyle(Theme.ink)
             if !dates.isEmpty {
-                let times = dates.map { date in
-                    Calendar.current.isDate(now, equalTo: date, toGranularity: .year)
-                        ? QuotaClock.time(date) : windowDate(date)
-                }.joined(separator: " · ")
-                Text("即将到期：\(times)").monospacedDigit()
+                Text("即将到期：\(Text(Self.expirationTimes(dates, now: now)))").monospacedDigit()
             } else if count > 0 {
                 if inventory.allRemainingAreNonExpiring(at: now) { Text("无到期日") }
                 else { Text("未提供到期时间") }
