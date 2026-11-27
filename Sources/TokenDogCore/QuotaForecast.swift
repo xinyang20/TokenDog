@@ -80,7 +80,7 @@ public enum QuotaForecast: Equatable, Sendable {
         let elapsed = t.timeIntervalSince(start)
         let duration = reset.timeIntervalSince(start)
         let expected = elapsed / duration * 100
-        guard expected >= 3 else { return .unavailable(.starting) }
+        guard elapsed > 0, max(expected, used) >= 3 else { return .unavailable(.starting) }
         let point = ForecastPoint(t, used)
         let average = Projection(rate: used / elapsed, point: point, reset: reset)
         let hour = history.recent.filter { $0.date >= max(start, t.addingTimeInterval(-3600)) && $0.date < t } + [point]

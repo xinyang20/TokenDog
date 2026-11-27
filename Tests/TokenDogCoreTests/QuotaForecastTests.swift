@@ -28,8 +28,21 @@ struct QuotaForecastTests {
         }
         #expect(weekly.observation.used == 10 && weekly.dailyAllowance == 15)
     }
+    @Test func startsWhenElapsedTimeOrUsageReachesThreePercent() {
+        #expect(test(sample(2.99, elapsed: 539)) == .unavailable(.starting))
+        #expect(test(sample(10, elapsed: 0)) == .unavailable(.starting))
+
+        guard case .pace = test(sample(1, elapsed: 540)) else {
+            Issue.record("expected forecast at the elapsed-time threshold"); return
+        }
+        let early = sample(nil, elapsed: 120, cap: 200, absolute: 6)
+        guard case .pace(let pace) = test(early) else {
+            Issue.record("expected forecast at the usage threshold"); return
+        }
+        #expect(pace.average.hourlyRate == 90)
+    }
+
     @Test func exclusionsAndFreshness() {
-        #expect(test(sample(10, elapsed: 539)) == .unavailable(.starting))
         #expect(test(sample(0)) == .unavailable(.unused))
         #expect(test(sample(100)) == .unavailable(.exhausted))
         #expect(test(sample(nil, absolute: 9)) == .unavailable(.unknownCap))
