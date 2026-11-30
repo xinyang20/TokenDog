@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f4f2eb" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#101412" media="(prefers-color-scheme: dark)">
+  <meta name="description" content="TokenDog is an open-source macOS app that reads the local records of AI coding tools such as Codex, Claude Code and Cursor, totals tokens by project, session and model, estimates the API-equivalent value, and shows when your subscription quotas reset.">
+  <title>TokenDog: AI coding usage and quotas on your Mac</title>
+  <link rel="alternate" hreflang="zh-CN" href="../index.html">
+  <link rel="alternate" hreflang="en" href="./index.html">
+  <link rel="icon" href="../assets/tokendog.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top">
+    <div class="shell nav">
+      <a class="brand" href="./index.html" aria-label="TokenDog home"><img width="32" height="32" src="../assets/tokendog.png" alt="">TokenDog</a>
+      <nav aria-label="Main">
+        <a href="#tour">Features</a>
+        <a href="#sources">Supported tools</a>
+        <a href="#privacy">Data</a>
+        <a href="#faq">FAQ</a>
+        <a class="repo" href="https://github.com/xinyang20/TokenDog">GitHub</a>
+        <a class="lang" href="../index.html" hreflang="zh-CN" lang="zh-CN">中文</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="headline">
+      <div class="shell hero-text">
+        <p class="kicker">macOS app · Open source</p>
+        <h1 id="headline">How many tokens each project used, and how much quota is left.</h1>
+        <p class="lead">TokenDog reads the records that Codex, Claude Code, Cursor, Devin and other tools keep on your Mac. It totals them by project, session and model, estimates what the same calls would cost at public API prices, and puts your subscription reset times in the menu bar.</p>
+        <div class="actions">
+          <a class="button primary" href="https://github.com/xinyang20/TokenDog/releases/latest/download/TokenDog.dmg">Download TokenDog.dmg</a>
+          <a class="button" href="https://github.com/xinyang20/TokenDog">View source</a>
+        </div>
+        <p class="fine">Requires a Mac with Apple silicon and macOS 14 or later.</p>
+      </div>
+      <div class="shell stage">
+        <figure class="window hero-window">
+          <div class="titlebar" aria-hidden="true"><i></i><i></i><i></i><span>TokenDog</span></div>
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset="../assets/shots/en/dashboard-dark.webp">
+            <img src="../assets/shots/en/dashboard-light.webp" width="1180" height="760" alt="TokenDog Overview: total tokens, API-equivalent value, sessions and median output speed at the top, followed by a year-long usage wall and a daily usage chart colored by tool.">
+          </picture>
+        </figure>
+        <figure class="popover">
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset="../assets/shots/en/menu-dark.webp">
+            <img src="../assets/shots/en/menu-light.webp" width="332" height="666" alt="Menu bar panel: today's tokens and API-equivalent value, the top three tools, and three tracked subscription quotas.">
+          </picture>
+        </figure>
+      </div>
+      <p class="shell note">Screenshots are taken in the app's built-in demo mode. Projects, sessions and amounts are synthetic.</p>
+    </section>
+
+    <section id="tour" class="tour" aria-label="Features">
+      <article class="row shell">
+        <div class="copy">
+          <div class="head">
+            <p class="label">Sessions</p>
+            <h2>Look back by session or project</h2>
+          </div>
+          <div class="text">
+            <p>Sessions are grouped by date or by project and keep the titles your tools gave them. Each row shows the tool, project, tokens and estimated value. Expand one to see its individual requests, with subagents and automatic reviews filed under the parent session.</p>
+            <ul class="facts">
+              <li>Search session titles or project names</li>
+              <li>Sort by recent activity, tokens, value or title</li>
+            </ul>
+          </div>
+        </div>
+        <figure class="window">
+          <div class="titlebar" aria-hidden="true"><i></i><i></i><i></i></div>
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset="../assets/shots/en/sessions-dark.webp">
+            <img loading="lazy" src="../assets/shots/en/sessions-light.webp" width="1180" height="760" alt="Sessions page: sessions grouped under Today and Yesterday, each row showing title, tool, project, time, tokens and estimated value.">
+          </picture>
+        </figure>
+      </article>
+
+      <article class="row shell">
+        <div class="copy">
+          <div class="head">
+            <p class="label">Request analysis</p>
+            <h2>One row per model call</h2>
+          </div>
+          <div class="text">
+            <p>Input, output, reasoning, cache reads and writes, context window use, time to first token and output speed sit in the same row. Select a row to compare it with the raw values recorded by the source.</p>
+            <ul class="facts">
+              <li>Cache hit rate for every request</li>
+              <li>Sources without timing fields stay blank instead of showing zero</li>
+            </ul>
+          </div>
+        </div>
+        <figure class="window">
+          <div class="titlebar" aria-hidden="true"><i></i><i></i><i></i></div>
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset="../assets/shots/en/requests-dark.webp">
+            <img loading="lazy" src="../assets/shots/en/requests-light.webp" width="1180" height="760" alt="Request analysis page: a table of individual requests with time, model, input and output, context use, cache hits, time to first token, output speed and estimated value.">
+          </picture>
+        </figure>
+      </article>
+
+      <article class="row shell">
+        <div class="copy">
+          <div class="head">
+            <p class="label">Models and pricing</p>
+            <h2>Priced at the rates in effect at the time</h2>
+          </div>
+          <div class="text">
+            <p>Estimates use the public API price that applied when each call was made, with cache reads, cache writes and reasoning priced separately. Models without a known price are marked “No applicable price list” and left out of the total, which is why the total carries a “≥”. You can also enter your own prices in Settings.</p>
+            <p class="aside">This is an API-equivalent value for comparing models and tools. It is not your bill. For subscriptions, your provider's invoice is what counts.</p>
+          </div>
+        </div>
+        <figure class="window">
+          <div class="titlebar" aria-hidden="true"><i></i><i></i><i></i></div>
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset="../assets/shots/en/models-dark.webp">
+            <img loading="lazy" src="../assets/shots/en/models-light.webp" width="1180" height="760" alt="Models page: token share by tool, priced coverage, and each model's tokens, estimated value, reference prices and price status.">
+          </picture>
+        </figure>
+      </article>
+
+      <article class="row shell">
+        <div class="copy">
+          <div class="head">
+            <p class="label">Subscription quotas</p>
+            <h2>Quotas and reset times</h2>
+          </div>
+          <div class="text">
+            <p>Once an account is connected, the Quota page shows the usage ratio, balance and next reset returned by the platform, and uses your recent pace to estimate whether you will run out before the reset. Each window lists your local usage over the same period, and past windows stay available.</p>
+            <ul class="facts">
+              <li>Old readings are labelled “Stale reading”</li>
+              <li>Plans without a public endpoint can be entered by hand</li>
+            </ul>
+          </div>
+        </div>
+        <figure class="window">
+          <div class="titlebar" aria-hidden="true"><i></i><i></i><i></i></div>
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset="../assets/shots/en/quota-dark.webp">
+            <img loading="lazy" src="../assets/shots/en/quota-light.webp" width="1180" height="760" alt="Quota page: cards for Cursor, OpenCode Go, GLM and Factory Droid showing usage per window, reset times, run-out estimates and local usage in the same window.">
+          </picture>
+        </figure>
+      </article>
+
+      <div class="pair shell">
+        <article>
+          <p class="label">Menu bar and Dynamic Island</p>
+          <h2>Check without opening the window</h2>
+          <p>The menu bar panel shows tokens and API-equivalent value for today or the last 7 days, your top three tools, and up to three quotas you choose to track. The menu bar icon can carry two numbers next to it. You can also turn on a Dynamic Island at the top of the screen for current activity and output speed.</p>
+        </article>
+        <article>
+          <p class="label">Share cards</p>
+          <h2>Make a usage card</h2>
+          <p>Click Share on the Overview page and pick one of five styles (Broadsheet, Neon, Terminal, Minimal, Receipt) in portrait, square or story size. Costs, project names and other details can be hidden one by one. The image is rendered on your Mac.</p>
+          <div class="cards">
+            <img loading="lazy" src="../assets/shots/en/share-broadsheet.webp" width="1080" height="1350" alt="Usage card in the Broadsheet style">
+            <img loading="lazy" src="../assets/shots/en/share-terminal.webp" width="1080" height="1350" alt="Usage card in the Terminal style">
+            <img loading="lazy" src="../assets/shots/en/share-receipt.webp" width="1080" height="1350" alt="Usage card in the Receipt style">
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section id="sources" class="band" aria-labelledby="sources-title">
+      <div class="shell">
+        <h2 id="sources-title">Supported tools</h2>
+        <p class="intro">Local usage comes from the records each tool already keeps. TokenDog scans them once on first launch and picks up changes after that. Subscription quotas are turned on one at a time under Settings → Internet Quota.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th scope="col">Tool</th><th scope="col">Local usage</th><th scope="col">Subscription quota</th></tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row">Codex</th><td data-label="Local usage">Session logs</td><td data-label="Subscription quota">Read through the local <code>codex app-server</code>; Codex handles sign-in itself</td></tr>
+              <tr><th scope="row">Claude Code</th><td data-label="Local usage">Session transcripts, including Code sessions in Claude Desktop</td><td data-label="Subscription quota">Uses the Claude Code sign-in; off by default</td></tr>
+              <tr><th scope="row">Cursor</th><td data-label="Local usage">tokscale cache or the official CSV export</td><td data-label="Subscription quota">Uses the Cursor desktop sign-in, or enter it by hand</td></tr>
+              <tr><th scope="row">Devin CLI / Desktop</th><td data-label="Local usage">Local metering records</td><td data-label="Subscription quota">Paste your web session details</td></tr>
+              <tr><th scope="row">Factory Droid</th><td data-label="Local usage">Session records</td><td data-label="Subscription quota">Enter an API key</td></tr>
+              <tr><th scope="row">OpenCode</th><td data-label="Local usage">Local database</td><td data-label="Subscription quota">OpenCode Go: enter an API key</td></tr>
+              <tr><th scope="row">ZCode</th><td data-label="Local usage">Local database</td><td data-label="Subscription quota">GLM Coding Plan (BigModel and Z.ai): enter an API key</td></tr>
+              <tr><th scope="row">DeepSeek Harness</th><td data-label="Local usage">Session logs</td><td data-label="Subscription quota">DeepSeek API balance: enter an API key</td></tr>
+              <tr><th scope="row">Antigravity</th><td data-label="Local usage">CLI and IDE session databases</td><td data-label="Subscription quota">Read through the local <code>agy</code>, including Google AI credits</td></tr>
+              <tr><th scope="row">Gemini Apps</th><td data-label="Local usage" class="none">—</td><td data-label="Subscription quota">Paste your web session cookie</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="privacy" class="shell privacy" aria-labelledby="privacy-title">
+      <h2 id="privacy-title">Your data stays on your Mac</h2>
+      <dl>
+        <div><dt>No server</dt><dd>TokenDog has no server of its own and collects no usage statistics. The ledger is a single SQLite file on your Mac.</dd></div>
+        <div><dt>Read-only</dt><dd>Tool records are only read, never written. Conversation text is not stored in the ledger; it is read on demand when you open a session.</dd></div>
+        <div><dt>When it goes online</dt><dd>To query the quota endpoints you turn on; to fetch USD/CNY rates from European Central Bank data, which you can switch off; and, if you enable automatic updates, to fetch model prices from LiteLLM, models.dev and OpenRouter (off by default).</dd></div>
+        <div><dt>Credentials</dt><dd>API keys and sign-in tokens are encrypted in the app's own database, sent only to the matching platform's domain, and never written to logs or exports. TokenDog does not read browser cookies or local storage.</dd></div>
+      </dl>
+    </section>
+
+    <section id="start" class="band" aria-labelledby="start-title">
+      <div class="shell start">
+        <div>
+          <h2 id="start-title">Getting started</h2>
+          <ol class="steps">
+            <li><strong>Install.</strong> Open <code>TokenDog.dmg</code> and drag TokenDog into Applications.</li>
+            <li><strong>Scan.</strong> On first launch, click Start scan. If your records live in a custom folder, choose it under Settings → Data Source and scan again.</li>
+            <li><strong>Connect quotas (optional).</strong> Turn on your platforms under Settings → Internet Quota, then click Refresh now on the Quota page. What the menu bar shows is set under Settings → Menu Bar &amp; Dynamic Island.</li>
+          </ol>
+        </div>
+        <div>
+          <h3>Try it with demo data first</h3>
+          <p>Demo mode uses synthetic data in a separate instance and leaves your ledger alone.</p>
+          <pre><code>open -n /Applications/TokenDog.app --args -TokenDogDemo</code></pre>
+          <details>
+            <summary>Build from source</summary>
+            <p>Requires a version of Xcode that supports Swift 6.</p>
+            <pre><code>git clone https://github.com/xinyang20/TokenDog.git
+cd TokenDog
+xcodebuild -project TokenDog.xcodeproj -scheme TokenDog \
+  -configuration Release -derivedDataPath build/Xcode build
+open build/Xcode/Build/Products/Release/TokenDog.app</code></pre>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq" class="shell faq" aria-labelledby="faq-title">
+      <h2 id="faq-title">FAQ</h2>
+      <details>
+        <summary>Does it cost anything?</summary>
+        <p>No. TokenDog is a personal open-source project. The installer and the source code are both on GitHub.</p>
+      </details>
+      <details>
+        <summary>Does it run on Intel Macs, Windows or Linux?</summary>
+        <p>The installer is built for Apple silicon only and needs macOS 14 or later. There is no Windows or Linux version.</p>
+      </details>
+      <details>
+        <summary>Why doesn't the API-equivalent value match my bill?</summary>
+        <p>Subscriptions usually aren't billed per token. The API-equivalent value is what the same calls would cost at public API prices, so you can compare usage; it is not what you were charged. Calls without a known price are left out, in which case the total shows “≥” along with the share that was priced.</p>
+      </details>
+      <details>
+        <summary>A tool's records are missing.</summary>
+        <p>Check the path under Settings → Data Source and scan again after changing it. Claude Code keeps transcripts for 30 days by default; for older dates only the per-day, per-model totals in <code>stats-cache.json</code> can be recovered, without session or request detail.</p>
+      </details>
+      <details>
+        <summary>Is my conversation text sent anywhere?</summary>
+        <p>No. Conversation text is read from your Mac only when you open a session, is not stored in the ledger, and is never sent over the network.</p>
+      </details>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="shell foot-inner">
+      <a class="brand small" href="./index.html"><img width="24" height="24" src="../assets/tokendog.png" alt="">TokenDog</a>
+      <nav aria-label="Footer">
+        <a href="https://github.com/xinyang20/TokenDog#readme">Documentation (Chinese)</a>
+        <a href="https://github.com/xinyang20/TokenDog/releases">Releases</a>
+        <a href="../assets/AppIcon-LICENSE.txt">Icon license</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
