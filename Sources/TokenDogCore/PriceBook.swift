@@ -18,6 +18,12 @@ public enum SpeedDefault {
     public static var label: String { String(localized: "快速模式按标准价 2 倍推算", bundle: .module) }
 }
 
+/// Antigravity records no cache creation count, so an estimate on a tariff that meters cache writes prices none.
+public enum UnrecordedWrite {
+    static let suffix = "_unrecorded_write"
+    public static var label: String { String(localized: "缓存写入未记录，按 0 估算", bundle: .module) }
+}
+
 /// Estimates that rest on a default tariff tier because the source did not record the tier it used.
 public enum TariffDefault {
     static let baseContextTier = "official_base_context"
@@ -27,7 +33,9 @@ public enum TariffDefault {
         let codes = money.map { LedgerVocabulary.tierCodes[$0.tier] ?? $0.tier }
         let base = codes.contains(baseContextTier)
         let speed = codes.contains { $0.hasSuffix(SpeedDefault.suffix) }
+        let write = codes.contains { $0.hasSuffix(UnrecordedWrite.suffix) }
         return CacheWriteDefault.notes(in: money) + (base ? [baseContextLabel] : []) + (speed ? [SpeedDefault.label] : [])
+            + (write ? [UnrecordedWrite.label] : [])
     }
 
     public static func applies(to tier: String) -> Bool {
@@ -47,7 +55,7 @@ public struct MoneyEstimate: Equatable, Sendable {
             case nil: code = usesBaseContext ? TariffDefault.baseContextTier : cacheWriteDefault?.tierCode ?? "official"
             }
         }
-        return speedDefault ? code + SpeedDefault.suffix : code
+        return code + (speedDefault ? SpeedDefault.suffix : "") + (unrecordedWrite ? UnrecordedWrite.suffix : "")
     }
     public let amount: Decimal
     public let currency: String
@@ -62,6 +70,8 @@ public struct MoneyEstimate: Equatable, Sendable {
     public let usesBaseContext: Bool
     /// The rates are twice the standard tariff because no Fast rate is published for it.
     public var speedDefault = false
+    /// The tariff meters cache writes but the source recorded none, so none are priced.
+    public var unrecordedWrite = false
 }
 
 /// A matching entry replaces only its published fields. Later matches win per field.
@@ -133,7 +143,7 @@ public enum PriceBook {
         return URL.applicationSupportDirectory.appending(path: "TokenDog/price-updates.json")
     }()
     static let updates = PriceUpdates(official: prices, url: historyURL)
-    static let rulesVersion = "2026.11.r5.7"
+    static let rulesVersion = "2026.11.r5.8"
     public static var catalogVersion: String { rulesVersion + "/" + updates.version }
     public static var catalogModels: [String] { updates.models }
     public static func rates(model: String, asOf time: Date = .now, provider: String? = nil, source recordedSource: SourceKind? = nil) -> MoneyEstimate? {
@@ -182,7 +192,11 @@ public enum PriceBook {
     }
 
     static func codedValuation(_ event: UsageEvent, catalog: PriceCatalog, referenceRate: Bool = false) -> (estimate: MoneyEstimate?, reason: String) {
-        guard let raw = event.model, !raw.isEmpty else { return (nil, "missing_model") }
+        guard let raw = event.model, !raw.isEmpty else {
+            // The project owner prices Factory deltas observed before a reply names its model as free.
+            guard event.source == .droid else { return (nil, "missing_model") }
+            return (freeEstimate(currency: "USD", since: freeSince, time: event.timestamp ?? event.observationEnd), "")
+        }
         let exactGeminiID = geminiID(raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
         var model = canonicalModel(raw)
         // Keep the custom route as the ledger identity. For price lookup alone,
@@ -227,10 +241,11 @@ public enum PriceBook {
             speed = SpeedRequest(tier: .fast, inferable: true)
         default: break
         }
-        // Devin appends the reasoning effort to the model it ran. Effort changes how many tokens
-        // a request uses, not what a token costs, so the bare model's tariff applies when the
-        // full name has none of its own. The ledger keeps the full name.
-        func names(_ name: String) -> [String] { [name] + (allowed == "devin" ? [withoutEffort(name)].compactMap { $0 } : []) }
+        // Devin appends the reasoning effort to the model it ran, and Antigravity its routing
+        // variant. These change how many tokens a request uses, not what a token costs, so the
+        // bare model's tariff applies when the full name has none of its own. The ledger keeps the full name.
+        let variants = allowed == "devin" || event.source == .antigravity
+        func names(_ name: String) -> [String] { [name] + (variants ? [withoutEffort(name)].compactMap { $0 } : []) }
         let preferred = event.displayCurrency ?? "USD"
         func search(_ names: [String], speed: SpeedRequest?) -> (estimate: MoneyEstimate?, reason: String, matched: Bool) {
             var firstReason: String?
@@ -283,8 +298,9 @@ public enum PriceBook {
         let inferable: Bool
     }
 
+    /// Strips every trailing reasoning effort or routing variant, as in `-tiered-high`.
     static func withoutEffort(_ model: String) -> String? {
-        guard let effort = model.range(of: #"-(minimal|low|medium|high|xhigh|max)$"#, options: .regularExpression),
+        guard let effort = model.range(of: #"(-(tiered|thinking|minimal|low|medium|high|xhigh|max))+$"#, options: .regularExpression),
               effort.lowerBound > model.startIndex else { return nil }
         return String(model[..<effort.lowerBound])
     }
@@ -311,6 +327,15 @@ public enum PriceBook {
         return newest(eligible.filter(\.isManual)) ?? newest(eligible.filter(isRouted)) ?? newest(eligible)
     }
 
+    private static let freeSource = URL(string: "tokendog://prices/free")!
+    private static let freeSince = Date(timeIntervalSince1970: 1_577_836_800)
+
+    private static func freeEstimate(currency: String, since: Date, time: Date?, source: URL = freeSource) -> MoneyEstimate {
+        MoneyEstimate(amount: 0, currency: currency, sourceURL: source, effectiveFrom: since, inputPerMillion: 0,
+                      outputPerMillion: 0, cacheReadPerMillion: 0, cacheWritePerMillion: 0, isCarriedForward: time.map { since > $0 } ?? true,
+                      cacheWriteDefault: nil, usesBaseContext: false)
+    }
+
     static func estimate(_ event: UsageEvent, using rows: [PriceRow]) -> MoneyEstimate? {
         guard let model = event.model else { return nil }
         return valuation(event, model: canonicalModel(model), provider: event.billingProvider, using: rows).estimate
@@ -326,9 +351,7 @@ public enum PriceBook {
         }
         // A tariff of zero costs nothing whatever the record leaves out.
         if [row.input, row.output, row.read ?? 0, row.write ?? 0].allSatisfy({ $0 == 0 }) {
-            return (MoneyEstimate(amount: 0, currency: row.currency, sourceURL: row.source, effectiveFrom: row.since, inputPerMillion: 0,
-                                  outputPerMillion: 0, cacheReadPerMillion: 0, cacheWritePerMillion: 0, isCarriedForward: time.map { row.since > $0 } ?? true,
-                                  cacheWriteDefault: nil, usesBaseContext: false), "")
+            return (freeEstimate(currency: row.currency, since: row.since, time: time, source: row.source), "")
         }
         if !referenceRate && event.isDroidAggregate && event.total == nil { return (nil, "incomplete_droid") }
         if event.isDroidAggregate, let start = event.observationStart {
@@ -357,7 +380,8 @@ public enum PriceBook {
         let devin = event.source == .devinCLI || event.source == .devinDesktop
         let meteredWrites = row.rule == "claude-cache" || (devin && model.hasPrefix("gpt-6"))
         let contextProvesZeroWrites = devinContext.map { $0 == Decimal(input) + Decimal(read) } ?? false
-        if meteredWrites, event.cacheWrite == nil, event.reportedTotal == nil, !contextProvesZeroWrites, !statsDay {
+        let unrecordedWrite = meteredWrites && event.source == .antigravity && event.cacheWrite == nil
+        if meteredWrites, event.cacheWrite == nil, event.reportedTotal == nil, !contextProvesZeroWrites, !statsDay, !unrecordedWrite {
             return (nil, "missing_cache_write")
         }
         guard write >= 0, read >= 0 else { return (nil, "invalid_cache") }
@@ -444,7 +468,7 @@ public enum PriceBook {
                              inputPerMillion: inputRate * inputFactor, outputPerMillion: outputRate * outputFactor,
                              cacheReadPerMillion: readRate.map { $0 * inputFactor }, cacheWritePerMillion: writeRate.map { $0 * inputFactor },
                              isCarriedForward: time.map { row.since > $0 } ?? true, cacheWriteDefault: write > 0 ? defaultTTL : nil,
-                             usesBaseContext: usesBaseContext, speedDefault: speedDefault), "")
+                             usesBaseContext: usesBaseContext, speedDefault: speedDefault, unrecordedWrite: unrecordedWrite), "")
     }
 }
 

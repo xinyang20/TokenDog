@@ -6069,6 +6069,252 @@
         }
       }
     },
+    "缓存写入未记录，按 0 估算": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cache-Schreibvorgänge nicht erfasst, mit 0 geschätzt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cache writes not recorded, estimated as 0"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キャッシュ書き込みは未記録のため 0 で推定"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "캐시 쓰기 기록 없음, 0으로 추정"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缓存写入未记录，按 0 估算"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快取寫入未記錄，按 0 估算"
+          }
+        }
+      }
+    },
+    "官方价目 · 缓存写入未记录，按 0 估算": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offizielle Preise · Cache-Schreibvorgänge nicht erfasst, mit 0 geschätzt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Official prices · Cache writes not recorded, estimated as 0"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公式料金 · キャッシュ書き込みは未記録のため 0 で推定"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "공식 요금 · 캐시 쓰기 기록 없음, 0으로 추정"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "官方价目 · 缓存写入未记录，按 0 估算"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "官方價目 · 快取寫入未記錄，按 0 估算"
+          }
+        }
+      }
+    },
+    "自定义 · 缓存写入未记录，按 0 估算": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Benutzerdefiniert · Cache-Schreibvorgänge nicht erfasst, mit 0 geschätzt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom · Cache writes not recorded, estimated as 0"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カスタム · キャッシュ書き込みは未記録のため 0 で推定"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사용자 정의 · 캐시 쓰기 기록 없음, 0으로 추정"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义 · 缓存写入未记录，按 0 估算"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定義 · 快取寫入未記錄，按 0 估算"
+          }
+        }
+      }
+    },
+    "公开价目 · LiteLLM · 缓存写入未记录，按 0 估算": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öffentliche Preise · LiteLLM · Cache-Schreibvorgänge nicht erfasst, mit 0 geschätzt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Public prices · LiteLLM · Cache writes not recorded, estimated as 0"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開料金表 · LiteLLM · キャッシュ書き込みは未記録のため 0 で推定"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "공개 요금표 · LiteLLM · 캐시 쓰기 기록 없음, 0으로 추정"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公开价目 · LiteLLM · 缓存写入未记录，按 0 估算"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開價目 · LiteLLM · 快取寫入未記錄，按 0 估算"
+          }
+        }
+      }
+    },
+    "公开价目 · models.dev · 缓存写入未记录，按 0 估算": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öffentliche Preise · models.dev · Cache-Schreibvorgänge nicht erfasst, mit 0 geschätzt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Public prices · models.dev · Cache writes not recorded, estimated as 0"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開料金表 · models.dev · キャッシュ書き込みは未記録のため 0 で推定"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "공개 요금표 · models.dev · 캐시 쓰기 기록 없음, 0으로 추정"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公开价目 · models.dev · 缓存写入未记录，按 0 估算"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開價目 · models.dev · 快取寫入未記錄，按 0 估算"
+          }
+        }
+      }
+    },
+    "公开价目 · OpenRouter · 缓存写入未记录，按 0 估算": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öffentliche Preise · OpenRouter · Cache-Schreibvorgänge nicht erfasst, mit 0 geschätzt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Public prices · OpenRouter · Cache writes not recorded, estimated as 0"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開料金表 · OpenRouter · キャッシュ書き込みは未記録のため 0 で推定"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "공개 요금표 · OpenRouter · 캐시 쓰기 기록 없음, 0으로 추정"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公开价目 · OpenRouter · 缓存写入未记录，按 0 估算"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開價目 · OpenRouter · 快取寫入未記錄，按 0 估算"
+          }
+        }
+      }
+    },
     "额外用量": {
       "extractionState": "manual",
       "localizations": {

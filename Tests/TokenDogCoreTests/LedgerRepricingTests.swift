@@ -119,6 +119,38 @@ import Testing
         }
     }
 
+    @Test func reopeningTheRulesBeforeRoutingVariantsRepricesAntigravityAndOwnerFreeRecords() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appending(path: "old.sqlite")
+        let date = Date(timeIntervalSince1970: 1_795_000_000)
+        do {
+            let old = try UsageLedger(url: url)
+            try old.upsert([
+                UsageEvent(id: "variant", source: .antigravity, sessionID: "a", model: "claude-opus-5-5-low", provider: "google-ai-pro",
+                    timestamp: date, input: 1_000_000, output: 0, cacheRead: 0),
+                UsageEvent(id: "local", source: .dsh, sessionID: "d", model: "qwen/qwen3.8-27b", provider: "local-lm-studio",
+                    timestamp: date, input: 10, output: 2, cacheRead: 0, cacheWrite: 0),
+                UsageEvent(id: "unnamed", source: .droid, sessionID: "f", model: nil, provider: "anthropic",
+                    timestamp: date, input: 10, output: 2, cacheRead: 0, cacheWrite: 0)])
+            try old.db.execute("""
+                UPDATE event_facts SET currency=NULL, amount=NULL, price_exact=NULL, price_ref=NULL,
+                    price_tier='', price_reason='missing_rate', price_status='unpriced', price_version='2026.11.r5.7';
+                """)
+            try LedgerProjection.flush(old.db)
+            try LedgerProjection.save(old.db, "catalog", "2026.11.r5.7/" + PriceBook.updates.version)
+            #expect(try old.totals().pricedEvents == 0)
+        }
+        let ledger = try UsageLedger(url: url)
+        let totals = try ledger.totals()
+        #expect(totals.pricedEvents == 3 && totals.usd == 4)
+        let details = try ledger.details()
+        let variant = try #require(details.first { $0.event.id == "variant" })
+        #expect(variant.event.model == "claude-opus-5-5-low" && variant.estimate?.tierCode == "official_unrecorded_write")
+        #expect(TariffDefault.notes(in: totals.money) == [UnrecordedWrite.label])
+        #expect(details.filter { $0.event.id != "variant" }.allSatisfy { $0.estimate?.tierCode == "free" })
+    }
+
     @Test func changedProviderAndIntervalMatchFullPriceEvaluation() throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

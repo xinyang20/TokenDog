@@ -108,7 +108,7 @@ extension UsageLedger {
                     return name == last || (name.hasPrefix(last + "-") && Int(name.dropFirst(last.count + 1)) != nil)
                 })
             }
-            // Devin model names carry a reasoning effort that price lookup sets aside.
+            // Devin and Antigravity model names carry a reasoning effort or routing variant that price lookup sets aside.
             matching.formUnion(models.filter { PriceBook.withoutEffort($0) == last })
             // A Factory or Devin Fast variant without a tariff of its own uses the standard model's.
             matching.formUnion(models.filter { key in

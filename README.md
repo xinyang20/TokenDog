@@ -55,7 +55,7 @@ printf '%s' "$input" | /path/to/original-statusline
 
 Antigravity 额度卡按所选模型组和周期显示同期本地 token 与 API 等价值。Gemini 组与 Argon 组分别统计，Other 组统计已识别的 Claude 和 GPT 模型。当前窗口可直接使用 agy 报告中的重置时间和周期。关联账户后，已保存的窗口可用于查看历史同期用量。
 
-Gemini 的 API 等价值使用 Google 公布的 Standard 单价，按请求日期匹配。通用模型按文本 token 估算，支持的语音合成和转录型号按各自的输入、输出 token 单价估算。项目指定 `gemini-4-argon-trial` 与 `gemini-4-argon` 共用正式 API 价目，账本保留试用型号原名。可在「设置 → 模型价目」点击来源核对单价。[Google Gemini API 官方定价](https://ai.google.dev/gemini-api/docs/pricing)
+Gemini 的 API 等价值使用 Google 公布的 Standard 单价，按请求日期匹配。通用模型按文本 token 估算，支持的语音合成和转录型号按各自的输入、输出 token 单价估算。项目指定 `gemini-4-argon-trial` 与 `gemini-4-argon` 共用正式 API 价目，账本保留试用型号原名。Antigravity 记录的模型名可能带路由变体或推理强度后缀（如 `-tiered`、`-thinking`、`-low`、`-high`），没有对应价目时去掉末尾后缀，按原厂官方价目估算，账本保留原名。Antigravity 不记录缓存写入，Claude 模型的缓存写入按 0 估算，价格状态注明「缓存写入未记录，按 0 估算」。可在「设置 → 模型价目」点击来源核对单价。[Google Gemini API 官方定价](https://ai.google.dev/gemini-api/docs/pricing)
 
 ## 技术栈
 

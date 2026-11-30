@@ -275,6 +275,7 @@ struct PricingRevisionTests {
     let date = try instant("2026-11-14T12:00:00Z")
     #expect(PriceBook.withoutEffort("claude-fable-5-2-xhigh") == "claude-fable-5-2")
     #expect(PriceBook.withoutEffort("swe-1-6-slow") == nil && PriceBook.withoutEffort("-high") == nil)
+    #expect(PriceBook.withoutEffort("gemini-4-hydrogen-tiered-high") == "gemini-4-hydrogen")
     for effort in ["minimal", "low", "medium", "high", "xhigh", "max"] {
       let quote = try #require(PriceBook.rates(model: "claude-opus-5-5-" + effort, asOf: date, provider: "devin"))
       #expect(quote.inputPerMillion == 4 && quote.outputPerMillion == 20)
@@ -282,6 +283,27 @@ struct PricingRevisionTests {
     // The suffix is Devin's naming. Other routes match the name they recorded.
     #expect(PriceBook.rates(model: "claude-opus-5-5-low", asOf: date, provider: "anthropic") == nil)
     #expect(PriceBook.rates(model: "claude-opus-5-5-low", asOf: date, provider: "cursor") == nil)
+    // Antigravity names routing variants and efforts after the vendor model.
+    for (model, input, output) in [("claude-opus-5-5-low", 4, 20), ("claude-sonnet-5-5-medium", 2, 10), ("gemini-4-hydrogen-tiered-high", 1.5, 7.5)] as [(String, Decimal, Decimal)] {
+      let quote = try #require(PriceBook.rates(model: model, asOf: date, provider: "google-ai-pro", source: .antigravity))
+      #expect(quote.inputPerMillion == input && quote.outputPerMillion == output && quote.tierCode == "official")
+    }
+    // Antigravity records no cache creation, so a Claude tariff prices none and says so.
+    let claude = try #require(PriceBook.estimate(UsageEvent(id: "e", source: .antigravity, sessionID: "s", model: "claude-opus-5-5-low",
+      provider: "google-ai-pro", timestamp: date, input: 1_000_000, output: 100_000, cacheRead: 1_000_000)))
+    #expect(claude.amount == Decimal(string: "6.2") && claude.tierCode == "official_unrecorded_write")
+    let gemini = try #require(PriceBook.estimate(UsageEvent(id: "e", source: .antigravity, sessionID: "s", model: "gemini-4-hydrogen-tiered-high",
+      provider: "google-ai-pro", timestamp: date, input: 1_000_000, output: 0, cacheRead: 0)))
+    #expect(gemini.amount == Decimal(string: "1.5") && gemini.tierCode == "official")
+    #expect(PriceBook.valuation(UsageEvent(id: "e", source: .claude, sessionID: "s", model: "claude-opus-5-5", provider: "anthropic",
+      timestamp: date, input: 1, output: 1, cacheRead: 0)).reason == "缺缓存写入计数")
+    // The project owner prices these models, and Factory records without a model, as free.
+    for (source, model, provider) in [(SourceKind.dsh, "qwen/qwen3.8-27b", "local-lm-studio"), (.dsh, "mimo-v2.6-pro-ultraspeed", "xiaomi"), (.droid, nil, "anthropic")] {
+      let free = try #require(PriceBook.estimate(UsageEvent(id: "e", source: source, sessionID: "s", model: model, provider: provider,
+        timestamp: date, input: 1_000, output: 10)))
+      #expect(free.amount == 0 && free.tierCode == "free" && !free.isCarriedForward)
+    }
+    #expect(PriceBook.valuation(UsageEvent(id: "e", source: .codex, sessionID: "s", model: nil, timestamp: date, input: 1, output: 1)).reason == "缺模型")
     func event(_ model: String) -> UsageEvent {
       UsageEvent(id: "e", source: .devinCLI, sessionID: "s", model: model, provider: "devin",
         timestamp: date, input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0)

@@ -173,9 +173,11 @@ struct StoredPriceTerms: Codable, Hashable {
   // Absent unless set, so terms stored before these fields keep their identity.
   let baseContext: Bool?
   let speedDefault: Bool?
+  let unrecordedWrite: Bool?
   init(_ price: MoneyEstimate) {
     baseContext = price.usesBaseContext ? true : nil
     speedDefault = price.speedDefault ? true : nil
+    unrecordedWrite = price.unrecordedWrite ? true : nil
     cacheWriteDefault = price.cacheWriteDefault
     url = price.sourceURL
     from = price.effectiveFrom

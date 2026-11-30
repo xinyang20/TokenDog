@@ -35,7 +35,12 @@ enum LedgerVocabulary {
         "manual_fast_2x": "自定义 · 快速模式按标准价 2 倍推算",
         "public_litellm_fast_2x": "公开价目 · LiteLLM · 快速模式按标准价 2 倍推算",
         "public_modelsdev_fast_2x": "公开价目 · models.dev · 快速模式按标准价 2 倍推算",
-        "public_openrouter_fast_2x": "公开价目 · OpenRouter · 快速模式按标准价 2 倍推算"
+        "public_openrouter_fast_2x": "公开价目 · OpenRouter · 快速模式按标准价 2 倍推算",
+        "official_unrecorded_write": "官方价目 · 缓存写入未记录，按 0 估算",
+        "manual_unrecorded_write": "自定义 · 缓存写入未记录，按 0 估算",
+        "public_litellm_unrecorded_write": "公开价目 · LiteLLM · 缓存写入未记录，按 0 估算",
+        "public_modelsdev_unrecorded_write": "公开价目 · models.dev · 缓存写入未记录，按 0 估算",
+        "public_openrouter_unrecorded_write": "公开价目 · OpenRouter · 缓存写入未记录，按 0 估算"
     ]
     static let reasonCodes = invert(reasons), channelCodes = invert(channels), tierCodes = invert(tiers)
     static func invert(_ mapping: [String: String]) -> [String: String] {
