@@ -31,8 +31,8 @@ final class CodexQuotaRPC {
       fcntl(input.writer.fileDescriptor, F_SETNOSIGPIPE, 1) == 0
     else { throw CodexRPCFailure.unavailable }
 
-    let args =
-      [executable.path, "-s", "read-only", "-a", "never", "app-server"].map { strdup($0) } + [nil]
+    let arguments = [executable.path, "-s", "read-only", "-a", "never", "app-server"]
+    let args = arguments.map { argument in argument.withCString { strdup($0) } } + [nil]
     let env = environment.map { strdup($0.key + "=" + $0.value) } + [nil]
     defer { for ptr in args + env { free(ptr) } }
     var pid: pid_t = 0
