@@ -48,13 +48,14 @@ jobs:
       max-parallel: 1
       matrix:
         include: ${{ fromJSON(needs.detect.outputs.releases) }}
-    runs-on: macos-26
+    runs-on: xcode-27
     concurrency:
       group: publish-tokendog
       queue: max
     permissions:
       contents: write
     env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       VERSION: ${{ matrix.version }}
       RELEASE_SHA: ${{ matrix.sha }}
     steps:
@@ -67,6 +68,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          xcodebuild -version
+          xcrun swift --version
           xcodebuild -project TokenDog.xcodeproj -scheme TokenDog -configuration Release \
             -destination 'generic/platform=macOS' -derivedDataPath build/Xcode \
             ARCHS=arm64 MARKETING_VERSION="$VERSION" build
