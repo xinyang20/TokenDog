@@ -6,4 +6,4 @@
 
 `src/assets/shots/zh/` 与 `src/assets/shots/en/` 是应用演示模式（`-TokenDogDemo` 使用的合成数据）的界面截图，分浅色和深色两套，以 WebP 格式保存。界面有明显变化时需要重新截图：用临时 XCTest 在演示数据下渲染 `MainWindow` 各页、`StatusPanel` 和分享卡片并导出 PNG，英文版运行 `xcodebuild test` 时加 `-testLanguage en -testRegion en_US`，再用 `cwebp -q 84` 转换，主窗口按 1180×760 点、2 倍像素导出。截图中不得出现真实账本、账户或会话内容。
 
-下载按钮直接访问 [最新版 macOS 安装包](https://github.com/xinyang20/TokenDog/releases/latest/download/TokenDog.dmg)。每次发布时，将适用于 Apple 芯片的磁盘映像以固定名称 `TokenDog.dmg` 上传到 GitHub 上标记为 Latest 的正式 Release。访客可在仓库和发行附件公开后下载；以后更新版本时无需修改官网。
+下载按钮使用固定的[最新版 macOS 安装包地址](https://github.com/xinyang20/TokenDog/releases/latest/download/TokenDog.dmg)。推送到 `main` 的提交中，只要标题完整匹配 `Release V主版本.次版本.修订号`（三个数字字段），GitHub Actions 就从该提交构建 Apple 芯片版应用，把 `TokenDog.dmg` 附加到对应的正式 Release。官网随 Latest 标记指向新版本。

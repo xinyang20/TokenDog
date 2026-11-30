@@ -1,0 +1,124 @@
+name: 发布 TokenDog
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  detect:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-latest
+    outputs:
+      releases: ${{ steps.scan.outputs.releases }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 查找本次推送中的发布提交
+        id: scan
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        run: |
+          set -euo pipefail
+          range="$AFTER"
+          if [[ ! "$BEFORE" =~ ^0+$ ]]; then
+            range="$BEFORE..$AFTER"
+          fi
+          git rev-list --reverse --topo-order "$range" > "$RUNNER_TEMP/commits"
+          pattern='^Release V([0-9]+\.[0-9]+\.[0-9]+)$'
+          while read -r sha; do
+            title=$(git show -s --format=%B "$sha" | sed -n '1p')
+            if [[ "$title" =~ $pattern ]]; then
+              jq -n --arg sha "$sha" --arg version "${BASH_REMATCH[1]}" '{sha: $sha, version: $version}'
+            fi
+          done < "$RUNNER_TEMP/commits" > "$RUNNER_TEMP/releases"
+          echo "releases=$(jq -cs . "$RUNNER_TEMP/releases")" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: detect
+    if: needs.detect.outputs.releases != '[]'
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include: ${{ fromJSON(needs.detect.outputs.releases) }}
+    runs-on: macos-26
+    concurrency:
+      group: publish-tokendog
+      queue: max
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ matrix.version }}
+      RELEASE_SHA: ${{ matrix.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ matrix.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 构建并验证 Apple 芯片版磁盘映像
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -project TokenDog.xcodeproj -scheme TokenDog -configuration Release \
+            -destination 'generic/platform=macOS' -derivedDataPath build/Xcode \
+            ARCHS=arm64 MARKETING_VERSION="$VERSION" build
+          app=build/Xcode/Build/Products/Release/TokenDog.app
+          codesign --verify --deep --strict "$app"
+          test "$(lipo -archs "$app/Contents/MacOS/TokenDog")" = arm64
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$VERSION"
+          stage="$RUNNER_TEMP/dmg"
+          mkdir "$stage"
+          ditto "$app" "$stage/TokenDog.app"
+          cp LICENSE "$stage/LICENSE"
+          ln -s /Applications "$stage/Applications"
+          hdiutil create -volname TokenDog -fs HFS+ -format UDZO -srcfolder "$stage" "$RUNNER_TEMP/TokenDog.dmg"
+          hdiutil verify "$RUNNER_TEMP/TokenDog.dmg"
+
+      - name: 使用发布提交的消息和安装包发布
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            test "$(git rev-parse "refs/tags/$tag^{commit}")" = "$RELEASE_SHA" || {
+              echo "::error::标签 $tag 已指向其他提交"
+              exit 1
+            }
+          fi
+          notes="$RUNNER_TEMP/release-message"
+          git show -s --format=format:%B "$RELEASE_SHA" > "$notes"
+          title=$(sed -n '1p' "$notes")
+          dmg="$RUNNER_TEMP/TokenDog.dmg"
+          # 较旧版本重试时，官网仍应下载当前最新版。
+          latest=true
+          if current=$(gh api 'repos/{owner}/{repo}/releases/latest' --jq .tag_name 2>"$RUNNER_TEMP/latest-error"); then
+            if [[ "$current" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+              latest=$(ruby -e 'puts Gem::Version.new(ARGV[0]) >= Gem::Version.new(ARGV[1])' "$VERSION" "${BASH_REMATCH[1]}")
+            fi
+          elif ! grep -q 'HTTP 404' "$RUNNER_TEMP/latest-error"; then
+            cat "$RUNNER_TEMP/latest-error" >&2
+            exit 1
+          fi
+          if release=$(gh release view "$tag" --json isDraft,targetCommitish,assets); then
+            if [[ "$(jq -r .isDraft <<< "$release")" == true ]]; then
+              test "$(jq -r .targetCommitish <<< "$release")" = "$RELEASE_SHA"
+              gh release upload "$tag" "$dmg" --clobber
+              gh release edit "$tag" --title "$title" --notes-file "$notes" --draft=false --latest="$latest"
+            else
+              git rev-parse --verify "refs/tags/$tag^{commit}" > /dev/null
+              jq -e 'any(.assets[]; .name == "TokenDog.dmg" and .state == "uploaded" and .size > 0)' <<< "$release" > /dev/null
+              echo "$tag 已发布且包含 TokenDog.dmg"
+            fi
+          else
+            gh release create "$tag" "$dmg" --target "$RELEASE_SHA" --title "$title" --notes-file "$notes" --latest="$latest"
+          fi
