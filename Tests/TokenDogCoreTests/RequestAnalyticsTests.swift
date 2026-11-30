@@ -80,6 +80,7 @@ import Testing
         let event = try #require(first.first?.event)
         #expect(event.cacheHitRatio == 0.3 && event.outputRate == 5 && event.generationRate == 6)
         #expect(try db.details(source: .dsh, sessionID: "chat", filter: filter).count == 1)
+        #expect(try db.detailCount(filter: filter) == 54 && db.detailCount(source: .codex, sessionID: "chat", filter: filter) == 53)
         #expect(try db.requestStatistics(.init(model: "absent")).records == 0)
         let unknown = UsageEvent(id: "missing", source: .dsh, sessionID: "chat", input: 1)
         #expect(unknown.cacheHitRatio == nil && unknown.promptTokens == nil)

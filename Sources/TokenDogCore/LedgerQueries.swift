@@ -376,7 +376,7 @@ extension UsageLedger {
     try read { try readSessions(filter, search: search, sort: sort, limit: limit, offset: offset, groupByDay: groupByDay) }
   }
   public func sessionFamilies(_ filter: LedgerFilter, search: String, sort: LedgerSessionSort,
-                              limit: Int, offset: Int, groupByDay: Bool = false) throws -> [SessionFamily] {
+                              limit: Int, offset: Int, groupByDay: Bool = false) throws -> SessionFamilyPage {
     try read {
       let all = try readSessions(filter, search: "", sort: sort, limit: nil, offset: 0, groupByDay: groupByDay)
       // A parent may have no metered requests in the selected period. Keep its
@@ -518,6 +518,17 @@ extension UsageLedger {
       _ = try query.next()
       return RequestStatistics(records: query.integer(0) ?? 0, contextSamples: query.integer(1) ?? 0,
                                averageContext: query.real(2), windowSamples: query.integer(3) ?? 0, peakWindowRatio: query.real(4))
+    }
+  }
+
+  public func detailCount(source: SourceKind? = nil, sessionID: String? = nil, filter: LedgerFilter = .init()) throws -> Int {
+    try read {
+      var selection = Selection(filter, timeColumn: "event_time")
+      if let source { selection.predicate("source=?", .text(source.rawValue)) }
+      if let sessionID { selection.predicate("session_id=?", .text(sessionID)) }
+      let q = try readDB.statement("SELECT count(*) FROM event_facts" + selection.sql, selection.parameters)
+      _ = try q.next()
+      return q.integer(0) ?? 0
     }
   }
 

@@ -75,7 +75,7 @@ extension TokenDogService {
     }
   }
   public nonisolated func sessionFamilies(_ filter: LedgerFilter, search: String, sort: LedgerSessionSort,
-                                           limit: Int, offset: Int, groupByDay: Bool = false) async throws -> [SessionFamily] {
+                                           limit: Int, offset: Int, groupByDay: Bool = false) async throws -> SessionFamilyPage {
     try await queryWorker.perform {
       try $0.sessionFamilies(filter, search: search, sort: sort, limit: limit, offset: offset, groupByDay: groupByDay)
     }
@@ -88,6 +88,9 @@ extension TokenDogService {
   { try await queryWorker.perform { try $0.sessionProjects(source: source, id: id, filter: filter) } }
   public nonisolated func requestStatistics(_ filter: LedgerFilter) async throws -> RequestStatistics {
     try await queryWorker.perform { try $0.requestStatistics(filter) }
+  }
+  public nonisolated func detailCount(source: SourceKind? = nil, sessionID: String? = nil, filter: LedgerFilter = .init()) async throws -> Int {
+    try await queryWorker.perform { try $0.detailCount(source: source, sessionID: sessionID, filter: filter) }
   }
   public nonisolated func details(
     source: SourceKind? = nil, sessionID: String? = nil, filter: LedgerFilter = .init(), limit: Int = 100,

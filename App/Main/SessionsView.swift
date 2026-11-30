@@ -94,6 +94,7 @@ struct SessionsView: View {
     @State private var sort = SessionOrdering.recent
     @State private var page = 0
     @State private var hasMore = false
+    @State private var total: Int?
     @State private var rows: [SessionFamily] = []
     @State private var projects: [LedgerGroup] = []
     @State private var localSummary: (LedgerTotals, Int, Int)?
@@ -216,7 +217,7 @@ struct SessionsView: View {
                     }
                 }
             }
-            PagingControls(page: $page, hasMore: hasMore, count: rows.count)
+            PagingControls(page: $page, hasMore: hasMore, count: rows.count, total: total, pageSize: pageSize)
         }
     }
     private func openSession(_ session: LedgerSession) {
@@ -259,10 +260,13 @@ struct SessionsView: View {
                 localSummary = (data.totals, data.sessionCount, data.projectCount)
             }
             if request.grouping == .time {
-                let all = try await service.sessionFamilies(request.filter, search: request.search, sort: request.sort.sql,
+                let result = try await service.sessionFamilies(request.filter, search: request.search, sort: request.sort.sql,
                                                      limit: pageSize + 1, offset: request.page * pageSize, groupByDay: true)
                 guard !Task.isCancelled else { return }
-                if all.isEmpty, page > 0 { page -= 1; return }
+                let all = result.families
+                total = result.total
+                let last = PagingControls.lastPage(total: result.total, pageSize: pageSize)
+                if all.isEmpty, page > last { page = last; return }
                 hasMore = all.count > pageSize
                 rows = Array(all.prefix(pageSize))
                 phase = rows.isEmpty ? .empty : .ready
@@ -344,7 +348,9 @@ private struct ProjectSessionRows: View {
     @State private var rows: [SessionFamily] = []
     @State private var page = 0
     @State private var more = false
+    @State private var total: Int?
     @State private var phase = QueryPhase.loading
+    private let pageSize = 100
     private struct Key: Equatable {
         let filter: LedgerFilter
         let search: String
@@ -360,18 +366,21 @@ private struct ProjectSessionRows: View {
             }
             if phase == .failed { Button("重试") { Task { await load() } } }
             if phase == .loading { ProgressView().controlSize(.small) }
-            if more || page > 0 { PagingControls(page: $page, hasMore: more, count: rows.count) }
+            if more || page > 0 { PagingControls(page: $page, hasMore: more, count: rows.count, total: total, pageSize: pageSize) }
         }.onChange(of: key) { page = 0 }
         .task(id: PageKey(key: key, page: page)) { await load() }
     }
     private func load() async {
         guard let service = store.queryService else { return }
         do {
-            let items = try await service.sessionFamilies(filter, search: search, sort: sort, limit: 101, offset: page * 100)
+            let result = try await service.sessionFamilies(filter, search: search, sort: sort, limit: pageSize + 1, offset: page * pageSize)
             guard !Task.isCancelled else { return }
-            if items.isEmpty && page > 0 { page -= 1; return }
-            rows = Array(items.prefix(100))
-            more = items.count > 100
+            let items = result.families
+            total = result.total
+            let last = PagingControls.lastPage(total: result.total, pageSize: pageSize)
+            if items.isEmpty && page > last { page = last; return }
+            rows = Array(items.prefix(pageSize))
+            more = items.count > pageSize
             phase = .ready
         } catch { if !Task.isCancelled { phase = .failed } }
     }
@@ -380,13 +389,60 @@ private struct ProjectSessionRows: View {
 struct PagingControls: View {
     @Binding var page: Int
     let hasMore: Bool, count: Int
+    var total: Int?
+    var pageSize = 1
+    @State private var target = ""
+    private var pages: Int? { total.map { Self.lastPage(total: $0, pageSize: pageSize) + 1 } }
+
+    static func lastPage(total: Int, pageSize: Int) -> Int { max(0, (total - 1) / max(1, pageSize)) }
+
     var body: some View {
-        HStack {
-            Text("第 \(page+1) 页 · 本页 \(count) 项").font(Theme.small).foregroundStyle(Theme.muted)
+        HStack(spacing: 6) {
+            Group {
+                if let total, let pages { Text("第 \(page + 1) / \(pages) 页 · 共 \(total) 项") }
+                else { Text("第 \(page+1) 页 · 本页 \(count) 项") }
+            }.font(Theme.small).foregroundStyle(Theme.muted)
             Spacer()
-            Button("上一页") { page -= 1 }.disabled(page == 0)
-            Button(String(localized: "下一页")) { page += 1 }.disabled(!hasMore)
+            Button { go(0) } label: { Image(systemName: "chevron.left.to.line") }
+                .help("首页").accessibilityLabel("首页").disabled(page == 0)
+            Button("上一页") { go(page - 1) }.disabled(page == 0)
+            if let pages {
+                ForEach(Self.slots(page: page, pages: pages), id: \.self) { slot in
+                    if slot < 0 {
+                        Text(verbatim: "…").font(Theme.small).foregroundStyle(Theme.muted)
+                    } else if slot == page {
+                        Button { } label: { Text(verbatim: String(slot + 1)).monospacedDigit() }
+                            .buttonStyle(.borderedProminent).tint(Theme.accent).allowsHitTesting(false)
+                            .accessibilityLabel(String(localized: "第 \(slot + 1) 页"))
+                    } else {
+                        Button { go(slot) } label: { Text(verbatim: String(slot + 1)).monospacedDigit() }
+                            .accessibilityLabel(String(localized: "第 \(slot + 1) 页"))
+                    }
+                }
+            }
+            Button(String(localized: "下一页")) { go(page + 1) }.disabled(!hasMore && (pages ?? 0) <= page + 1)
+            if let pages {
+                Button { go(pages - 1) } label: { Image(systemName: "chevron.right.to.line") }
+                    .help("末页").accessibilityLabel("末页").disabled(page >= pages - 1)
+                if pages > 1 {
+                    TextField("页码", text: $target).textFieldStyle(.roundedBorder).frame(width: 52)
+                        .multilineTextAlignment(.center).onSubmit { jump(pages) }
+                    Button("跳转") { jump(pages) }.disabled(Int(target.trimmingCharacters(in: .whitespaces)) == nil)
+                }
+            }
         }.controlSize(.small)
+    }
+
+    private func go(_ value: Int) { page = max(0, pages.map { min(value, $0 - 1) } ?? value) }
+    private func jump(_ pages: Int) {
+        guard let number = Int(target.trimmingCharacters(in: .whitespaces)) else { return }
+        go(min(max(number, 1), pages) - 1)
+        target = ""
+    }
+    static func slots(page: Int, pages: Int) -> [Int] {
+        guard pages > 7 else { return Array(0..<pages) }
+        let low = max(1, min(page - 2, pages - 6)), high = min(pages - 2, max(page + 2, 5))
+        return [0] + (low > 1 ? [-1] : []) + Array(low...high) + (high < pages - 2 ? [-2] : []) + [pages - 1]
     }
 }
 
@@ -402,6 +458,7 @@ private struct SessionDetail: View {
     @State private var rows: [MeasurementRow] = []
     @State private var page = 0
     @State private var hasMore = false
+    @State private var total: Int?
     @State private var wantsMessages = true
     @State private var phase = QueryPhase.loading
     private struct Key: Equatable {
@@ -483,7 +540,7 @@ private struct SessionDetail: View {
                         .id(sourceURL)
                 } else {
                 RequestTable(rows: rows, selected: $inspected)
-                PagingControls(page: $page, hasMore: hasMore, count: rows.count)
+                PagingControls(page: $page, hasMore: hasMore, count: rows.count, total: total, pageSize: 100)
                 }
             }
         }
@@ -509,7 +566,11 @@ private struct SessionDetail: View {
             else { timing = try await service.sessionPerformance(source: selected.source, id: selected.id) }
             let items = try await service.details(
                 source: selected.source, sessionID: selected.id, filter: f, limit: 101, offset: page * 100)
+            let count = try await service.detailCount(source: selected.source, sessionID: selected.id, filter: f)
             guard !Task.isCancelled else { return }
+            let last = PagingControls.lastPage(total: count, pageSize: 100)
+            if items.isEmpty && page > last { page = last; return }
+            total = count
             session = s
             droidReading = reading
             performance = timing

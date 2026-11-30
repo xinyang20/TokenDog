@@ -152,7 +152,7 @@ struct RequestAnalyticsView: View {
                 RequestTable(rows: rows, selected: $store.requestSelection, openSession: { row in
                     store.openSessions(from: .requests, session: .init(source: row.event.source, id: row.event.sessionID))
                 })
-                PagingControls(page: $store.requestPage, hasMore: more, count: rows.count)
+                PagingControls(page: $store.requestPage, hasMore: more, count: rows.count, total: stats?.records, pageSize: pageSize)
             } else {
                 QueryNotice(phase: store.queryService == nil ? store.query.phase : phase, noun: String(localized: "计量记录"), retry: {
                     Task { await store.retryReport(); retry += 1 }

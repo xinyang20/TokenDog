@@ -8,6 +8,7 @@ public struct TranscriptMessage: Sendable, Equatable {
 public struct TranscriptPage: Sendable {
     public let messages: [TranscriptMessage]
     public let hasMore: Bool
+    public var total: Int? = nil
 }
 
 /// On-demand reader for the explicitly selected local source. Conversation text never enters the usage ledger.
@@ -16,6 +17,7 @@ public enum SessionTranscript {
     private enum Stop: Error { case differentSession, full }
     private struct Page {
         let offset: Int
+        var countsTotal = false
         var seen = 0
         var messages: [TranscriptMessage] = []
         var more = false
@@ -24,13 +26,17 @@ public enum SessionTranscript {
                   !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             defer { seen += 1 }
             guard seen >= offset else { return }
-            guard messages.count < pageSize else { more = true; throw Stop.full }
+            guard messages.count < pageSize else {
+                more = true
+                if countsTotal { return }
+                throw Stop.full
+            }
             let prefix = text.prefix(16_384)
             messages.append(.init(role: role, text: prefix.endIndex == text.endIndex ? text : String(prefix) + "…（本条已截短）"))
         }
     }
 
-    public static func read(source: LocalSource, sessionID: String, offset: Int = 0, hidesCodexAutoReview: Bool = false) async throws -> TranscriptPage {
+    public static func read(source: LocalSource, sessionID: String, offset: Int = 0, hidesCodexAutoReview: Bool = false, countsTotal: Bool = false) async throws -> TranscriptPage {
         guard !sessionID.isEmpty, offset >= 0, source.kind != .cursor else { throw ImportError.incompatibleFormat }
         let files = try SourceLocator.files(for: source).sorted {
             let left = $0.path.contains(sessionID), right = $1.path.contains(sessionID)
@@ -38,7 +44,7 @@ public enum SessionTranscript {
         }
         for file in files {
             try Task.checkCancellation()
-            var page = Page(offset: offset)
+            var page = Page(offset: offset, countsTotal: countsTotal)
             do {
                 switch source.kind {
                 case .droid:
@@ -65,15 +71,15 @@ public enum SessionTranscript {
                 }
             } catch Stop.differentSession { continue }
             catch Stop.full {}
-            if page.seen > 0 { return TranscriptPage(messages: page.messages, hasMore: page.more) }
+            if page.seen > 0 { return TranscriptPage(messages: page.messages, hasMore: page.more, total: countsTotal ? page.seen : nil) }
         }
         if source.kind == .openCode {
-            var page = Page(offset: offset)
+            var page = Page(offset: offset, countsTotal: countsTotal)
             do { try legacyOpenCode(files: files, root: source.url, session: sessionID, page: &page) }
             catch Stop.full {}
-            return TranscriptPage(messages: page.messages, hasMore: page.more)
+            return TranscriptPage(messages: page.messages, hasMore: page.more, total: countsTotal ? page.seen : nil)
         }
-        return TranscriptPage(messages: [], hasMore: false)
+        return TranscriptPage(messages: [], hasMore: false, total: countsTotal ? 0 : nil)
     }
 
     private static func legacyOpenCode(files: [URL], root: URL, session: String, page: inout Page) throws {

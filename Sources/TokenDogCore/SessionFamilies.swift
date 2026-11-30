@@ -5,6 +5,11 @@ public struct SessionFamily: Sendable {
     public var children: [LedgerSession]
 }
 
+public struct SessionFamilyPage: Sendable {
+    public let families: [SessionFamily]
+    public let total: Int
+}
+
 extension SessionFamily {
     private struct Key: Hashable {
         let source: SourceKind
@@ -18,7 +23,7 @@ extension SessionFamily {
 
     /// Paginate only after folding the whole filtered scope. Orphans remain visible.
     /// Multiple generations share a single disclosure level under the visible root.
-    static func page(_ sorted: [LedgerSession], search: String, limit: Int, offset: Int) throws -> [SessionFamily] {
+    static func page(_ sorted: [LedgerSession], search: String, limit: Int, offset: Int) throws -> SessionFamilyPage {
         let byID = Dictionary(uniqueKeysWithValues: sorted.map { (Key($0), $0) })
         var roots = [Key: Key]()
         func root(for key: Key) -> Key {
@@ -48,7 +53,7 @@ extension SessionFamily {
         func matches(_ row: LedgerSession) -> Bool {
             [row.metadata.title, row.metadata.projectName, row.metadata.directory].contains { $0?.localizedCaseInsensitiveContains(search) == true }
         }
-        var result = [SessionFamily](), skipped = 0
+        var result = [SessionFamily](), total = 0
         for row in sorted {
             let id = Key(row)
             guard roots[id] == id else { continue }
@@ -57,10 +62,9 @@ extension SessionFamily {
                 children = children.filter(matches)
                 if children.isEmpty { continue }
             }
-            if skipped < offset { skipped += 1; continue }
-            if result.count >= limit { break }
-            result.append(SessionFamily(main: row, children: children))
+            defer { total += 1 }
+            if total >= offset && result.count < limit { result.append(SessionFamily(main: row, children: children)) }
         }
-        return result
+        return SessionFamilyPage(families: result, total: total)
     }
 }

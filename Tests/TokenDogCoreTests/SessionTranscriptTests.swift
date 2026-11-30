@@ -25,6 +25,8 @@ import Testing
         #expect(first.messages.map(\.text) == (0..<30).map { "chosen" + String($0) })
         #expect(first.hasMore && !last.hasMore)
         #expect(last.messages.map(\.text) == ["chosen30", "chosen31", "answer"])
+        let counted = try await SessionTranscript.read(source: source, sessionID: "chosen", countsTotal: true)
+        #expect(counted.messages.map(\.text) == first.messages.map(\.text) && counted.hasMore && counted.total == 33 && first.total == nil)
         let missing = try await SessionTranscript.read(source: source, sessionID: "absent")
         #expect(missing.messages.isEmpty)
     }

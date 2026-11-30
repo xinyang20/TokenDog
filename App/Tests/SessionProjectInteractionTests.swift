@@ -40,6 +40,46 @@ import XCTest
         }
     }
 
+    func testPagingShowsTotalsAndPageWindow() async throws {
+        XCTAssertEqual(PagingControls.slots(page: 0, pages: 5), [0, 1, 2, 3, 4])
+        XCTAssertEqual(PagingControls.slots(page: 0, pages: 20), [0, 1, 2, 3, 4, 5, -2, 19])
+        XCTAssertEqual(PagingControls.slots(page: 10, pages: 20), [0, -1, 8, 9, 10, 11, 12, -2, 19])
+        XCTAssertEqual(PagingControls.slots(page: 19, pages: 20), [0, -1, 14, 15, 16, 17, 18, 19])
+        XCTAssertEqual([0, 1, 100, 101, 205].map { PagingControls.lastPage(total: $0, pageSize: 100) }, [0, 0, 0, 1, 2])
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let url = folder.appending(path: "ledger.sqlite")
+        let service = try TokenDogService(databaseURL: url)
+        removeFixture(folder, after: service)
+        let ledger = try UsageLedger(url: url)
+        let now = Date.now.addingTimeInterval(-600)
+        try ledger.upsert((0..<205).map {
+            UsageEvent(id: "e\($0)", source: .dsh, sessionID: "s\($0)", model: "deepseek-flash", timestamp: now.addingTimeInterval(Double($0)), reportedTotal: 10)
+        })
+        let store = DesktopStore()
+        try await store.useDemonstrationService(service)
+        let previousGrouping = store.sessionGrouping
+        defer { store.sessionGrouping = previousGrouping }
+        store.sessionGrouping = .time
+        let host = NSHostingView(rootView: SessionsView(store: store))
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 1000, height: 700),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+        func waitFor(_ parts: String...) async throws {
+            for _ in 0..<40 {
+                let text = try visibleLabels(in: host).map { $0.0.filter { !$0.isWhitespace } }
+                if text.contains(where: { line in parts.allSatisfy(line.contains) }) { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            XCTFail("缺少 \(parts)，当前显示 \(try visibleLabels(in: host).map(\.0))")
+        }
+        try await waitFor("第1/3页", "共205项")
+        let next = try XCTUnwrap(try visibleLabels(in: host).first { $0.0 == "下一页" }?.1)
+        try click(next, in: window)
+        try await waitFor("第2/3页", "共205项")
+    }
+
     func testProjectSectionsAndRequestTableNavigation() async throws {
         let previousAliases = DemoMode.defaults.object(forKey: "projectAliases")
         defer { DemoMode.defaults.set(previousAliases, forKey: "projectAliases") }

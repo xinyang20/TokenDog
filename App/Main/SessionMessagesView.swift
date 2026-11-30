@@ -7,6 +7,7 @@ struct SessionMessagesView: View {
     var hidesCodexAutoReview = false
     @State private var page = 0
     @State private var result: TranscriptPage?
+    @State private var total: Int?
     @State private var failed = false
     @State private var retry = 0
 
@@ -28,7 +29,7 @@ struct SessionMessagesView: View {
                     }.padding(14)
                 }.background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius))
                     .id(page)
-                PagingControls(page: $page, hasMore: result.hasMore, count: result.messages.count)
+                PagingControls(page: $page, hasMore: result.hasMore, count: result.messages.count, total: total, pageSize: SessionTranscript.pageSize)
             } else if failed {
                 ContentUnavailableView {
                     Label("会话消息暂时无法读取", systemImage: "bubble.left")
@@ -41,8 +42,8 @@ struct SessionMessagesView: View {
         }.task(id: [page, retry]) {
             result = nil; failed = false
             do {
-                let batch = try await SessionTranscript.read(source: source, sessionID: sessionID, offset: page * SessionTranscript.pageSize, hidesCodexAutoReview: hidesCodexAutoReview)
-                if !Task.isCancelled { result = batch }
+                let batch = try await SessionTranscript.read(source: source, sessionID: sessionID, offset: page * SessionTranscript.pageSize, hidesCodexAutoReview: hidesCodexAutoReview, countsTotal: total == nil)
+                if !Task.isCancelled { result = batch; total = batch.total ?? total }
             } catch {
                 if !Task.isCancelled { failed = true }
             }

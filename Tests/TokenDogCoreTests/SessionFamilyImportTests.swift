@@ -109,7 +109,7 @@ struct SessionFamilyImportTests {
         try ledger.upsert([UsageEvent(id: "desktop", source: .devinDesktop, sessionID: "main", reportedTotal: 10)])
         try ledger.upsert(rows, fileKey: "devinCLI:fixture", stamp: "2", sessions: meta)
         #expect(try ledger.totals().tokens == 10)
-        let families = try ledger.sessionFamilies(.init(), search: "worker", sort: .recent, limit: 1, offset: 0)
+        let families = try ledger.sessionFamilies(.init(), search: "worker", sort: .recent, limit: 1, offset: 0).families
         #expect(families.first?.main.metadata.id == "main" && families.first?.children.first?.metadata.id == child.id)
         #expect(try ledger.session(source: .devinCLI, id: "main")?.totals.events == 0)
     }
@@ -121,8 +121,8 @@ struct SessionFamilyImportTests {
         let rows = [row("cycle-a", parent: "cycle-b"), row("cycle-b", parent: "cycle-a"),
                     row("orphan", parent: "absent"), row("unknown-parent", parent: nil)]
         let page = try SessionFamily.page(rows, search: "", limit: 10, offset: 0)
-        #expect(page.map(\.main.metadata.id) == rows.map(\.metadata.id))
-        #expect(page.allSatisfy { $0.main.metadata.isSubagent && $0.children.isEmpty })
+        #expect(page.families.map(\.main.metadata.id) == rows.map(\.metadata.id) && page.total == rows.count)
+        #expect(page.families.allSatisfy { $0.main.metadata.isSubagent && $0.children.isEmpty })
     }
 
     @Test func sameRootAcrossSourcesAndSubagentPagination() throws {
@@ -139,9 +139,10 @@ struct SessionFamilyImportTests {
         try ledger.upsert(inputs.map { UsageEvent(id: $0.id, source: $0.source, sessionID: $0.id, project: $0.project, reportedTotal: 10) })
         let groups = try ledger.groups(.project)
         #expect(groups.count == 2 && groups.first { $0.key == path }?.totals.tokens == 40)
-        let family = try #require(try ledger.sessionFamilies(.init(source: .codex), search: "", sort: .title, limit: 1, offset: 0).first)
+        let family = try #require(try ledger.sessionFamilies(.init(source: .codex), search: "", sort: .title, limit: 1, offset: 0).families.first)
         #expect(family.main.metadata.id == "main" && Set(family.children.map(\.metadata.id)) == ["child", "nested"])
-        #expect(try ledger.sessionFamilies(.init(source: .codex), search: "", sort: .title, limit: 1, offset: 1).isEmpty)
-        #expect(try ledger.sessionFamilies(.init(), search: "needle", sort: .recent, limit: 1, offset: 0).first?.children.map(\.metadata.id) == ["nested"])
+        let rest = try ledger.sessionFamilies(.init(source: .codex), search: "", sort: .title, limit: 1, offset: 1)
+        #expect(rest.families.isEmpty && rest.total == 1)
+        #expect(try ledger.sessionFamilies(.init(), search: "needle", sort: .recent, limit: 1, offset: 0).families.first?.children.map(\.metadata.id) == ["nested"])
     }
 }
