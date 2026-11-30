@@ -17,7 +17,9 @@ xcuserdata/
 DerivedData/
 /build/
 /dist/
+/website/dist/
 *.xcarchive
+*.xcresult/
 *.dmg
 *.dSYM/
 

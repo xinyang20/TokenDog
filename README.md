@@ -60,3 +60,9 @@ Gemini 的 API 等价值使用 Google 公布的 Standard 单价，按请求日�
 ## 技术栈
 
 界面使用 Swift 6、SwiftUI、AppKit 和 Swift Charts。核心库 `TokenDogCore` 由 Swift Package Manager 管理，负责读取工具记录、汇总用量和计算估值。账本使用系统 SQLite，压缩日志由随包编译的 Zstandard 解码器读取。
+
+## 许可证
+
+TokenDog 采用 GNU 通用公共许可证第 3 版（`GPL-3.0-only`）。你可以使用、修改和分发 TokenDog。分发修改版时，须按 GPLv3 授权整个修改版。分发应用程序时，须按许可证规定向接收者提供对应的源代码。[许可证全文](LICENSE)
+
+应用图标和菜单栏标记采用 MIT 许可证，随包提供的 Zstandard 解码器采用 BSD 三条款许可证。[图标许可](App/Main/AppIcon-LICENSE.txt) · [Zstandard 许可](Sources/CZstd/LICENSE)
