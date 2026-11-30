@@ -77,7 +77,9 @@ import Foundation
         debounce?.cancel()
         debounce = Task { [weak self] in
             // Keep ordinary changes debounced; continuous writes still reach the UI.
-            do { try await Task.sleep(until: min(start.advanced(by: .seconds(6)), .now.advanced(by: .seconds(3))), clock: .continuous) } catch { return }
+            let burstDeadline = start.advanced(by: .seconds(6))
+            let quietDeadline = ContinuousClock.now.advanced(by: .seconds(3))
+            do { try await Task.sleep(until: min(burstDeadline, quietDeadline), clock: .continuous) } catch { return }
             guard let self else { return }
             let paths = pending, rescan = fullScan
             pending.removeAll(); fullScan = false; burstStart = nil
