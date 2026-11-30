@@ -10,6 +10,8 @@ struct QuotaTests {
         #expect(s.metrics.map(\.value) == [0, 40])
         #expect(s.metrics[0].reset != nil)
         #expect(throws: QuotaFailure.self) { try QuotaDecoder.decode(Data(#"{"rollingUsage":10}"#.utf8), for: .go) }
+        #expect(QuotaDecoder.reset("1970-01-01T00:00:00Z") == nil && QuotaDecoder.reset("0") == nil)
+        #expect(QuotaDecoder.reset("2026-12-01T00:00:00Z") != nil)
         #expect(throws: QuotaFailure.self) { try QuotaDecoder.decode(Data(#"{"usage":{"weekly":{"percent":null}}}"#.utf8), for: .go) }
     }
 

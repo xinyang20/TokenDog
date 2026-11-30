@@ -12,7 +12,7 @@ enum WindowTimeFilter: String {
         return .undated
     }
     static func classify(_ record: SubscriptionWindowRecord, now: Date) -> Self {
-        if record.isSupersededForecast || record.isOutsideWindow { return .undated }
+        if record.isSupersededForecast || record.isOutsideWindow || record.isUnstarted && record.end.map({ $0 <= now }) != false { return .undated }
         return classify(start: record.start, end: record.end, now: now)
     }
 }

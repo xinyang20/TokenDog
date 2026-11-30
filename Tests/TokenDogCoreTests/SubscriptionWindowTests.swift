@@ -82,6 +82,42 @@ struct SubscriptionWindowTests {
         #expect(SubscriptionWindowRecord.group([a, b, c, log(900, 600 + 604800)]).count == 2)
     }
 
+    @Test func bankedResetIgnoresDelayedReadingsOfTheReplacedWindow() throws {
+        let week = 604_800.0
+        func codex(_ at: Double, _ reset: Double, _ percent: Double, _ origin: SubscriptionObservationOrigin = .localLog) -> SubscriptionWindowSample {
+            .init(plan: .chatGPT, pool: .plan, scope: "one", windowKey: "codex/primary", label: "7 天", cycle: .weekly,
+                  observedAt: epoch.addingTimeInterval(at), resetsAt: epoch.addingTimeInterval(reset),
+                  durationMinutes: 10080, percentUsed: percent, origin: origin)
+        }
+        let old = 3 * 86_400.0, fresh = 10 + week
+        let points = [codex(-600, old, 98, .codexRPC), codex(-1, old, 100), codex(10, fresh, 0, .codexRPC), codex(11, old, 100),
+                      codex(26, fresh + 1, 0), codex(42, old, 100), codex(57, old, 100), codex(63, fresh, 0), codex(400, fresh, 3, .codexRPC)]
+        let rows = SubscriptionWindowRecord.group(points.reversed())
+        #expect(rows.count == 2)
+        let current = try #require(rows.first), previous = try #require(rows.last)
+        #expect(current.start == epoch.addingTimeInterval(10) && current.boundarySource == .duration)
+        #expect(current.observationCount == 4 && !current.endedEarly)
+        #expect(previous.end == epoch.addingTimeInterval(10) && previous.endedEarly && previous.latest.percentUsed == 100)
+        // A newer reset with no later reading is not confirmed and cannot hide the active window.
+        let spurious = SubscriptionWindowRecord.group([codex(-600, old, 40), codex(10, fresh, 0), codex(20, old, 41)])
+        #expect(spurious.count == 2 && spurious.first?.latest.percentUsed == 41 && spurious.first?.end == epoch.addingTimeInterval(old))
+    }
+
+    @Test func unstartedRollingWindowsDoNotBecomeHistory() throws {
+        let hours = 5 * 3600.0
+        let idle = [0.0, 300, 600, 605].map { sample($0, end: $0 + hours - 1, percent: 0) }
+        let used = [sample(900, end: 900 + hours, percent: 2), sample(1200, end: 900 + hours, percent: 6)]
+        let rows = SubscriptionWindowRecord.group(idle + used)
+        #expect(rows.count == 1 && rows[0].observationCount == 2 && !rows[0].isUnstarted)
+        #expect(rows[0].start == epoch.addingTimeInterval(900) && rows[0].boundarySource == .duration)
+        let waiting = SubscriptionWindowRecord.group(idle)
+        #expect(waiting.count == 1 && waiting[0].isUnstarted && waiting[0].latest == idle[3])
+        let day = 86_400.0
+        let quietDays = [sample(-day + 600, end: 0, cycle: .daily, percent: 0), sample(600, end: day, cycle: .daily, percent: 0)]
+        let calendar = SubscriptionWindowRecord.group(quietDays)
+        #expect(calendar.count == 2 && calendar.allSatisfy { !$0.isUnstarted })
+    }
+
     @Test func adjacentMonthlyResetsNeedExactlyOneObservedPeriod() throws {
         let fmt = ISO8601DateFormatter()
         func month(_ observation: String, _ reset: String) throws -> SubscriptionWindowSample {

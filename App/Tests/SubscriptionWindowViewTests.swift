@@ -174,6 +174,17 @@ import XCTest
         XCTAssertEqual(rows.filter { WindowTimeFilter.classify($0, now: now) == .current }.count, 1)
     }
 
+    func testUnstartedWindowIsCurrentButNeverHistory() throws {
+        let now = Date.now
+        let idle = SubscriptionWindowSample(
+            plan: .openCodeGo, pool: .plan, scope: "example", windowKey: "fiveHours", label: "5 小时",
+            cycle: .fiveHours, observedAt: now.addingTimeInterval(-60), resetsAt: now.addingTimeInterval(5 * 3600 - 61), percentUsed: 0)
+        let row = try XCTUnwrap(SubscriptionWindowRecord.group([idle]).first)
+        XCTAssertTrue(row.isUnstarted)
+        XCTAssertEqual(WindowTimeFilter.classify(row, now: now), .current)
+        XCTAssertEqual(WindowTimeFilter.classify(row, now: now.addingTimeInterval(6 * 3600)), .undated)
+    }
+
     func testSwitchingCodexRootReplacesVisibleQuotaHistory() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "TokenDogWindowRoots-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }

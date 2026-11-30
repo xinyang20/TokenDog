@@ -68,7 +68,7 @@ public enum QuotaDecoder {
 
     static func reset(_ value: Any?) -> Date? {
         if let n = number(value), n > 0 { return Date(timeIntervalSince1970: n > 10_000_000_000 ? n / 1000 : n) }
-        return CursorReader.date(value)
+        return CursorReader.date(value).flatMap { $0.timeIntervalSince1970 > 0 ? $0 : nil }
     }
 
     public static func decode(_ data: Data, for provider: QuotaProvider, at time: Date = .now) throws -> QuotaSnapshot {
