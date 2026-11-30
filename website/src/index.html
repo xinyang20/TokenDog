@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f9f5">
+  <meta name="description" content="TokenDog 是适用于 macOS 的 AI 编程用量工具。在自己的 Mac 上查看 token 用量、模型估值和订阅额度。">
+  <title>TokenDog · macOS 上的 AI 编程用量账本</title>
+  <link rel="icon" href="./assets/tokendog.png">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <a class="skip" href="#main">跳到主要内容</a>
+  <header class="top">
+    <div class="shell nav">
+      <a class="brand" href="./index.html" aria-label="TokenDog 首页"><img width="40" height="40" src="./assets/tokendog.png" alt="">TokenDog</a>
+      <nav aria-label="主导航">
+        <a href="#features">功能</a>
+        <a href="https://github.com/xinyang20/TokenDog/releases">发行记录</a>
+        <a class="repo" href="https://github.com/xinyang20/TokenDog">GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <section class="hero shell" aria-labelledby="headline">
+      <div class="intro">
+        <p class="overline"><span class="dash"></span> macOS 原生应用</p>
+        <h1 id="headline">AI 编程用量，<br><em>一目了然。</em></h1>
+        <p class="lead">把 Codex、Claude Code、Cursor 等工具的使用记录汇成一本本地账。看清每个项目用了多少 token，下次额度何时重置。</p>
+        <a class="download" href="https://github.com/xinyang20/TokenDog/releases/latest/download/TokenDog.dmg">
+          <span class="download-icon" aria-hidden="true">↓</span> 下载 macOS 版
+        </a>
+        <p class="requirements">Apple 芯片 <span>·</span> macOS 14 或更高版本</p>
+      </div>
+      <figure class="ledger">
+        <figcaption><span class="ledger-name"><img src="./assets/tokendog.png" alt="" width="32" height="32">用量总览</span><span class="sample">示例数据</span></figcaption>
+        <div class="reading">
+          <p class="metric-label">本周 token 用量</p>
+          <p class="total">2.74<span>M</span></p>
+        </div>
+        <div class="plot" role="img" aria-label="示例周用量走势，周一至周日分别为 18 万、32 万、26 万、48 万、36 万、60 万和 54 万 token">
+          <div class="bar" style="--value:30%"></div>
+          <div class="bar" style="--value:53.33%"></div>
+          <div class="bar" style="--value:43.33%"></div>
+          <div class="bar" style="--value:80%"></div>
+          <div class="bar" style="--value:60%"></div>
+          <div class="bar" style="--value:100%"></div>
+          <div class="bar" style="--value:90%"></div>
+        </div>
+        <div class="axis" aria-hidden="true"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
+      </figure>
+    </section>
+    <section id="features" class="features shell" aria-labelledby="features-title">
+      <h2 id="features-title">一本账，三种看法</h2>
+      <div class="columns">
+        <article><span aria-hidden="true" class="glyph bars"></span><h3>按项目看用量</h3><p>按日期、项目或工具筛选记录，再点进会话，找到消耗最多的请求。</p></article>
+        <article><span aria-hidden="true" class="glyph layers"></span><h3>按模型看估值</h3><p>按模型价目换算 API 等价值，比较不同模型的用量。实际收费以服务商账单为准。</p></article>
+        <article><span aria-hidden="true" class="glyph clock"></span><h3>按周期看额度</h3><p>连接订阅账户后，查看平台返回的额度和重置时间，也可以在菜单栏随时查看。</p></article>
+      </div>
+    </section>
+  </main>
+  <footer class="shell"><span>TokenDog</span><a href="https://github.com/xinyang20/TokenDog#readme">使用说明</a></footer>
+</body>
+</html>
