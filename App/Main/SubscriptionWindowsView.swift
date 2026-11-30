@@ -215,27 +215,44 @@ struct ScopedWindowUsage: View {
                     }
                 }
                 if detail {
+                    let history = visible.filter { $0.id != current?.id }
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 8) {
                             if showsWindowUsage && isAntigravity && visible.isEmpty {
                                 Text("周期边界不完整，同期金额未知。").font(Theme.small).foregroundStyle(Theme.muted)
                             }
-                            ForEach(visible) { row in
-                                WindowSummaryRow(row: row, account: current?.id == row.id ? String(localized: "本窗口") : String(localized: "历史窗口"),
-                                                 usage: row.interval.flatMap { amounts[$0] }, failed: error, showsWindowUsage: showsWindowUsage)
+                            if let current, visible.contains(where: { $0.id == current.id }) {
+                                WindowSummaryRow(row: current, current: true, usage: current.interval.flatMap { amounts[$0] },
+                                                 failed: error, showsWindowUsage: showsWindowUsage)
+                            }
+                            if !history.isEmpty {
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    Text("历史窗口").font(Theme.label.weight(.semibold))
+                                    Text(String(past.count)).font(Theme.small.monospacedDigit()).foregroundStyle(Theme.muted)
+                                }.padding(.top, current == nil ? 0 : 12).padding(.bottom, 2)
+                            }
+                            ForEach(history) { row in
+                                WindowSummaryRow(row: row, current: false, usage: row.interval.flatMap { amounts[$0] },
+                                                 failed: error, showsWindowUsage: showsWindowUsage)
                             }
                             if rows.count > visible.count && past.count > visible.filter({ $0.end ?? .distantFuture <= now }).count {
-                                Button(String(localized: "更多")) { limit += 12 }
+                                Button(String(localized: "更多")) { limit += 12 }.buttonStyle(DashboardButton())
+                                    .frame(maxWidth: .infinity).padding(.top, 4)
                             }
-                        }
+                        }.padding(.top, 4)
                     }
                 } else if showsWindowUsage {
                     let summaries = [(current, true), (past.first, false)].compactMap { row, isCurrent -> (SubscriptionWindowRecord, Bool, SubscriptionWindowUsage)? in
                         guard let row, let interval = row.interval, let usage = amounts[interval], usage.primary.records > 0 else { return nil }
                         return (row, isCurrent, usage)
                     }
-                    if !summaries.isEmpty && (isAntigravity || [.chatGPT,.devin,.cursorLegacy,.xSubscription,.factory,.claude].contains(plan)) {
-                        Text("同期本地用量").font(Theme.small).foregroundStyle(Theme.muted).help("本地记录尚未确认实际扣款去向。")
+                    Divider().padding(.vertical, 2)
+                    HStack(alignment: .firstTextBaseline) {
+                        if !summaries.isEmpty && (isAntigravity || [.chatGPT,.devin,.cursorLegacy,.xSubscription,.factory,.claude].contains(plan)) {
+                            Text("同期本地用量").font(Theme.small).foregroundStyle(Theme.muted).help("本地记录尚未确认实际扣款去向。")
+                        }
+                        Spacer()
+                        detailLink
                     }
                     ForEach(summaries, id: \.0.id) { row, isCurrent, usage in
                         compact(row, current: isCurrent, usage: usage, now: now)
@@ -248,8 +265,8 @@ struct ScopedWindowUsage: View {
                         }
                     }
                 }
-                if !detail { Button("详情", action: open).buttonStyle(.link) }
-                if showsWindowUsage && error { Text("同期用量读取失败").foregroundStyle(Theme.warning) }
+                if !detail && !showsWindowUsage { HStack { Spacer(); detailLink } }
+                if showsWindowUsage && error { Text("同期用量读取失败").font(Theme.small).foregroundStyle(Theme.warning) }
             }
             .task(id: showsWindowUsage ? Request(selection: selection, keys: keys, revision: revision, reload: reload) : nil) {
                 guard showsWindowUsage else { amounts = [:]; error = false; return }
@@ -317,15 +334,36 @@ struct ScopedWindowUsage: View {
         let partial = usage.incompleteHistory || row.boundarySource == .firstObservation || value.knownTokenRecords < value.records
         let tokenText = value.tokens.map { (partial ? "≥ " : "") + ShortFormat.tokens($0) } ?? "—"
         let priceFloor = (partial || usage.crossingRecords > 0) && value.pricedRecords == value.records && value.pricedRecords > 0 ? "≥ " : ""
-        return VStack(alignment: .leading, spacing: 2) {
-            Text(label + " · " + date(row.start) + " — " + (current ? String(localized: "至今") : date(row.end)))
-                .font(Theme.small).foregroundStyle(Theme.muted)
-            Text(tokenText + String(localized: " token · ") + priceFloor + value.compactAmountLabel + (value.pricedRecords > 0 && value.pricedRecords < value.records ? String(localized: " · 部分定价") : ""))
-                .font(Theme.label).help(([value.tokens?.formatted(.number.locale(AppLanguage.locale)) ?? String(localized: "总量未知")] + MoneyDisplay.shared.value(value.money).notes).joined(separator: "\n"))
-            if row.endedEarly || row.boundarySource == .firstObservation {
-                Text(row.endedEarly ? String(localized: "提前结束") : String(localized: "部分周期")).font(Theme.small)
+        let flag = row.endedEarly ? String(localized: "提前结束") : row.boundarySource == .firstObservation ? String(localized: "部分周期") : nil
+        return HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text(label).font(Theme.label.weight(.medium))
+                    if let flag { WindowTag(text: flag, tone: Theme.warning) }
+                }
+                Text(date(row.start) + " — " + (current ? String(localized: "至今") : date(row.end)))
+                    .font(Theme.small.monospacedDigit()).foregroundStyle(Theme.muted).lineLimit(1).minimumScaleFactor(0.75)
             }
+            Spacer(minLength: 6)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(tokenText + " token").font(Theme.label.weight(.semibold).monospacedDigit())
+                if value.compactAmountLabel != "—" {
+                    Text(priceFloor + value.compactAmountLabel + (value.pricedRecords > 0 && value.pricedRecords < value.records ? String(localized: " · 部分定价") : ""))
+                        .font(Theme.small.monospacedDigit()).foregroundStyle(Theme.muted)
+                }
+            }
+            .fixedSize()
+            .help(([value.tokens?.formatted(.number.locale(AppLanguage.locale)) ?? String(localized: "总量未知")] + MoneyDisplay.shared.value(value.money).notes).joined(separator: "\n"))
         }
+    }
+
+    private var detailLink: some View {
+        Button(action: open) {
+            HStack(spacing: 2) {
+                Text("详情")
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+            }.font(Theme.small.weight(.medium)).foregroundStyle(Theme.accent).contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 }
 

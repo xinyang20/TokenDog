@@ -308,17 +308,23 @@ struct QuotaView: View {
     var body: some View {
         Group {
             if showsWindows {
-                VStack(alignment: .leading) {
-                    HStack {
+                VStack(alignment: .leading, spacing: Theme.spacing) {
+                    HStack(spacing: 8) {
                         Button("返回额度") { showsWindows = false }.buttonStyle(DashboardButton())
-                        Text(String(localized: "\((planForWindow(windowKey)?.windowTitle ?? "")) · 订阅窗口")).font(Theme.title)
                         Spacer()
                         if ["cursor", "factory"].contains(windowKey) {
-                            Button("录入窗口") { if windowKey == "factory" { factoryEntry = true } else { cursor = true } }
+                            Button { if windowKey == "factory" { factoryEntry = true } else { cursor = true } } label: {
+                                Label("录入窗口", systemImage: "square.and.pencil")
+                            }.buttonStyle(DashboardButton())
                         }
-                        Button(String(localized: "重新读取账本")) { reload += 1 }
+                        Button { reload += 1 } label: { Label(String(localized: "重新读取账本"), systemImage: "arrow.clockwise") }.buttonStyle(DashboardButton())
                     }
-                    if let error = center.historyError ?? historyReadError { Text(error).foregroundStyle(Theme.warning) }
+                    HStack(spacing: 12) {
+                        ProviderTile(key: windowKey, size: 36)
+                        PageHeading(title: String(localized: "\((planForWindow(windowKey)?.windowTitle ?? "")) · 订阅窗口"),
+                                    subtitle: String(localized: "按服务商读数整理每个周期，并对照同期本地用量。"))
+                    }
+                    if let error = center.historyError ?? historyReadError { Text(error).font(Theme.label).foregroundStyle(Theme.warning) }
                     windows(windowKey, detail: true)
                 }.padding(Theme.pagePadding).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                  .background(Theme.background).foregroundStyle(Theme.ink)

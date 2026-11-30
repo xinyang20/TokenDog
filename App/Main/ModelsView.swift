@@ -163,7 +163,7 @@ struct ModelsView: View {
                     }
                 }.clipShape(Capsule())
             }.frame(height: 6)
-            AdaptiveCardGrid(minimumWidth: 140, columnSpacing: 8, rowSpacing: 5, uniformHeight: true) {
+            AdaptiveCardGrid(minimumWidth: 140, columnSpacing: 8, rowSpacing: 8, uniformHeight: true) {
                 ForEach([nil] + sources.map(Optional.some), id: \.self) { source in
                     let rows = source.flatMap { bySource[$0] } ?? matrix
                     let sum = rows.reduce(0) { $0 + $1.totals.tokens }
@@ -173,13 +173,24 @@ struct ModelsView: View {
                         store.filter.source = source
                         expanded = nil
                     } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(source?.label ?? String(localized: "全部工具")).font(Theme.label.bold())
-                            Text(String(localized: "\(ShortFormat.tokens(sum)) token · \((Double(sum) / Double(max(1,total))).formatted(.percent.locale(AppLanguage.locale).precision(.fractionLength(0...1))))"))
+                        let selected = store.filter.source == source
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(source?.label ?? String(localized: "全部工具")).font(Theme.label.weight(.semibold)).lineLimit(1)
+                            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                Text(ShortFormat.tokens(sum) + " token").font(.system(size: 15, weight: .semibold, design: Theme.numberDesign).monospacedDigit())
+                                    .lineLimit(1).minimumScaleFactor(0.8)
+                                Spacer(minLength: 0)
+                                Text((Double(sum) / Double(max(1,total))).formatted(.percent.locale(AppLanguage.locale).precision(.fractionLength(0...1))))
+                                    .font(Theme.small.monospacedDigit()).foregroundStyle(Theme.muted)
+                            }
                             Text(String(localized: "\((priced < sum && (amount.usd != nil || amount.cny != nil) ? "≥ " : ""))\(amount.marked(compact: true)) · \(String(Set(rows.map(\.model)).count)) 个模型"))
+                                .foregroundStyle(Theme.muted)
                             Text(sum > 0 ? String(localized: "定价覆盖 \((Double(priced) / Double(sum)).formatted(.percent.locale(AppLanguage.locale).precision(.fractionLength(0...1))))") : String(localized: "仅有活动记录"))
-                        }.font(Theme.small).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(7)
-                            .background(store.filter.source == source ? Theme.accent.opacity(0.13) : Theme.layer, in: RoundedRectangle(cornerRadius: 8))
+                                .foregroundStyle(Theme.muted)
+                        }.font(Theme.small).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            .padding(.horizontal, 10).padding(.vertical, 8)
+                            .background(selected ? Theme.selection : Theme.surface, in: RoundedRectangle(cornerRadius: 9))
+                            .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(selected ? Theme.accent.opacity(0.5) : Theme.border, lineWidth: selected ? 1 : 0.7) }
                             .contentShape(Rectangle())
                     }.buttonStyle(.plain)
                 }
