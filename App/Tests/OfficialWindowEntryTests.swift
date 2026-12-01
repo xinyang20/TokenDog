@@ -47,6 +47,31 @@ final class OfficialWindowEntryTests: XCTestCase {
         XCTAssertThrowsError(try entry.sample(now: now))
     }
 
+    @MainActor func testFactoryReadingWithoutIdentityKeepsTheAccountHistory() throws {
+        let center = QuotaCenter(demoState: .empty)
+        center.applyReadingEnabled(true, for: .factory)
+        let start = Date.now
+        func reading(_ offset: TimeInterval, identity: [String]?) throws -> QuotaSnapshot {
+            let raw = #"{"usesTokenRateLimitsBilling":true,"limits":{"standard":{"fiveHour":{"usedPercent":7,"windowEnd":"# + String(Int(start.timeIntervalSince1970) + 3600) + "}}}}"
+            var snap = try QuotaDecoder.decode(Data(raw.utf8), for: .factory, at: start.addingTimeInterval(offset))
+            snap.factoryIdentity = identity
+            return snap
+        }
+        func providerScopes() -> Set<String> { Set(center.windowHistory.filter { $0.latest.origin == .provider }.map(\.scope)) }
+        try center.keep(reading(0, identity: ["orgA", "userA"]), key: "factory")
+        let scope = providerScopes()
+        XCTAssertEqual(scope.count, 1)
+        try center.keep(reading(300, identity: nil), key: "factory")
+        try center.keep(reading(600, identity: nil), key: "factory")
+        XCTAssertEqual(providerScopes(), scope)
+        XCTAssertEqual(center.windowHistory.first { $0.cycle == .fiveHours }?.observationCount, 3)
+        try center.keep(reading(900, identity: ["orgA", "userA"]), key: "factory")
+        XCTAssertEqual(providerScopes(), scope)
+        try center.keep(reading(1200, identity: nil), key: "factory")
+        try center.keep(reading(1500, identity: ["orgB", "userB"]), key: "factory")
+        XCTAssertNotEqual(providerScopes(), scope)
+    }
+
     @MainActor func testFactoryManualAndAPIViewsKeepScopesAndResetStatesSeparate() async throws {
         let center = QuotaCenter(demoState: .empty)
         let now = Date.now

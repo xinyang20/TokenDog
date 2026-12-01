@@ -739,7 +739,11 @@ final class QuotaCenter: ObservableObject {
     }
 
     func keep(_ snapshot: QuotaSnapshot, key: String, scopeOverride:String? = nil, historyAlreadySaved:Bool = false) throws {
-        let identityChanged = key == "factory" && snapshots[key] != nil && (snapshot.factoryIdentity == nil || snapshots[key]?.factoryIdentity != snapshot.factoryIdentity)
+        var snapshot = snapshot
+        let knownIdentity = key == "factory" ? snapshots[key]?.factoryIdentity : nil
+        // The scope already changes with the API key. A reading without account fields keeps the known account.
+        if snapshot.factoryIdentity == nil { snapshot.factoryIdentity = knownIdentity }
+        let identityChanged = knownIdentity != nil && snapshot.factoryIdentity != knownIdentity
         let scope = scopeOverride ?? (identityChanged ? nil : scopes[key]) ?? UUID().uuidString
         let isLatest = scopes[key] != scope || (snapshots[key]?.observedAt ?? .distantPast) <= snapshot.observedAt
         let samples = historyAlreadySaved ? [] : SubscriptionWindowSample.sourceSamples(snapshot,provider:key,scope:scope)
