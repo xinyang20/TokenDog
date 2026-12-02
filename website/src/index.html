@@ -6,8 +6,8 @@
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f4f2eb" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#101412" media="(prefers-color-scheme: dark)">
-  <meta name="description" content="TokenDog 是一个开源的 macOS 应用，读取 Codex、Claude Code、Cursor 等 AI 编程工具留在本机的记录，按项目、会话和模型汇总 token，估算 API 等价值，并显示订阅额度的重置时间。">
-  <title>TokenDog：在 Mac 上查看 AI 编程工具的用量与额度</title>
+  <meta name="description" content="开源的 macOS 原生应用，汇总 Codex、Claude Code、Cursor、Devin 等 AI 编程工具的 token 用量、估算费用与订阅额度。">
+  <title>TokenDog — macOS 上的 AI 编程用量与额度工具</title>
   <link rel="alternate" hreflang="zh-CN" href="./index.html">
   <link rel="alternate" hreflang="en" href="./en/index.html">
   <link rel="icon" href="./assets/tokendog.png">
@@ -21,7 +21,7 @@
       <nav aria-label="主导航">
         <a href="#tour">功能</a>
         <a href="#sources">支持的工具</a>
-        <a href="#privacy">数据</a>
+        <a href="#privacy">隐私</a>
         <a href="#faq">常见问题</a>
         <a class="repo" href="https://github.com/xinyang20/TokenDog">GitHub</a>
         <a class="lang" href="./en/index.html" hreflang="en" lang="en">English</a>
@@ -32,14 +32,14 @@
   <main id="main">
     <section class="hero" aria-labelledby="headline">
       <div class="shell hero-text">
-        <p class="kicker">macOS 应用 · 开源</p>
-        <h1 id="headline">每个项目用了多少 token，<br>订阅额度还剩多少。</h1>
-        <p class="lead">TokenDog 读取 Codex、Claude Code、Cursor、Devin 等工具留在本机的记录，按项目、会话和模型汇总，按公开 API 单价估算等价金额，再把各平台订阅额度的重置时间放进菜单栏。</p>
+        <p class="kicker">开源 macOS 应用</p>
+        <h1 id="headline">看清 AI 编程的 token 用量，<br>掌握各平台订阅额度</h1>
+        <p class="lead">读取 Codex、Claude Code、Cursor、Devin 等工具的本地记录，按项目、会话和模型统计用量与估算费用，在菜单栏查看额度进度和重置时间。</p>
         <div class="actions">
-          <a class="button primary" href="https://github.com/xinyang20/TokenDog/releases/latest/download/TokenDog.dmg">下载 TokenDog.dmg</a>
+          <a class="button primary" href="https://github.com/xinyang20/TokenDog/releases/latest/download/TokenDog.dmg">下载 macOS 版</a>
           <a class="button" href="https://github.com/xinyang20/TokenDog">查看源码</a>
         </div>
-        <p class="fine">需要 Apple 芯片的 Mac，macOS 14 或更高版本。</p>
+        <p class="fine">适用于 Apple 芯片 Mac，需要 macOS 14 或更高版本</p>
       </div>
       <div class="shell stage">
         <figure class="window hero-window">
@@ -56,7 +56,6 @@
           </picture>
         </figure>
       </div>
-      <p class="shell note">截图来自应用自带的演示模式，项目、会话和金额都是合成数据。</p>
     </section>
 
     <section id="tour" class="tour" aria-label="功能">
@@ -64,13 +63,13 @@
         <div class="copy">
           <div class="head">
             <p class="label">会话</p>
-            <h2>按会话和项目回看</h2>
+            <h2>按项目和日期看会话</h2>
           </div>
           <div class="text">
-            <p>会话按日期或项目分组，标题沿用工具里的会话名。每一行有工具、项目、token 和估值，展开后是这次会话的逐条请求，子代理和自动复核也归在父会话下面。</p>
+            <p>沿用各工具原来的会话标题，列出所属项目、token 和估算费用。展开一条会话，就能看到里面的每次请求，子代理和自动复核也会归在同一会话下。</p>
             <ul class="facts">
-              <li>搜索会话标题或项目名</li>
-              <li>按最近活动、token、估值或标题排序</li>
+              <li>按标题或项目名搜索</li>
+              <li>按时间、token、费用或标题排序</li>
             </ul>
           </div>
         </div>
@@ -87,13 +86,13 @@
         <div class="copy">
           <div class="head">
             <p class="label">请求分析</p>
-            <h2>一次调用一行</h2>
+            <h2>看清每次模型调用</h2>
           </div>
           <div class="text">
-            <p>输入、输出、推理、缓存读写、上下文窗口占用、首 token 时间和输出速度都列在同一行。选中一行，可以对照来源里记录的原始数值。</p>
+            <p>输入、输出、推理、缓存读写、上下文占用、首 token 延迟和输出速度都在同一张表里。选中任意一条，可以核对来源记录的原始数据。</p>
             <ul class="facts">
-              <li>缓存命中率逐条计算</li>
-              <li>没有计时字段的来源显示为空，不会补零</li>
+              <li>逐条计算缓存命中率</li>
+              <li>查看各来源的原始计量字段</li>
             </ul>
           </div>
         </div>
@@ -110,11 +109,10 @@
         <div class="copy">
           <div class="head">
             <p class="label">模型与估值</p>
-            <h2>按调用当时的价目估值</h2>
+            <h2>按公开 API 单价估算费用</h2>
           </div>
           <div class="text">
-            <p>估值用的是调用发生时有效的公开 API 单价，缓存读、缓存写和推理分开计价。找不到价目的模型会标成「缺适用价目」，不计入金额，所以总额前面会带一个「≥」。单价也可以在设置里自己填写。</p>
-            <p class="aside">这个数字是 API 等价值，用来比较不同模型和工具的消耗，不是你的账单。订阅套餐的实际费用以服务商为准。</p>
+            <p>根据调用当时的公开 API 单价折算费用，输入、输出、推理和缓存读写分别计算。除了内置价目，也可以在设置里自己填单价。</p>
           </div>
         </div>
         <figure class="window">
@@ -130,13 +128,13 @@
         <div class="copy">
           <div class="head">
             <p class="label">订阅额度</p>
-            <h2>额度和重置时间</h2>
+            <h2>额度进度与重置时间</h2>
           </div>
           <div class="text">
-            <p>连接账户后，额度页显示平台返回的已用比例、余额和下次重置时间，并按最近的消耗速度估算会不会在重置前用完。每个窗口下面附上同一时段的本地用量，以前的窗口也能翻回去看。</p>
+            <p>在一个页面里看各平台的已用比例、余额和下次重置时间，并按最近的消耗速度估算会不会提前用完。每个窗口都会关联同时段的本地用量，以前的周期也能随时回看。</p>
             <ul class="facts">
-              <li>读数过期会标明「读数陈旧」</li>
-              <li>没有公开接口的套餐可以手动录入</li>
+              <li>按近期消耗速度预估用尽时间</li>
+              <li>没有接口的套餐支持手动录入</li>
             </ul>
           </div>
         </div>
@@ -152,13 +150,13 @@
       <div class="pair shell">
         <article>
           <p class="label">菜单栏与灵动岛</p>
-          <h2>不开主窗口也能看</h2>
-          <p>菜单栏面板显示今天或近 7 天的 token 和 API 等价值、用量最多的三个工具，以及你挑选的最多三项额度。菜单栏图标旁边可以放两项数字。也可以在屏幕顶部开启灵动岛，看正在进行的活动和输出速度。</p>
+          <h2>在菜单栏随时看</h2>
+          <p>不用打开主窗口，就能在菜单栏看到今天或近 7 天的用量、用得最多的三个工具，以及你挑出来的几项额度；图标旁边还能直接显示两项数字。打开屏幕顶部的灵动岛，可以实时看当前活动和输出速度。</p>
         </article>
         <article>
           <p class="label">分享卡片</p>
-          <h2>生成一张用量卡片</h2>
-          <p>在总览页点「分享」，可以选报刊、霓虹、终端、极简、账单五种样式和竖版、方形、长图三种尺寸。费用、项目名等内容可以单独隐藏，图片在本机生成。</p>
+          <h2>导出用量卡片</h2>
+          <p>提供报刊、霓虹、终端、极简、账单五种样式，支持竖版、方形和长图三种尺寸。导出前可以单独隐藏费用或项目名。</p>
           <div class="cards">
             <img loading="lazy" src="./assets/shots/zh/share-broadsheet.webp" width="1080" height="1350" alt="报刊样式的用量卡片">
             <img loading="lazy" src="./assets/shots/zh/share-terminal.webp" width="1080" height="1350" alt="终端样式的用量卡片">
@@ -171,23 +169,23 @@
     <section id="sources" class="band" aria-labelledby="sources-title">
       <div class="shell">
         <h2 id="sources-title">支持的工具</h2>
-        <p class="intro">本机用量来自各工具自己保存的记录，首次启动时扫描一次，之后增量更新。订阅额度需要在「设置 → 联网额度」里逐个开启。</p>
+        <p class="intro">首次启动时扫描各工具的本地记录，之后增量更新；订阅额度在「设置 → 联网额度」里按需开启。</p>
         <div class="table-wrap">
           <table>
             <thead>
               <tr><th scope="col">工具</th><th scope="col">本机用量</th><th scope="col">订阅额度</th></tr>
             </thead>
             <tbody>
-              <tr><th scope="row">Codex</th><td data-label="本机用量">会话日志</td><td data-label="订阅额度">通过本机的 <code>codex app-server</code> 读取，登录由 Codex 自己处理</td></tr>
-              <tr><th scope="row">Claude Code</th><td data-label="本机用量">会话转录，含 Claude Desktop 的 Code 会话</td><td data-label="订阅额度">读取 Claude Code 的登录，默认关闭</td></tr>
-              <tr><th scope="row">Cursor</th><td data-label="本机用量">tokscale 缓存或官方导出的 CSV</td><td data-label="订阅额度">读取 Cursor 桌面端的登录，也可以手动录入</td></tr>
-              <tr><th scope="row">Devin CLI / Desktop</th><td data-label="本机用量">本地计量记录</td><td data-label="订阅额度">粘贴网页登录信息</td></tr>
+              <tr><th scope="row">Codex</th><td data-label="本机用量">会话日志</td><td data-label="订阅额度">通过本机 <code>codex app-server</code> 读取</td></tr>
+              <tr><th scope="row">Claude Code</th><td data-label="本机用量">会话转录（含 Claude Desktop）</td><td data-label="订阅额度">复用本机 Claude Code 登录</td></tr>
+              <tr><th scope="row">Cursor</th><td data-label="本机用量">tokscale 缓存或官方 CSV 导出</td><td data-label="订阅额度">复用 Cursor 桌面端登录，或手动录入</td></tr>
+              <tr><th scope="row">Devin CLI / Desktop</th><td data-label="本机用量">本地用量记录</td><td data-label="订阅额度">填写网页会话凭据</td></tr>
               <tr><th scope="row">Factory Droid</th><td data-label="本机用量">会话记录</td><td data-label="订阅额度">填写 API Key</td></tr>
               <tr><th scope="row">OpenCode</th><td data-label="本机用量">本地数据库</td><td data-label="订阅额度">OpenCode Go：填写 API Key</td></tr>
               <tr><th scope="row">ZCode</th><td data-label="本机用量">本地数据库</td><td data-label="订阅额度">GLM Coding Plan（国内版与 Z.ai）：填写 API Key</td></tr>
               <tr><th scope="row">DeepSeek Harness</th><td data-label="本机用量">会话日志</td><td data-label="订阅额度">DeepSeek API 余额：填写 API Key</td></tr>
-              <tr><th scope="row">Antigravity</th><td data-label="本机用量">CLI 与 IDE 的会话数据库</td><td data-label="订阅额度">通过本机的 <code>agy</code> 读取额度和 Google AI 积分</td></tr>
-              <tr><th scope="row">Gemini Apps</th><td data-label="本机用量" class="none">—</td><td data-label="订阅额度">粘贴网页会话 Cookie</td></tr>
+              <tr><th scope="row">Antigravity</th><td data-label="本机用量">CLI 与 IDE 会话数据库</td><td data-label="订阅额度">通过本机 <code>agy</code> 读取额度与 Google AI 积分</td></tr>
+              <tr><th scope="row">Gemini Apps</th><td data-label="本机用量" class="none">—</td><td data-label="订阅额度">填写网页会话 Cookie</td></tr>
             </tbody>
           </table>
         </div>
@@ -197,61 +195,41 @@
     <section id="privacy" class="shell privacy" aria-labelledby="privacy-title">
       <h2 id="privacy-title">数据留在本机</h2>
       <dl>
-        <div><dt>没有服务器</dt><dd>TokenDog 没有自己的服务器，也不收集使用统计。账本是保存在本机的一个 SQLite 文件。</dd></div>
-        <div><dt>只读</dt><dd>各工具的记录只读不写。会话正文不进账本，只在打开会话详情时临时读取。</dd></div>
-        <div><dt>联网的情况</dt><dd>查询你开启的额度接口；从欧洲央行数据读取美元兑人民币汇率，可以关闭；开启自动更新后，从 LiteLLM、models.dev 和 OpenRouter 获取模型价目，默认关闭。</dd></div>
-        <div><dt>凭据</dt><dd>API Key 和登录令牌加密存进应用自己的数据库，只发往对应平台的域名，不写进日志或导出文件。TokenDog 不读取浏览器的 cookie 或本地存储。</dd></div>
+        <div><dt>本地存储</dt><dd>没有服务器，不收集统计数据。汇总后的账本就是你 Mac 上的一个 SQLite 文件。</dd></div>
+        <div><dt>只读记录</dt><dd>只读取各工具的原始记录，不做修改。对话正文不存进账本，打开会话详情时才临时读取。</dd></div>
+        <div><dt>按需联网</dt><dd>仅在刷新已开启的额度、获取汇率或更新模型价目时联网，均可在设置里关闭。</dd></div>
+        <div><dt>加密凭据</dt><dd>API Key 和登录令牌加密保存在本机，只发往对应官方域名，不写入日志或导出文件。</dd></div>
       </dl>
     </section>
 
     <section id="start" class="band" aria-labelledby="start-title">
       <div class="shell start">
-        <div>
-          <h2 id="start-title">开始使用</h2>
-          <ol class="steps">
-            <li><strong>安装。</strong>打开下载的 <code>TokenDog.dmg</code>，把 TokenDog 拖进「应用程序」。</li>
-            <li><strong>扫描。</strong>首次启动点「开始扫描」。记录放在自定义目录的，到「设置 → 数据来源」选择路径后重新扫描。</li>
-            <li><strong>连接额度（可选）。</strong>在「设置 → 联网额度」开启所用平台，回到额度页点「立即刷新」。菜单栏显示的内容在「设置 → 菜单栏与灵动岛」里调整。</li>
-          </ol>
-        </div>
-        <div>
-          <h3>先用演示数据看看</h3>
-          <p>演示模式使用合成数据，单独开一个实例，不会碰你的账本。</p>
-          <pre><code>open -n /Applications/TokenDog.app --args -TokenDogDemo</code></pre>
-          <details>
-            <summary>从源码构建</summary>
-            <p>需要支持 Swift 6 的 Xcode。</p>
-            <pre><code>git clone https://github.com/xinyang20/TokenDog.git
-cd TokenDog
-xcodebuild -project TokenDog.xcodeproj -scheme TokenDog \
-  -configuration Release -derivedDataPath build/Xcode build
-open build/Xcode/Build/Products/Release/TokenDog.app</code></pre>
-          </details>
-        </div>
+        <h2 id="start-title">开始使用</h2>
+        <ol class="steps">
+          <li><strong>安装应用</strong>打开 <code>TokenDog.dmg</code>，把应用拖进「应用程序」。</li>
+          <li><strong>扫描记录</strong>首次启动点「开始扫描」导入本地记录；自定义目录可在「设置 → 数据来源」补充。</li>
+          <li><strong>开启额度（可选）</strong>在「设置 → 联网额度」启用常用平台并刷新，菜单栏显示项可在「设置 → 菜单栏与灵动岛」调整。</li>
+        </ol>
       </div>
     </section>
 
     <section id="faq" class="shell faq" aria-labelledby="faq-title">
       <h2 id="faq-title">常见问题</h2>
       <details>
-        <summary>要付费吗？</summary>
-        <p>不用。TokenDog 是个人维护的开源项目，安装包和源码都在 GitHub 上。</p>
+        <summary>TokenDog 收费吗？</summary>
+        <p>不收费。TokenDog 是开源项目，安装包和源码都在 GitHub 上。</p>
       </details>
       <details>
         <summary>支持 Intel Mac、Windows 或 Linux 吗？</summary>
-        <p>安装包只提供 Apple 芯片版本，需要 macOS 14 或更高。没有 Windows 和 Linux 版本。</p>
+        <p>目前只提供 Apple 芯片的 macOS 版本（macOS 14+），暂不支持 Intel Mac、Windows 和 Linux。</p>
       </details>
       <details>
-        <summary>API 等价值为什么和账单对不上？</summary>
-        <p>订阅套餐一般不按 token 收费。API 等价值是把同样的调用按公开 API 单价换算出来的金额，用来比较消耗，不代表实际扣费。没有价目的调用不计入金额，这时总额会显示为「≥」，旁边注明已定价的比例。</p>
+        <summary>API 等价值为什么和订阅账单不一样？</summary>
+        <p>订阅套餐一般按月或按额度收费，不按 token 计价。API 等价值是把同样的调用按公开 API 单价折算出来的参考数字，方便比较不同工具和模型的消耗；有模型暂无价目时，总额前会显示「≥」。</p>
       </details>
       <details>
-        <summary>某个工具的记录没有出现？</summary>
-        <p>先到「设置 → 数据来源」确认路径，改过后重新扫描。Claude Code 默认只保留 30 天转录，更早的日期只能从 <code>stats-cache.json</code> 补回按天按模型的合计，没有会话和请求明细。</p>
-      </details>
-      <details>
-        <summary>会把会话内容发出去吗？</summary>
-        <p>不会。会话正文只在你打开会话详情时从本机读取，不写进账本，也不会联网发送。</p>
+        <summary>某个工具的记录没有出现怎么办？</summary>
+        <p>到「设置 → 数据来源」检查目录路径并重新扫描。像 Claude Code 默认只保留 30 天详细转录，更早的日期会从本地汇总文件补回每日合计。</p>
       </details>
     </section>
   </main>
