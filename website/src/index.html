@@ -4,13 +4,28 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#f4f2eb" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#101412" media="(prefers-color-scheme: dark)">
   <meta name="description" content="开源的 macOS 原生应用，汇总 Codex、Claude Code、Cursor、Devin 等 AI 编程工具的 token 用量、估算费用与订阅额度。">
   <title>TokenDog — macOS 上的 AI 编程用量与额度工具</title>
-  <link rel="alternate" hreflang="zh-CN" href="./index.html">
-  <link rel="alternate" hreflang="en" href="./en/index.html">
+  <link rel="canonical" href="https://tokendog.xinyang20.cn/">
+  <link rel="alternate" hreflang="zh-CN" href="https://tokendog.xinyang20.cn/">
+  <link rel="alternate" hreflang="en" href="https://tokendog.xinyang20.cn/en/">
+  <link rel="alternate" hreflang="x-default" href="https://tokendog.xinyang20.cn/">
   <link rel="icon" href="./assets/tokendog.png">
+  <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="TokenDog">
+  <meta property="og:title" content="TokenDog — macOS 上的 AI 编程用量与额度工具">
+  <meta property="og:description" content="开源的 macOS 原生应用，汇总 Codex、Claude Code、Cursor、Devin 等 AI 编程工具的 token 用量、估算费用与订阅额度。">
+  <meta property="og:url" content="https://tokendog.xinyang20.cn/">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:image" content="https://tokendog.xinyang20.cn/assets/social/zh.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="TokenDog 总览页：总 token、API 等价值、会话数和过去一年的用量墙。">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
@@ -206,7 +221,7 @@
       <div class="shell start">
         <h2 id="start-title">开始使用</h2>
         <ol class="steps">
-          <li><strong>安装应用</strong>打开 <code>TokenDog.dmg</code>，把应用拖进「应用程序」。</li>
+          <li><strong>安装应用</strong>打开 <code>TokenDog.dmg</code>，把应用拖进「应用程序」。首次打开若被系统拦截，到「系统设置 → 隐私与安全性」点「仍要打开」。</li>
           <li><strong>扫描记录</strong>首次启动点「开始扫描」导入本地记录；自定义目录可在「设置 → 数据来源」补充。</li>
           <li><strong>开启额度（可选）</strong>在「设置 → 联网额度」启用常用平台并刷新，菜单栏显示项可在「设置 → 菜单栏与灵动岛」调整。</li>
         </ol>
@@ -218,6 +233,10 @@
       <details>
         <summary>TokenDog 收费吗？</summary>
         <p>不收费。TokenDog 是开源项目，安装包和源码都在 GitHub 上。</p>
+      </details>
+      <details>
+        <summary>首次打开时被系统拦截怎么办？</summary>
+        <p>安装包目前没有经过 Apple 公证，macOS 会拦截第一次打开。先在「应用程序」里打开一次 TokenDog，关闭弹出的提示；再打开「系统设置 → 隐私与安全性」，在页面下方找到关于 TokenDog 的提示，点「仍要打开」，按提示确认并输入登录密码。只需操作一次，之后可以正常打开。</p>
       </details>
       <details>
         <summary>支持 Intel Mac、Windows 或 Linux 吗？</summary>
@@ -240,9 +259,11 @@
       <nav aria-label="页脚">
         <a href="https://github.com/xinyang20/TokenDog#readme">使用说明</a>
         <a href="https://github.com/xinyang20/TokenDog/releases">发行记录</a>
+        <a href="https://github.com/xinyang20/TokenDog/blob/main/LICENSE">GPL-3.0 许可</a>
         <a href="./assets/AppIcon-LICENSE.txt">图标许可</a>
       </nav>
     </div>
+    <p class="shell legal">文中提到的产品名称和商标归各自所有者所有。TokenDog 是独立的开源项目，与这些公司没有关联，也未获得其认可或赞助。</p>
   </footer>
 </body>
 </html>

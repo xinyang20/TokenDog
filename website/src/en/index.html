@@ -4,13 +4,28 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#f4f2eb" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#101412" media="(prefers-color-scheme: dark)">
   <meta name="description" content="An open-source macOS app that reads local logs from Codex, Claude Code, Cursor, Devin, and more to track token usage, estimated API costs, and subscription quotas.">
   <title>TokenDog — AI coding usage &amp; quotas for macOS</title>
-  <link rel="alternate" hreflang="zh-CN" href="../index.html">
-  <link rel="alternate" hreflang="en" href="./index.html">
+  <link rel="canonical" href="https://tokendog.xinyang20.cn/en/">
+  <link rel="alternate" hreflang="zh-CN" href="https://tokendog.xinyang20.cn/">
+  <link rel="alternate" hreflang="en" href="https://tokendog.xinyang20.cn/en/">
+  <link rel="alternate" hreflang="x-default" href="https://tokendog.xinyang20.cn/">
   <link rel="icon" href="../assets/tokendog.png">
+  <link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="TokenDog">
+  <meta property="og:title" content="TokenDog — AI coding usage &amp; quotas for macOS">
+  <meta property="og:description" content="An open-source macOS app that reads local logs from Codex, Claude Code, Cursor, Devin, and more to track token usage, estimated API costs, and subscription quotas.">
+  <meta property="og:url" content="https://tokendog.xinyang20.cn/en/">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta property="og:image" content="https://tokendog.xinyang20.cn/assets/social/en.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="TokenDog Overview: total tokens, API-equivalent value, sessions and a year-long activity wall.">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="../style.css">
 </head>
 <body>
@@ -206,7 +221,7 @@
       <div class="shell start">
         <h2 id="start-title">Getting started</h2>
         <ol class="steps">
-          <li><strong>Install</strong>Open <code>TokenDog.dmg</code> and drag TokenDog into Applications.</li>
+          <li><strong>Install</strong>Open <code>TokenDog.dmg</code> and drag TokenDog into Applications. If macOS blocks the first launch, click Open Anyway in System Settings → Privacy &amp; Security.</li>
           <li><strong>Scan</strong>Click Start scan on first launch to import local records; add custom folders under Settings → Data Source.</li>
           <li><strong>Enable quotas (optional)</strong>Turn on platforms under Settings → Internet Quota and refresh. Configure menu bar items under Settings → Menu Bar &amp; Dynamic Island.</li>
         </ol>
@@ -218,6 +233,10 @@
       <details>
         <summary>Is TokenDog free?</summary>
         <p>Yes. TokenDog is open source, with both the installer and source code on GitHub.</p>
+      </details>
+      <details>
+        <summary>macOS blocks TokenDog the first time I open it.</summary>
+        <p>The installer is not yet notarized by Apple, so macOS blocks the first launch. Open TokenDog from Applications once and close the warning. Then go to System Settings → Privacy &amp; Security, find the message about TokenDog near the bottom, click Open Anyway, and confirm with your login password. You only need to do this once.</p>
       </details>
       <details>
         <summary>Does it run on Intel Macs, Windows, or Linux?</summary>
@@ -240,9 +259,11 @@
       <nav aria-label="Footer">
         <a href="https://github.com/xinyang20/TokenDog#readme">Documentation (Chinese)</a>
         <a href="https://github.com/xinyang20/TokenDog/releases">Releases</a>
+        <a href="https://github.com/xinyang20/TokenDog/blob/main/LICENSE">GPL-3.0 license</a>
         <a href="../assets/AppIcon-LICENSE.txt">Icon license</a>
       </nav>
     </div>
+    <p class="shell legal">Product names and trademarks mentioned on this site belong to their respective owners. TokenDog is an independent open-source project and is not affiliated with, endorsed by, or sponsored by them.</p>
   </footer>
 </body>
 </html>
