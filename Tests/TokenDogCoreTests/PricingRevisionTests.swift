@@ -254,6 +254,21 @@ struct PricingRevisionTests {
     #expect(PriceBook.valuation(event(.dsh, "deepseek", "deepseek-v4-pro")).reason == "缺适用的缓存写入单价或时长")
   }
 
+  @Test func kimiCacheWritesUseTheFiveMinuteRateTheTariffPublishes() throws {
+    let date = try instant("2026-12-04T13:21:10Z")
+    func reading(_ model: String) -> UsageEvent {
+      UsageEvent(id: "k", source: .droid, sessionID: "s", model: model, provider: "factory", timestamp: date,
+        input: 1_000_000, output: 1_000_000, cacheRead: 1_000_000, cacheWrite: 1_000_000, reportedTotal: 4_000_000)
+    }
+    let k3 = try #require(PriceBook.estimate(reading("kimi-k3")))
+    #expect(k3.amount == Decimal(string: "21.3") && k3.cacheWritePerMillion == 3 && k3.tierCode == "official_cache_5m")
+    let pro = try #require(PriceBook.estimate(reading("kimi-k3.1-pro")))
+    #expect(pro.amount == Decimal(string: "14.2") && pro.cacheWritePerMillion == 2 && pro.tierCode == "official_cache_5m")
+    let cursor = try #require(PriceBook.estimate(UsageEvent(id: "c", source: .cursor, sessionID: "s", model: "claude-opus-5-5",
+      provider: "cursor", timestamp: date, input: 0, output: 0, cacheRead: 0, cacheWrite: 1_000_000)))
+    #expect(cursor.amount == 5 && cursor.cacheWriteDefault == nil && cursor.tierCode == "official")
+  }
+
   @Test func claudeStatsCacheRecordsAndUndatedWindowsArePriced() throws {
     let day = try instant("2026-03-20T12:00:00Z")
     let daily = try #require(PriceBook.estimate(UsageEvent(id: "stats:2026-03-20:claude-opus-4-6", source: .claude,

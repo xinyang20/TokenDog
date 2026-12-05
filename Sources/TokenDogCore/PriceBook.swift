@@ -454,8 +454,8 @@ public enum PriceBook {
         // creation, and a Claude Code record without that split, uses the tariff's default
         // lifetime, which is its lowest creation price.
         let knownSplit = claudeTariff && event.cacheWrite1h != nil
-        let defaultTTL: CacheWriteDefault? = rates.write == nil && !knownSplit
-            ? row.defaultWriteDuration ?? (claudeTariff ? .fiveMinutes : nil) : nil
+        let defaultTTL: CacheWriteDefault? = knownSplit ? nil
+            : row.defaultWriteDuration ?? (rates.write == nil && claudeTariff ? .fiveMinutes : nil)
         let writeRate = rates.write ?? (knownSplit || defaultTTL != nil ? inputRate * 1.25 : nil)
         let longWrites = event.source == .claude ? min(max(event.cacheWrite1h ?? 0, 0), write) : 0
         guard longWrites == 0 || claudeTariff else { return (nil, "missing_write_rate") }
