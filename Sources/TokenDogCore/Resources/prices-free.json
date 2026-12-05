@@ -1,0 +1,11 @@
+{
+  "id": "free",
+  "name": "Free models",
+  "kind": "free",
+  "pages": [],
+  "domains": [],
+  "aliases": [],
+  "prices": [
+    {"models":["codex-auto-review","cursor auto","grok-bot-default","grok-bot-automation","grok-bot-cua","agent_review","swe-2-high","swe-2-max","swe-1-6-slow","compactor","summarizer","qwen/qwen3.8-27b","mimo-v2.6-pro-ultraspeed"],"input":0,"read":0,"write":0,"output":0,"source":"tokendog://prices/free","currency":"USD","since":"2020-01-01T00:00:00Z"}
+  ]
+}

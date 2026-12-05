@@ -175,7 +175,7 @@ struct FactoryDroidTests {
         #expect(try await models() == expected)
         #expect(try await service.sessions().first?.metadata.model == "多个模型")
         let fast = try #require(try await service.details(source: .droid).first { $0.event.total == 60 })
-        #expect(fast.estimate?.speedDefault == true)
+        #expect(fast.estimate?.speedDefault == false)
 
         let legacy = try UsageLedger(url: database)
         try legacy.db.execute("UPDATE events SET model=NULL; UPDATE scan_progress SET stamp='droid-v2|old'")

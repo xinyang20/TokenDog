@@ -1,0 +1,23 @@
+{
+  "id": "tencent",
+  "name": "Tencent Hy",
+  "kind": "vendor",
+  "checked": "2026-12-05",
+  "pages": ["https://cloud.tencent.com/document/product/1823/130055","https://www.tencentcloud.com/zh/document/product/1300/78937"],
+  "domains": ["cloud.tencent.com","www.tencentcloud.com"],
+  "aliases": ["tencent/","hunyuan/"],
+  "feeds": ["tencent-tokenhub"],
+  "prices": [
+    {"models":["hy4"],"input":3,"read":0.15,"output":9,"source":"https://cloud.tencent.com/document/product/1823/130055","currency":"CNY","since":"2026-11-04T00:00:00+08:00"},
+    {"models":["hy4"],"input":6,"read":0.3,"output":18,"source":"https://cloud.tencent.com/document/product/1823/130055","currency":"CNY","since":"2027-01-01T00:00:00+08:00"},
+    {"models":["hy4-flash"],"input":0.25,"read":0.01,"output":1,"source":"https://cloud.tencent.com/document/product/1823/130055","currency":"CNY","since":"2026-11-16T00:00:00+08:00"},
+    {"models":["hy4-flash"],"input":0.5,"read":0.02,"output":2,"source":"https://cloud.tencent.com/document/product/1823/130055","currency":"CNY","since":"2026-11-30T12:00:00+08:00"},
+    {"models":["hy4-preview"],"input":6,"read":0.3,"output":18,"source":"https://cloud.tencent.com/document/product/1823/130055","currency":"CNY","since":"2026-08-28T00:00:00+08:00"},
+    {"models":["hy3"],"input":1,"read":0.25,"output":4,"source":"https://cloud.tencent.com/document/product/1823/130055","currency":"CNY","since":"2026-07-06T00:00:00+08:00"},
+    {"models":["hy4"],"input":0.417,"read":0.021,"output":1.2505,"source":"https://www.tencentcloud.com/zh/document/product/1300/78937","currency":"USD","since":"2026-11-04T00:00:00+08:00"},
+    {"models":["hy4"],"input":0.834,"read":0.042,"output":2.501,"source":"https://www.tencentcloud.com/zh/document/product/1300/78937","currency":"USD","since":"2027-01-01T00:00:00+08:00"},
+    {"models":["hy4-flash"],"input":0.07,"read":0.003,"output":0.281,"source":"https://www.tencentcloud.com/zh/document/product/1300/78937","currency":"USD","since":"2026-11-16T00:00:00+08:00"},
+    {"models":["hy4-preview"],"input":0.834,"read":0.042,"output":2.501,"source":"https://www.tencentcloud.com/zh/document/product/1300/78937","currency":"USD","since":"2026-08-28T00:00:00+08:00"},
+    {"models":["hy3"],"input":0.132,"read":0.033,"output":0.528,"source":"https://www.tencentcloud.com/zh/document/product/1300/78937","currency":"USD","since":"2026-07-06T00:00:00+08:00"}
+  ]
+}

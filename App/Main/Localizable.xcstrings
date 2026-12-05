@@ -45573,6 +45573,88 @@
           }
         }
       }
+    },
+    "官方价目 · %lld 家厂商 · 核对于 %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offizielle Preise · %lld Anbieter · geprüft am %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Official Prices · %lld Vendors · Checked %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公式料金 · %lld 社 · 確認日 %@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "공식 가격 · %lld개 업체 · 확인일 %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "官方价目 · %lld 家厂商 · 核对于 %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "官方價目 · %lld 家廠商 · 核對於 %@"
+          }
+        }
+      }
+    },
+    "%@　%lld 个模型　核对于 %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@　%lld Modelle　geprüft am %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@　%lld models　checked %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@　%lld モデル　確認日 %@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@　모델 %lld개　확인일 %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@　%lld 个模型　核对于 %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@　%lld 個模型　核對於 %@"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

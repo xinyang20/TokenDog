@@ -4,6 +4,7 @@ import TokenDogCore
 struct PricesPane: View {
     @ObservedObject var store: DesktopStore
     @AppStorage("prices.showsRates", store: DemoMode.defaults) private var showsRates = false
+    @AppStorage("prices.showsVendors", store: DemoMode.defaults) private var showsVendors = false
     @State private var editingPrices = false
     @State private var priceSearch = ""
     @State private var priceVersion = ""
@@ -40,6 +41,30 @@ struct PricesPane: View {
                 }
             } else {
                 SettingsBlock { Text("尚无月汇率，美元和人民币分别显示。").font(Theme.small).foregroundStyle(Theme.muted) }
+            }
+        }
+        SettingsGroup {
+            let vendors = PriceBook.officialVendors
+            Button { showsVendors.toggle() } label: {
+                SettingsLine {
+                    Text(String(localized: "官方价目 · \(vendors.count) 家厂商 · 核对于 \(vendors.map(\.checked).max() ?? "—")"))
+                        .font(Theme.body).foregroundStyle(Theme.ink)
+                } control: {
+                    Image(systemName: showsVendors ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.accent)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityValue(showsVendors ? "1" : "0")
+            if showsVendors {
+                SettingsBlock {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(vendors) { vendor in
+                            let line = Text(String(localized: "\(vendor.name)　\(vendor.models) 个模型　核对于 \(vendor.checked)"))
+                            if let page = vendor.page {
+                                Link(destination: page) { line }.buttonStyle(.plain).help(page.absoluteString)
+                            } else { line }
+                        }
+                    }.font(Theme.label.monospacedDigit()).foregroundStyle(Theme.muted)
+                }
             }
         }
         let models = PriceBook.catalogModels.filter { priceSearch.isEmpty || $0.localizedCaseInsensitiveContains(priceSearch) }

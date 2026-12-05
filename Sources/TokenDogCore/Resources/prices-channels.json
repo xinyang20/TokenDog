@@ -1,0 +1,29 @@
+{
+  "id": "channels",
+  "name": "Channels",
+  "kind": "channel",
+  "pages": ["https://cursor.com/docs/models","https://opencode.ai/v2/docs/console/go/"],
+  "domains": ["cursor.com","forum.cursor.com","opencode.ai","github.com"],
+  "aliases": [],
+  "prices": [
+    {"models":["opencode-go/deepseek-v4.1-flash"],"input":0.15,"read":0.003,"output":0.6,"rule":"deepseek-go","source":"https://opencode.ai/v2/docs/console/go/","currency":"USD","since":"2026-11-05T00:00:00Z"},
+    {"models":["opencode-go/glm-5.3-flash"],"input":0.15,"read":0.03,"output":0.5,"source":"https://github.com/anomalyco/models.dev/blob/dev/providers/opencode-go/models/glm-5.3-flash.toml","currency":"USD","since":"2026-10-21T00:00:00Z"},
+    {"models":["cursor/gpt-5.4-medium"],"input":2.5,"read":0.25,"output":15,"rule":"long272k","source":"https://cursor.com/docs/models/gpt-5-4","currency":"USD","since":"2026-03-05T00:00:00Z"},
+    {"models":["cursor/gemini-2.5-flash"],"input":0.30,"read":0.03,"output":2.5,"source":"https://cursor.com/docs/models/gemini-2-5-flash","currency":"USD","since":"2026-11-05T00:00:00Z"},
+    {"models":["cursor/composer-2-fast"],"input":1.5,"read":0.35,"output":7.5,"source":"https://forum.cursor.com/t/composer-2-50-discount/155579/4","currency":"USD","since":"2026-03-23T00:00:00Z"},
+    {"models":["cursor/composer-2.5"],"input":0.5,"read":0.2,"output":2.5,"source":"https://cursor.com/docs/models/cursor-composer-2-5","currency":"USD","since":"2026-05-18T00:00:00Z"},
+    {"models":["cursor/composer-2.5-fast"],"input":3,"read":0.5,"output":15,"source":"https://cursor.com/docs/models/cursor-composer-2-5","currency":"USD","since":"2026-05-18T00:00:00Z"},
+    {"models":["opencode-go/minimax-m3.1-flash-free"],"input":0,"read":0,"output":0,"source":"https://github.com/anomalyco/models.dev/blob/dev/providers/opencode-go/models/minimax-m3.1-flash-free.toml","currency":"USD","since":"2026-10-21T00:00:00Z"},
+    {"models":["cursor/grok-4.5","cursor/cursor-grok-4.5-high"],"input":2,"read":0.5,"output":6,"source":"https://cursor.com/docs/models/grok-4-5","currency":"USD","since":"2026-11-05T00:00:00Z"},
+    {"models":["cursor/grok-4.6","cursor/cursor-grok-4.6-high","cursor/cursor-grok-4.6-medium"],"input":2,"read":0.5,"output":6,"source":"https://cursor.com/docs/models/grok-4-6","currency":"USD","since":"2026-11-05T00:00:00Z"},
+    {"models":["cursor/grok-4.6-fast","cursor/cursor-grok-4.6-high-fast"],"input":4,"read":1,"output":12,"source":"https://cursor.com/docs/models/grok-4-6","currency":"USD","since":"2026-11-05T00:00:00Z"},
+    {"models":["cursor/grok-4.7","cursor/grok-4.7-high"],"input":2,"read":0.5,"output":6,"rule":"grok47-aggregate","source":"https://cursor.com/docs/models/grok-4-7","currency":"USD","since":"2026-11-05T00:00:00Z"},
+    {"models":["cursor/grok-4.7-fast","cursor/grok-4.7-high-fast"],"input":4,"read":1,"output":12,"rule":"grok47-aggregate","source":"https://cursor.com/docs/models/grok-4-7","currency":"USD","since":"2026-11-05T00:00:00Z"},
+    {"models":["cursor/claude-opus-4-7","cursor/claude-opus-4-7-thinking-xhigh","cursor/claude-opus-4-7-thinking-high","cursor/claude-opus-4-7-max"],"input":5,"read":0.5,"write":6.25,"output":25,"rule":"claude-cache","source":"https://cursor.com/docs/models/claude-opus-4-7","currency":"USD","since":"2026-11-05T00:00:00Z"},
+    {"models":["cursor/claude-opus-4-6","cursor/claude-4.6-opus-high-thinking"],"input":5,"read":0.5,"write":6.25,"output":25,"rule":"claude-cache","source":"https://cursor.com/docs/models/claude-opus-4-6","currency":"USD","since":"2026-11-05T00:00:00Z"},
+    {"models":["cursor/claude-opus-5","cursor/claude-opus-5-thinking-high","cursor/claude-opus-5-low"],"input":5,"read":0.5,"write":6.25,"output":25,"rule":"claude-cache","source":"https://cursor.com/docs/models/claude-opus-5","currency":"USD","since":"2026-11-05T00:00:00Z"},
+    {"models":["cursor/claude-fable-5","cursor/claude-fable-5-thinking-high"],"input":10,"read":1,"write":12.5,"output":50,"rule":"claude-cache","source":"https://cursor.com/docs/models/claude-fable-5","currency":"USD","since":"2026-11-05T00:00:00Z"},
+    {"models":["cursor/claude-opus-5-5","cursor/claude-opus-5-5-medium"],"input":4,"read":0.2,"write":5,"output":20,"rule":"claude-cache","source":"https://cursor.com/docs/models/claude-opus-5-5","currency":"USD","since":"2026-11-05T00:00:00Z"},
+    {"models":["cursor/claude-sonnet-5-5","cursor/claude-sonnet-5-5-high"],"input":2,"read":0.1,"write":2.5,"output":10,"rule":"claude-cache","source":"https://cursor.com/docs/models/claude-sonnet-5-5","currency":"USD","since":"2026-11-05T00:00:00Z"}
+  ]
+}

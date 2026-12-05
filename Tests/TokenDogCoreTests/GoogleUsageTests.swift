@@ -57,7 +57,7 @@ import Testing
         #expect(AgyReport.supportsReports("1.5.8\n"))
         #expect(AgyReport.supportsReports("1.1.11"))
         for bad in ["1.1.10", "", "1.5.8-beta", "-1.1.11"] { #expect(!AgyReport.supportsReports(bad)) }
-        let json = #"{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[{"name":"Gemini","buckets":[{"id":"a","window":"5h","remaining_fraction":0.75},{"id":"b","window":"weekly","remaining_fraction":0}]},{"name":"Claude","buckets":[{"id":"c","window":"5h","remaining_fraction":1},{"id":"d","window":"weekly","remaining_fraction":0.5},{"id":"disabled","window":"5h","remaining_fraction":0,"disabled":true}]}]}}}"#
+        let json = #"{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[{"name":"Gemini","buckets":[{"id":"b","window":"weekly","remaining_fraction":0},{"id":"a","window":"5h","remaining_fraction":0.75}]},{"name":"Claude","buckets":[{"id":"c","window":"5h","remaining_fraction":1},{"id":"d","window":"weekly","remaining_fraction":0.5},{"id":"disabled","window":"5h","remaining_fraction":0,"disabled":true}]}]}}}"#
         let result = try AgyReport.decode(Data(json.utf8))
         #expect(result.key == "antigravity")
         #expect(result.snapshot.metrics.map(\.value) == [25, 100, 0, 50])

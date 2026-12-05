@@ -120,13 +120,45 @@ struct PriceRow: Codable, Equatable, Sendable {
     var isManual: Bool { source.absoluteString == "tokendog://prices/manual" }
 }
 
-public enum PriceBook {
-    private static let prices: [PriceRow] = {
-        guard let url = Bundle.module.url(forResource: "prices", withExtension: "json") else { return [] }
+struct PriceVendor: Decodable, Sendable {
+    enum Kind: String, Decodable, Sendable { case vendor, channel, free }
+    let id: String
+    let name: String
+    let kind: Kind
+    let checked: String?
+    let pages: [URL]
+    let domains: [String]
+    let aliases: [String]
+    var feeds: [String]?
+    let prices: [PriceRow]
+
+    static func decode(_ data: Data) throws -> PriceVendor {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return (try? decoder.decode([PriceRow].self, from: Data(contentsOf: url))) ?? []
-    }()
+        return try decoder.decode(PriceVendor.self, from: data)
+    }
+}
+
+public struct PriceVendorSummary: Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let checked: String
+    public let page: URL?
+    public let models: Int
+}
+
+public enum PriceBook {
+    static let vendorFiles: [URL] = (Bundle.module.urls(forResourcesWithExtension: "json", subdirectory: nil) ?? [])
+        .filter { $0.lastPathComponent.hasPrefix("prices-") }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    static let vendors: [PriceVendor] = vendorFiles.compactMap { try? PriceVendor.decode(Data(contentsOf: $0)) }
+    private static let prices: [PriceRow] = vendors.flatMap(\.prices)
+    static let aliasPrefixes: [String] = vendors.flatMap(\.aliases).sorted { $0.count > $1.count }
+    public static var officialVendors: [PriceVendorSummary] {
+        vendors.filter { $0.kind == .vendor }.map {
+            PriceVendorSummary(id: $0.id, name: $0.name, checked: $0.checked ?? "", page: $0.pages.first,
+                               models: Set($0.prices.flatMap(\.models)).count)
+        }
+    }
 
     static let historyURL: URL = {
         let process = ProcessInfo.processInfo
@@ -143,7 +175,7 @@ public enum PriceBook {
         return URL.applicationSupportDirectory.appending(path: "TokenDog/price-updates.json")
     }()
     static let updates = PriceUpdates(official: prices, url: historyURL)
-    static let rulesVersion = "2026.11.r5.8"
+    static let rulesVersion = "2026.12.r5.9"
     public static var catalogVersion: String { rulesVersion + "/" + updates.version }
     public static var catalogModels: [String] { updates.models }
     public static func rates(model: String, asOf time: Date = .now, provider: String? = nil, source recordedSource: SourceKind? = nil) -> MoneyEstimate? {
@@ -199,6 +231,10 @@ public enum PriceBook {
         }
         let exactGeminiID = geminiID(raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
         var model = canonicalModel(raw)
+        if catalog.official[model] == nil, catalog.candidates(model: model, provider: event.provider).isEmpty,
+           let prefix = aliasPrefixes.first(where: model.hasPrefix), catalog.official[String(model.dropFirst(prefix.count))] != nil {
+            model = String(model.dropFirst(prefix.count))
+        }
         // Keep the custom route as the ledger identity. For price lookup alone,
         // recognize a catalog model optionally followed by Factory's numeric slot.
         if event.source == .droid, model.hasPrefix("custom:"),

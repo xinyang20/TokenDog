@@ -64,7 +64,7 @@ struct FastModeTests {
     #expect(quote("gpt-5.5", "fast").estimate?.amount == Decimal(string: "8.75")!)
     #expect(quote("gpt-5.5", "fast", input: 300_000).reason == "unpriced_fast_mode")
     #expect(quote("gpt-6.1-terra", "ultrafast").reason == "unpriced_fast_mode")
-    #expect(quote("gpt-5.3-codex", "fast").reason == "unpriced_fast_mode")
+    #expect(quote("gpt-5.4-nano", "fast").reason == "unpriced_fast_mode")
     #expect(quote("gpt-6-astra", "flex").reason == "unknown_service_tier")
   }
 
@@ -102,9 +102,9 @@ struct FastModeTests {
       PriceBook.codedValuation(UsageEvent(id: "d", source: .devinCLI, sessionID: "s", model: model, provider: "devin",
         timestamp: date, input: input, output: 0, cacheRead: 0, cacheWrite: 0), catalog: catalog).estimate
     }
-    let inferred = try #require(devin("claude-opus-5-5-medium-fast"))
-    #expect(inferred.amount == 8 && inferred.speedDefault && inferred.tierCode == "official_fast_2x")
-    #expect(devin("claude-opus-5-5-fast")?.amount == 8)
+    let inferred = try #require(devin("claude-sonnet-5-5-medium-fast"))
+    #expect(inferred.amount == 4 && inferred.speedDefault && inferred.tierCode == "official_fast_2x")
+    #expect(devin("claude-opus-5-5-fast")?.amount == 8 && devin("claude-opus-5-5-medium-fast")?.tierCode == "official")
     // A published Fast rate takes precedence over the default.
     let published = try #require(devin("gpt-5.5-high-fast", input: 100_000))
     #expect(published.amount == Decimal(string: "1.25")! && !published.speedDefault)
@@ -119,7 +119,7 @@ struct FastModeTests {
     #expect(droid("claude-opus-5-5-fast")?.amount == 8)
     #expect(droid("custom:claude-opus-5-5-fast-0")?.amount == 8)
     let cached = try #require(droid("claude-opus-5-5-fast", write: 1_000_000))
-    #expect(cached.amount == 18 && cached.tierCode == "official_cache_5m_fast_2x")
+    #expect(cached.amount == 18 && cached.tierCode == "official_cache_5m")
     #expect(PriceBook.rates(model: "claude-opus-5-5-fast", asOf: date, source: .droid)?.inputPerMillion == 8)
     // Cursor publishes its own Fast tariffs. A variant without one stays unpriced.
     #expect(PriceBook.rates(model: "claude-opus-5-5-fast", asOf: date, provider: "cursor") == nil)
@@ -127,7 +127,7 @@ struct FastModeTests {
 
   @Test func claudeFastModeUsesTwiceTheStandardRate() throws {
     let date = try instant("2026-11-14T08:00:00Z")
-    var event = UsageEvent(id: "m", source: .claude, sessionID: "s", model: "claude-opus-5", provider: "anthropic",
+    var event = UsageEvent(id: "m", source: .claude, sessionID: "s", model: "claude-opus-4-8", provider: "anthropic",
                            timestamp: date, input: 1_000, output: 500, cacheRead: 2_000, cacheWrite: 3_000)
     event.cacheWrite1h = 0
     event.serviceMode = "fast"

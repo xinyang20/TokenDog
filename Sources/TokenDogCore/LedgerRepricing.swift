@@ -100,6 +100,7 @@ extension UsageLedger {
             if !scoped, last.hasPrefix("gemini-") {
                 matching.formUnion(["google/" + last, "models/" + last])
             }
+            if !scoped { matching.formUnion(PriceBook.aliasPrefixes.map { $0 + last }) }
             // A changed unscoped fallback on an official Droid model also affects custom model aliases.
             if !scoped {
                 matching.formUnion(models.filter { key in

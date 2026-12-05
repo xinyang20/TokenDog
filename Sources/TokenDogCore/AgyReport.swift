@@ -21,6 +21,7 @@ public enum AgyReport {
         var keys = Set<String>()
         for group in groups {
             guard let name = group.string("name"), let buckets = group["buckets"] as? [LogFields] else { continue }
+            let first = samples.count
             for bucket in buckets {
                 guard bucket["disabled"] as? Bool != true, let id = bucket.string("id"),
                       let window = bucket.string("window") else { continue }
@@ -36,6 +37,8 @@ public enum AgyReport {
                                      durationMinutes: cycle == .weekly ? 10080 : cycle == .fiveHours ? 300 : nil,
                                      percentUsed: fraction.map { (1 - $0) * 100 }, remaining: remaining, unit: unit))
             }
+            let ordered = samples[first...].enumerated().sorted { ($0.element.durationMinutes ?? .max, $0.offset) < ($1.element.durationMinutes ?? .max, $1.offset) }
+            samples.replaceSubrange(first..., with: ordered.map(\.element))
         }
         guard !samples.isEmpty else { throw QuotaFailure.unavailable }
         return ("antigravity", GoogleQuota.snapshot(samples, time: time))
