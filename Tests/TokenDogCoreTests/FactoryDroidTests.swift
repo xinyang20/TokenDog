@@ -94,9 +94,11 @@ struct FactoryDroidTests {
         // This session mixes hosted and custom models; its delta stays local.
         #expect(period.unattributed.records == 0 && period.confirmed.records == 0)
         let all = try await service.totals()
-        #expect(all.tokens == 126 && all.pricedEvents == 0)
+        #expect(all.tokens == 126 && all.events == 2 && all.pricedEvents == 2 && all.pricedTokens == 126)
+        #expect(all.money.map(\.tier) == [LedgerVocabulary.tierLabel("free")] && all.money.allSatisfy { $0.usd == 0 })
         let details = try await service.details(source: .droid)
         #expect(details.allSatisfy { $0.event.model == nil && $0.event.contextTokens == nil })
+        #expect(details.allSatisfy { $0.estimate?.amount == 0 && $0.estimate?.tierCode == "free" })
         let transcript = try await SessionTranscript.read(source: src, sessionID: "s")
         #expect(transcript.messages.map(\.role) == ["user", "assistant", "assistant"])
         try Data("{".utf8).write(to: file)

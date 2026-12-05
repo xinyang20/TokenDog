@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import TokenDogCore
 
-@Test func knownUsageIsValuedOnceAndUndatedRecordsRemainUnknown() throws {
+@Test func knownUsageIsValuedOnceAndUndatedRecordsCarryTheEarliestRate() throws {
     let time = Date(timeIntervalSince1970: 1_800_000_000)
     let rate = PriceRow(models: ["fixture"], currency: "USD", source: URL(string: "https://example.org/price")!,
                         since: time, input: 1, output: 2, read: 0.1, write: nil, rule: nil)
@@ -13,7 +13,8 @@ import Testing
     #expect(PriceBook.estimate(row(at: time), using: [rate])?.amount == Decimal(string: "1.02"))
     #expect(PriceBook.estimate(row(at: time.addingTimeInterval(-1)), using: [rate])?.isCarriedForward == true)
     #expect(PriceBook.estimate(row(at: time), using: [rate])?.isCarriedForward == false)
-    #expect(PriceBook.estimate(row(at: nil), using: [rate]) == nil)
+    let undated = try #require(PriceBook.estimate(row(at: nil), using: [rate]))
+    #expect(undated.amount == Decimal(string: "1.02") && undated.isCarriedForward)
     #expect(PriceBook.estimate(row(at: time, write: 1), using: [rate]) == nil)
 }
 
