@@ -100,7 +100,8 @@ struct SubscriptionWindowTests {
         #expect(previous.end == epoch.addingTimeInterval(10) && previous.endedEarly && previous.latest.percentUsed == 100)
         // A newer reset with no later reading is not confirmed and cannot hide the active window.
         let spurious = SubscriptionWindowRecord.group([codex(-600, old, 40), codex(10, fresh, 0), codex(20, old, 41)])
-        #expect(spurious.count == 2 && spurious.first?.latest.percentUsed == 41 && spurious.first?.end == epoch.addingTimeInterval(old))
+        #expect(spurious.count == 1 && spurious.first?.latest.percentUsed == 41 && spurious.first?.end == epoch.addingTimeInterval(old))
+        #expect(spurious.first?.start == epoch.addingTimeInterval(old - week) && spurious.first?.endedEarly == false)
     }
 
     @Test func unstartedRollingWindowsDoNotBecomeHistory() throws {
@@ -116,6 +117,33 @@ struct SubscriptionWindowTests {
         let quietDays = [sample(-day + 600, end: 0, cycle: .daily, percent: 0), sample(600, end: day, cycle: .daily, percent: 0)]
         let calendar = SubscriptionWindowRecord.group(quietDays)
         #expect(calendar.count == 2 && calendar.allSatisfy { !$0.isUnstarted })
+    }
+
+    @Test func idleCarryOverAfterResetIsDroppedWhenTheMeterStartsRolling() throws {
+        let hours = 5 * 3600.0
+        let used = [sample(0, end: hours, percent: 10), sample(hours - 60, end: hours, percent: 15)]
+        let carried = [sample(hours + 210, end: 2 * hours, percent: 0), sample(hours + 1800, end: 2 * hours, percent: 0)]
+        let rolling = [2100.0, 2400].map { sample(hours + $0, end: 2 * hours + $0 - 1, percent: 0) }
+        let rows = SubscriptionWindowRecord.group(used + carried + rolling)
+        let history = rows.filter { !$0.isUnstarted }
+        #expect(rows.count == 2 && history.count == 1)
+        #expect(history[0].end == epoch.addingTimeInterval(hours) && !history[0].endedEarly && history[0].observationCount == 2)
+        // Without a rolling reading the carried window is still the provider's current answer.
+        let waiting = SubscriptionWindowRecord.group(used + carried)
+        #expect(waiting.count == 2 && waiting[0].latest == carried[1] && !waiting[0].endedEarly)
+    }
+
+    @Test func idleReadingInsideAStartedWindowDoesNotSplitIt() throws {
+        let hours = 5 * 3600.0
+        let points = [sample(0, end: hours, percent: 0.6), sample(300, end: 300 + hours - 1, percent: 0),
+                      sample(600, end: hours, percent: 1), sample(900, end: 900 + hours - 1, percent: 0),
+                      sample(1200, end: 1200 + hours - 1, percent: 0), sample(3600, end: 3600 + hours, percent: 1)]
+        let rows = SubscriptionWindowRecord.group(points)
+        #expect(rows.count == 2)
+        let current = try #require(rows.first), earlier = try #require(rows.last)
+        #expect(current.start == epoch.addingTimeInterval(3600) && current.observationCount == 1)
+        #expect(earlier.start == epoch && earlier.observationCount == 2 && earlier.latest.percentUsed == 1)
+        #expect(earlier.end == epoch.addingTimeInterval(899) && earlier.endedEarly)
     }
 
     @Test func adjacentMonthlyResetsNeedExactlyOneObservedPeriod() throws {

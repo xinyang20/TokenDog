@@ -173,6 +173,8 @@ public struct SubscriptionWindowRecord: Identifiable, Equatable, Sendable {
     public private(set) var truncatedAtObservation = false
     /// Every reading was unused and the window would start at the first reading.
     public private(set) var isUnstarted = false
+    /// Every reading reported no usage.
+    private var isIdle = false
     public let capSample: SubscriptionWindowSample?
     public var plan: SubscriptionPlan { latest.plan }
     public var pool: SubscriptionPool { latest.pool }
@@ -257,11 +259,15 @@ public struct SubscriptionWindowRecord: Identifiable, Equatable, Sendable {
             guard !cluster.isEmpty else { return }
             var next = makeRecord(cluster, outside: false)
             // Before first use, rolling meters report a reset one period after every reading.
-            next.isUnstarted = cluster.allSatisfy(\.reportsNoUsage)
+            next.isIdle = cluster.allSatisfy(\.reportsNoUsage)
+            next.isUnstarted = next.isIdle
                 && cluster[cluster.count - 1].bounds.start.map { $0 >= cluster[0].observedAt.addingTimeInterval(-tolerance) } == true
             cluster.removeAll(keepingCapacity: true)
             // Only the newest placeholder can still describe the current state.
             if windows.last?.isUnstarted == true { windows.removeLast() }
+            // After a reset some meters carry an unused window forward until they start rolling.
+            // An unused window replaced before its reset carries no information.
+            if let last = windows.last, last.isIdle, let end = last.end, end > next.first.observedAt { windows.removeLast() }
             if next.start == nil, let end = next.end {
                 if let prior = windows.last?.end, prior <= next.first.observedAt, adjacent(prior, end, cycle: next.cycle) {
                     next.start = prior
@@ -305,6 +311,19 @@ public struct SubscriptionWindowRecord: Identifiable, Equatable, Sendable {
             if !cluster.isEmpty, reset < earliestPrediction.addingTimeInterval(-tolerance),
                windows.contains(where: { window in window.latest.resetsAt.map { abs($0.timeIntervalSince(reset)) <= tolerance } == true }),
                ordered[(index + 1)...].contains(where: { current($0.resetsAt) }) {
+                continue
+            }
+            // Gemini can briefly report an unused rolling meter inside a started window. Skip such a
+            // reading when the next measured reading returns to the window and no later reading
+            // confirms the rolling reset, which a banked reset would.
+            func placeholder(_ sample: SubscriptionWindowSample) -> Bool {
+                sample.reportsNoUsage && sample.bounds.start.map { $0 >= sample.observedAt.addingTimeInterval(-tolerance) } == true
+            }
+            let later = ordered[(index + 1)...].lazy
+            if placeholder(point), !current(reset), cluster.contains(where: { !$0.reportsNoUsage }),
+               let resumed = later.prefix(while: { $0.observedAt < latestPrediction }).first(where: { !placeholder($0) }),
+               current(resumed.resetsAt),
+               !later.prefix(while: { $0.observedAt < reset }).contains(where: { $0.resetsAt.map { abs($0.timeIntervalSince(reset)) <= tolerance } == true }) {
                 continue
             }
             if let first = cluster.first, let anchor = first.resetsAt {
