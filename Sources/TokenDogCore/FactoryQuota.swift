@@ -13,6 +13,7 @@ enum FactoryQuota {
         }
 
         let limits = try object(payload)
+        if limits.field("limits")?.field("standard") == nil, limits["hasActiveSubscription"] as? Bool == false { throw QuotaFailure.noPlan }
         let data: LogFields
         if let mode = limits["usesTokenRateLimitsBilling"] as? NSNumber, CFGetTypeID(mode) == CFBooleanGetTypeID() {
             data = mode.boolValue ? limits : try await read("/api/organization/subscription/usage?useCache=true")

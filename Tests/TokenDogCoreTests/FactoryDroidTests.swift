@@ -243,13 +243,13 @@ struct FactoryDroidTests {
     }
 
     @Test func factoryHTTPFailuresAndUnexpectedBillingShape() async throws {
-        for status in [401, 403, 429] {
+        for status in [401, 402, 403, 429] {
             do {
                 try QuotaClient.check(status, provider: .factory, data: Data(), retryAfter: "120")
                 Issue.record("Expected HTTP failure")
             } catch let error as QuotaFailure {
                 switch (status, error) {
-                case (401, .credential), (403, .forbidden): break
+                case (401, .credential), (403, .forbidden), (402, .noPlan): break
                 case (429, .rateLimited(let until)): #expect(until != nil)
                 default: Issue.record("Wrong Factory HTTP classification")
                 }
@@ -263,6 +263,13 @@ struct FactoryDroidTests {
             }
             Issue.record("Expected malformed response")
         } catch QuotaFailure.invalidFormat {}
+        do {
+            _ = try await FactoryQuota.fetch(Data(#"{"hasActiveSubscription":false,"extraUsageBalanceCents":0}"#.utf8), request: request) { _ in
+                Issue.record("Unexpected request after the subscription lapsed")
+                return Data()
+            }
+            Issue.record("Expected missing subscription")
+        } catch QuotaFailure.noPlan {}
     }
 
     @Test func newCounterCannotDoubleCountHistoricalUsage() async throws {

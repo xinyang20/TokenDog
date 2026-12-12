@@ -163,6 +163,41 @@ import XCTest
         XCTAssertFalse(center.menuQuotaOptions(at: observed).contains { $0.id == balance.id })
     }
 
+    func testLapsedFactorySubscriptionHidesItsLastReadingUntilANewReading() throws {
+        let suite = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let folder = FileManager.default.temporaryDirectory.appending(path: suite)
+        defer {
+            prefs.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let center = QuotaCenter(historyDirectory: folder, visibilityDefaults: prefs, accountDefaults: prefs)
+        center.applyReadingEnabled(true, for: .factory)
+        let payload = #"{"usesTokenRateLimitsBilling":true,"limits":{"standard":{"fiveHour":{"usedPercent":100,"secondsRemaining":60},"weekly":{"usedPercent":100,"secondsRemaining":600}}}}"#
+        var api = try QuotaDecoder.decode(Data(payload.utf8), for: .factory, at: observed)
+        api.plan = "Factory Pro Plan"
+        try center.acceptProvider(api, for: .factory)
+        XCTAssertFalse(center.lines(for: "factory", now: observed).isEmpty)
+
+        center.rejectProvider(.factory, error: QuotaFailure.noPlan)
+        for state in [center, QuotaCenter(historyDirectory: folder, visibilityDefaults: prefs, accountDefaults: prefs)] {
+            XCTAssertNil(state.displayedSnapshot("factory"))
+            XCTAssertTrue(state.lines(for: "factory", now: observed).isEmpty)
+            XCTAssertTrue(state.favoriteLines(at: observed).isEmpty)
+            XCTAssertTrue(state.menuQuotaOptions(at: observed).isEmpty)
+            XCTAssertEqual(state.displayedIssue("factory")?.label, "无订阅")
+        }
+
+        let reopened = QuotaCenter(historyDirectory: folder, visibilityDefaults: prefs, accountDefaults: prefs)
+        reopened.applyReadingEnabled(true, for: .factory)
+        var renewed = try QuotaDecoder.decode(Data(payload.utf8), for: .factory, at: observed.addingTimeInterval(60))
+        renewed.plan = api.plan
+        try reopened.acceptProvider(renewed, for: .factory)
+        XCTAssertNil(reopened.displayedIssue("factory"))
+        XCTAssertEqual(reopened.displayedSnapshot("factory")?.plan, "Factory Pro Plan")
+        XCTAssertFalse(QuotaCenter(historyDirectory: folder, visibilityDefaults: prefs, accountDefaults: prefs).lapsed.contains(.factory))
+    }
+
     func testFactoryManualAndAPIMenuSelectionsFollowTheDisplayedAccount() async throws {
         let center = QuotaCenter(demoState: .empty)
         let window = SubscriptionWindowSample(plan: .factory, pool: .factoryStandard, scope: "",

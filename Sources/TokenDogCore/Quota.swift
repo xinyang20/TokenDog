@@ -270,6 +270,7 @@ public enum QuotaClient {
         if provider == .devin, body.contains("no organizations found for auth1 user") { throw QuotaFailure.organization }
         switch code {
         case 401: throw QuotaFailure.credential
+        case 402 where provider == .factory: throw QuotaFailure.noPlan
         case 403 where provider == .go && (body.contains("subscription") || body.contains("not subscribed")): throw QuotaFailure.noPlan
         case 403: throw QuotaFailure.forbidden
         case 429:

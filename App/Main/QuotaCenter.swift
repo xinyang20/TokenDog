@@ -216,6 +216,7 @@ final class QuotaCenter: ObservableObject {
     }
     @Published private(set) var status: [QuotaProvider: String] = [:]
     @Published private(set) var problems: [QuotaProvider: QuotaProblem] = [:]
+    @Published private(set) var lapsed: Set<QuotaProvider> = []
     private enum MenuReadFailure: Equatable {
         case stale(scope: String)
         case invalid(scope: String)
@@ -331,6 +332,7 @@ final class QuotaCenter: ObservableObject {
         claudeFromCache = defaults.bool(forKey: "quota.claude.fromCache")
         manualScopes = defaults.dictionary(forKey:"quota.manualWindowScopes") as? [String:String] ?? [:]
         enabled = Set(QuotaProvider.allCases.filter { accountDefaults.bool(forKey: "quota.enabled." + $0.rawValue) })
+        lapsed = Set((defaults.stringArray(forKey: "quota.lapsed") ?? []).compactMap(QuotaProvider.init(rawValue:)))
         for (key, scope) in scopes {
             if key == "codex.rpc" { continue }
             if key == "cursor.auto", lastProviderAttempt["cursor"] != nil { continue }
@@ -612,6 +614,7 @@ final class QuotaCenter: ObservableObject {
         defaults.set(scopes, forKey: "quota.scopes")
         snapshots[provider.rawValue] = nil
         if historyRequested { queueHistory([]) }
+        setLapsed(false, provider)
         status[provider] = String(localized: "凭据已移除")
     }
 
@@ -662,6 +665,12 @@ final class QuotaCenter: ObservableObject {
         status[provider] = String(localized: "已更新")
     }
 
+    private func setLapsed(_ value: Bool, _ provider: QuotaProvider) {
+        guard lapsed.contains(provider) != value else { return }
+        if value { lapsed.insert(provider) } else { lapsed.remove(provider) }
+        if demoState == nil { defaults.set(lapsed.map(\.rawValue).sorted(), forKey: "quota.lapsed") }
+    }
+
     func rejectProvider(_ provider: QuotaProvider, error: Error) {
         let scope = scopes[provider.rawValue]
         if let scope, menuReadFailures[provider] != .invalid(scope: scope) {
@@ -672,6 +681,7 @@ final class QuotaCenter: ObservableObject {
             case .credential, .forbidden, .organization, .noPlan:
                 menuReadFailures[provider] = scope.map { .invalid(scope: $0) }
                 applyReadingEnabled(false, for: provider)
+                if case .noPlan = failure { setLapsed(true, provider) }
             case .rateLimited(let until):
                 retryAfter[provider] = until ?? .now.addingTimeInterval(900)
                 schedule()
@@ -751,6 +761,7 @@ final class QuotaCenter: ObservableObject {
             scopes[key] = scope
             if isLatest { snapshots[key] = snapshot }
             queueHistory(samples)
+            if isLatest, let provider = QuotaProvider(rawValue: key) { setLapsed(false, provider) }
             return
         }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -769,6 +780,7 @@ final class QuotaCenter: ObservableObject {
         if isLatest { snapshots[key] = snapshot }
         queueHistory(samples)
         scheduleResetDisplay()
+        if isLatest, let provider = QuotaProvider(rawValue: key) { setLapsed(false, provider) }
     }
 }
 
@@ -1003,13 +1015,14 @@ extension QuotaCenter {
         }
         if key == "geminiWeb", snapshots[key] == nil { return snapshots["geminiWeb.manual"] }
         if key == "factory", let manual = snapshots["factory.manual"],
-           snapshots[key] == nil || prefersManualFactory { return manual }
+           snapshots[key] == nil || prefersManualFactory || lapsed.contains(.factory) { return manual }
         if key == "codex" { return liveCodex?.snapshot }
         if key == "claude" { return desktopEnabled.contains(key) || demoState != nil ? snapshots[key] : nil }
         if key == "cursor" {
             if showsManualCursor || !desktopEnabled.contains(key) { return snapshots[key] }
             return cursorReading?.snapshot ?? (demoState != nil && desktopProblems[key] == nil ? snapshots[key] : nil)
         }
+        if let provider = QuotaProvider(rawValue: key), lapsed.contains(provider) { return nil }
         return snapshots[key]
     }
 

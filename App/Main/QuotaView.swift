@@ -208,7 +208,7 @@ extension QuotaCenter {
     func displayedIssue(_ key: String) -> QuotaProblem? {
         if key == "factory" && displaysManualFactory { return nil }
         if key == "cursor" && showsManualCursor { return nil }
-        return desktopProblems[key] ?? QuotaProvider(rawValue: key).flatMap { problems[$0] }
+        return desktopProblems[key] ?? QuotaProvider(rawValue: key).flatMap { problems[$0] ?? (lapsed.contains($0) ? QuotaProblem(QuotaFailure.noPlan) : nil) }
     }
 }
 
