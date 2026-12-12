@@ -31,6 +31,11 @@ struct CursorQuotaTests {
     #expect(snapshot.windowSamples?.map(\.pool) == [.cursorModels, .otherModels, .grokBot])
     #expect(snapshot.windowSamples?.allSatisfy { $0.origin == .provider && $0.cap == nil } == true)
     #expect(snapshot.metrics[0].reset != snapshot.metrics[2].reset)
+    #expect(snapshot.billing?.periodStart == (try Date.ISO8601FormatStyle().parse("2026-09-01T00:00:00Z")))
+    #expect(snapshot.billing?.periodEnd == (try Date.ISO8601FormatStyle().parse("2026-10-01T00:00:00Z")))
+    #expect(snapshot.billing?.planName == nil)
+    let named = try decode(usage, #"{"planInfo":{"planName":" Pro ","includedUsagePeriod":"INCLUDED_USAGE_PERIOD_MONTHLY"}}"#, sand)
+    #expect(named.billing?.planName == "Pro")
     let noOther = try decode(
       #"{"planUsage":{"autoPercentUsed":0}}"#, plan,
       #"{"includedLimitZero":true,"usagePercent":90}"#)

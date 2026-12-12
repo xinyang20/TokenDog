@@ -10,10 +10,6 @@ extension QuotaCenter {
     }
 }
 
-extension CodexBankedResets {
-    static let warningInterval: TimeInterval = 7 * 24 * 60 * 60
-}
-
 struct BankedResetView: View {
     let inventory: CodexBankedResets
     let now: Date
@@ -25,10 +21,7 @@ struct BankedResetView: View {
             if !text.characters.isEmpty { text += AttributedString(" · ") }
             var stamp = AttributedString(Calendar.current.isDate(now, equalTo: date, toGranularity: .year)
                 ? QuotaClock.time(date) : windowDate(date))
-            let remaining = date.timeIntervalSince(now)
-            if remaining > 0 && remaining < CodexBankedResets.warningInterval {
-                stamp.foregroundColor = Theme.danger
-            }
+            if let color = ExpiryReminder(remaining: date.timeIntervalSince(now)).color { stamp.foregroundColor = color }
             text += stamp
         }
         return text

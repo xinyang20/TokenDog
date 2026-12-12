@@ -35,7 +35,6 @@ struct GoogleOneSettings: View {
     @ObservedObject var center: QuotaCenter
     @Environment(\.dismiss) private var dismiss
     @State private var draft: GoogleMembership
-    @State private var price: String
     @State private var observed = Date.now
     @State private var json = ""
     @State private var message: String?
@@ -47,7 +46,6 @@ struct GoogleOneSettings: View {
         self.center = center
         let value = center.googleMembership ?? GoogleMembership()
         _draft = State(initialValue: value)
-        _price = State(initialValue: value.price.map { NSDecimalNumber(decimal: $0).stringValue } ?? "")
     }
 
     var body: some View {
@@ -62,14 +60,6 @@ struct GoogleOneSettings: View {
                         Text("未知").tag("")
                         Text("个人").tag("individual")
                         Text("家庭").tag("family")
-                    }
-                    HStack {
-                        TextField("价格", text: $price)
-                        TextField("货币代码", text: $draft.currency)
-                    }
-                    Toggle("已知续订日期", isOn: Binding(get: { draft.renewal != nil }, set: { draft.renewal = $0 ? .now : nil }))
-                    if draft.renewal != nil {
-                        DatePicker("续订日期", selection: Binding(get: { draft.renewal ?? .now }, set: { draft.renewal = $0 }), displayedComponents: .date)
                     }
                     DatePicker("观测时间", selection: $draft.observedAt, in: ...Date.now)
                     Button("保存套餐") { saveMembership() }
@@ -114,7 +104,7 @@ struct GoogleOneSettings: View {
         } actions: {
             if center.googleMembership != nil {
                 Button("移除套餐", role: .destructive) {
-                    perform { try center.saveGoogleMembership(nil); draft = GoogleMembership(); price = "" }
+                    perform { try center.saveGoogleMembership(nil); draft = GoogleMembership() }
                 }
             }
             Spacer()
@@ -126,13 +116,7 @@ struct GoogleOneSettings: View {
 
     private func saveMembership() {
         perform {
-            let n = Decimal(string: price, locale: Locale(identifier: "en_US_POSIX"))
-            let currency = draft.currency.trimmingCharacters(in: .whitespaces).uppercased()
-            guard !draft.tier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  price.isEmpty || (price.range(of: #"^[0-9]+(\.[0-9]+)?$"#, options: .regularExpression) != nil && n != nil &&
-                    currency.range(of: #"^[A-Z]{3}$"#, options: .regularExpression) != nil) else { throw QuotaFailure.invalidFormat }
-            draft.price = price.isEmpty ? nil : n
-            draft.currency = currency
+            guard !draft.tier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw QuotaFailure.invalidFormat }
             try center.saveGoogleMembership(draft)
         }
     }

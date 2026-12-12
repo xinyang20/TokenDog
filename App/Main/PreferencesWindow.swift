@@ -151,6 +151,7 @@ private struct GeneralPane: View {
     @ObservedObject var store: DesktopStore
     @State private var enabledLogin = false
     @State private var loginInfo: String?
+    @AppStorage(SubscriptionTermSettings.enabledKey, store: DemoMode.defaults) private var subscriptionTerms = false
     var body: some View {
         PageHeading(title: String(localized: "通用"), subtitle: String(localized: "语言、登录启动和会话显示"))
         SettingsGroup {
@@ -167,6 +168,11 @@ private struct GeneralPane: View {
         SettingsGroup(String(localized: "会话")) {
             SettingsToggle(String(localized: "隐藏 Codex 自动审核会话"),
                            detail: String(localized: "只影响会话页和总览的最近会话，用量统计不变。"), isOn: $store.hidesCodexAutoReview)
+        }
+        SettingsGroup(String(localized: "订阅周期")) {
+            SettingsToggle(String(localized: "在额度页管理订阅周期"),
+                           detail: String(localized: "在额度卡上按你填写的套餐价格显示续费提醒和回本比例。默认不读取账户信息，总览等总金额仍只显示 API 等价值。"),
+                           isOn: $subscriptionTerms)
         }
     }
 }

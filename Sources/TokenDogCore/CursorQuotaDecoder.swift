@@ -145,9 +145,14 @@ enum CursorQuotaDecoder {
       guard let pct = sample.percentUsed else { return nil }
       return QuotaMetric(sample.label, pct, "%", sample.resetsAt)
     }
-    return QuotaSnapshot(
+    var snapshot = QuotaSnapshot(
       observedAt: now, metrics: metrics, plan: planName,
       windowSamples: samples)
+    let billing = QuotaBillingHint(
+      planName: (info?.string("planName")?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 },
+      periodStart: invoiceStart, periodEnd: invoiceEnd)
+    snapshot.billing = billing.isEmpty ? nil : billing
+    return snapshot
   }
 
   private static func boolean(_ raw: Any?) -> Bool? {

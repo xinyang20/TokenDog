@@ -5,9 +5,9 @@ import TokenDogCore
 final class MoneyDisplay: ObservableObject, @unchecked Sendable {
     static let shared = MoneyDisplay()
     let objectWillChange = ObservableObjectPublisher()
-    private let lock = NSLock()
+    fileprivate let lock = NSLock()
     private var mode = MoneyMode.automatic
-    private var rates: [MonthlyRate] = []
+    fileprivate var rates: [MonthlyRate] = []
 
     func configure(_ mode: MoneyMode, rates: [MonthlyRate]) {
         let changed = lock.withLock {
@@ -47,5 +47,11 @@ extension LedgerDetail {
         let bucket = MoneyBucket(month: ExchangeRates.month(date), source: event.source, channel: event.billingChannelLabel,
                                  tier: price.tier, usd: price.currency == "USD" ? value : nil, cny: price.currency == "CNY" ? value : nil)
         return MoneyDisplay.shared.value([bucket])
+    }
+}
+
+extension MoneyDisplay {
+    func subscriptionValue(_ money: [MoneyBucket], price: SubscriptionPrice) -> SubscriptionValue {
+        SubscriptionValue(money: money, price: price, rates: lock.withLock { rates })
     }
 }

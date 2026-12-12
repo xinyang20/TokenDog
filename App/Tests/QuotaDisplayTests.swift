@@ -6,19 +6,19 @@ import XCTest
 @testable import TokenDog
 
 @MainActor final class QuotaDisplayTests: XCTestCase {
-    func testOnlyBankedResetDatesStrictlyInsideSevenDaysAreHighlighted() throws {
+    func testBankedResetDatesUseSevenAndThreeDayReminderColors() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let week: TimeInterval = 7 * 86_400
-        let dates = [-1, 0, 1, week - 1, week, week + 1].map { now.addingTimeInterval($0) }
-        for (date, highlighted) in zip(dates, [false, false, true, true, false, false]) {
-            let stamp = BankedResetView.expirationTimes([date], now: now)
-            XCTAssertEqual(stamp.foregroundColor, highlighted ? Theme.danger : nil)
+        let day: TimeInterval = 86_400
+        let offsets = [-1, 0, 1, 3 * day, 3 * day + 1, 7 * day - 1, 7 * day, 7 * day + 1]
+        let dates = offsets.map { now.addingTimeInterval($0) }
+        let colors: [Color?] = [nil, nil, Theme.danger, Theme.danger, Theme.warning, Theme.warning, Theme.warning, nil]
+        for (date, color) in zip(dates, colors) {
+            XCTAssertEqual(BankedResetView.expirationTimes([date], now: now).foregroundColor, color)
         }
-        let mixed = BankedResetView.expirationTimes([dates[2], dates[4]], now: now)
-        let emphasized = mixed.runs.filter { $0.foregroundColor == Theme.danger }
-        XCTAssertEqual(emphasized.count, 1)
-        let range = try XCTUnwrap(emphasized.first?.range)
-        XCTAssertEqual(String(mixed[range].characters), QuotaClock.time(dates[2]))
+        let mixed = BankedResetView.expirationTimes([dates[2], dates[4], dates[7]], now: now)
+        XCTAssertEqual(mixed.runs.compactMap(\.foregroundColor), [Theme.danger, Theme.warning])
+        let urgent = try XCTUnwrap(mixed.runs.first { $0.foregroundColor == Theme.danger }?.range)
+        XCTAssertEqual(String(mixed[urgent].characters), QuotaClock.time(dates[2]))
     }
 
     func testWindowUsageIsEnabledByDefaultAndRemembersChanges() throws {

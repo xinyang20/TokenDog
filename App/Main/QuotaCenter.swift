@@ -231,6 +231,7 @@ final class QuotaCenter: ObservableObject {
     private var generations: [QuotaProvider: UUID] = [:]
     private var retryAfter: [QuotaProvider: Date] = [:]
     @Published private(set) var googleMemberships: [String: GoogleMembership] = [:]
+    @Published private(set) var subscriptionTerms: [SubscriptionTerm] = []
     @Published private(set) var agyProjection: URL?
     @Published private(set) var linkedAgyProfile: String?
     private var prefersManualFactory = false
@@ -314,6 +315,7 @@ final class QuotaCenter: ObservableObject {
                 }
                 archivedRecords = SubscriptionWindowRecord.group(demoHistory)
                 windowHistory = archivedRecords
+                subscriptionTerms = SubscriptionTerm.demo(now: now)
             }
             return
         }
@@ -333,6 +335,9 @@ final class QuotaCenter: ObservableObject {
         manualScopes = defaults.dictionary(forKey:"quota.manualWindowScopes") as? [String:String] ?? [:]
         enabled = Set(QuotaProvider.allCases.filter { accountDefaults.bool(forKey: "quota.enabled." + $0.rawValue) })
         lapsed = Set((defaults.stringArray(forKey: "quota.lapsed") ?? []).compactMap(QuotaProvider.init(rawValue:)))
+        subscriptionTerms = defaults.data(forKey: Self.subscriptionTermsKey)
+            .flatMap { try? JSONDecoder().decode(SubscriptionTermDocument.self, from: $0).terms } ?? []
+        migrateGoogleMembershipBilling()
         for (key, scope) in scopes {
             if key == "codex.rpc" { continue }
             if key == "cursor.auto", lastProviderAttempt["cursor"] != nil { continue }
@@ -973,6 +978,57 @@ extension QuotaCenter {
         queueHistory(SubscriptionWindowSample.sourceSamples(snapshot, provider: key, scope: scope))
     }
 
+    static let subscriptionTermsKey = "quota.subscriptionTerms"
+
+    /// A card holds one record today. The account in the binding is reserved for cards that
+    /// will show several sign-ins of the same platform.
+    func subscriptionTerm(for key: String) -> SubscriptionTerm? {
+        let account = menuQuotaScope(for: key)
+        let matches = subscriptionTerms.filter { $0.binding.matches(card: key, account: account) }
+        return matches.first { $0.binding.account != nil } ?? matches.first
+    }
+
+    func saveSubscriptionTerm(_ term: SubscriptionTerm) throws {
+        var updated = subscriptionTerms.filter { $0.id != term.id }
+        updated.append(term)
+        try storeSubscriptionTerms(updated)
+    }
+
+    func removeSubscriptionTerm(_ id: UUID) throws {
+        try storeSubscriptionTerms(subscriptionTerms.filter { $0.id != id })
+    }
+
+    private func storeSubscriptionTerms(_ terms: [SubscriptionTerm]) throws {
+        if demoState == nil { defaults.set(try JSONEncoder().encode(SubscriptionTermDocument(terms: terms)), forKey: Self.subscriptionTermsKey) }
+        subscriptionTerms = terms
+    }
+
+    /// Google One price, currency and renewal date move into the subscription record once.
+    private func migrateGoogleMembershipBilling() {
+        guard var membership = googleMembership, membership.price != nil || membership.renewal != nil else { return }
+        let movesPrice = membership.price != nil && SubscriptionPrice.currencies.contains(membership.currency)
+        if !subscriptionTerms.contains(where: { $0.binding.card == "googleCredits" }) {
+            let today = CalendarDay(.now)
+            let renewal = membership.renewal.map { CalendarDay($0) }
+            let start = renewal.map { $0 > today ? $0.addingMonths(-1, anchorDay: $0.day) : $0 } ?? CalendarDay(membership.observedAt)
+            let prices = movesPrice ? membership.price.map { [SubscriptionPrice(effective: start, amount: $0, currency: membership.currency)] } ?? [] : []
+            let tier = membership.tier.trimmingCharacters(in: .whitespacesAndNewlines)
+            let term = SubscriptionTerm(binding: .init(card: "googleCredits"), planName: tier.isEmpty ? "Google One" : tier,
+                                        start: start, prices: prices)
+            guard (try? storeSubscriptionTerms(subscriptionTerms + [term])) != nil else { return }
+        }
+        membership.renewal = nil
+        if movesPrice { membership.price = nil; membership.currency = "" }
+        try? saveGoogleMembership(membership)
+    }
+
+    /// Runs the card's existing read once, only when the user asks for billing details in the form.
+    func refreshForBillingHint(_ key: String) async {
+        guard canRefreshCard(key) else { return }
+        refreshCard(key)
+        if let provider = QuotaProvider(rawValue: key) { await tasks[provider]?.value } else { await desktopTasks[key]?.value }
+    }
+
     func saveGoogleMembership(_ value: GoogleMembership?) throws {
         guard demoState == nil else { throw QuotaFailure.unavailable }
         var updated = googleMemberships
@@ -1108,8 +1164,8 @@ extension QuotaCenter {
         let ends = snapshots.values.flatMap { $0.metrics.compactMap(\.reset) + ($0.windowSamples ?? []).compactMap(\.resetsAt) }
             + codexWindows.compactMap(\.resetsAt)
         let creditExpirations = liveCodex?.bankedResets?.expirations ?? []
-        // Repaint the menu when a credit enters the strictly-less-than-seven-days range.
-        let warningDates = creditExpirations.map { $0.addingTimeInterval(-CodexBankedResets.warningInterval + 0.001) }
+        // Repaint the menu when a credit enters the seven-day and three-day reminder ranges.
+        let warningDates = creditExpirations.flatMap { [$0.addingTimeInterval(-ExpiryReminder.soonInterval), $0.addingTimeInterval(-ExpiryReminder.urgentInterval)] }
         guard let next = (ends + creditExpirations + warningDates).filter({ $0 > now }).min() else { return }
         resetTask = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(next.timeIntervalSince(now))) } catch { return }

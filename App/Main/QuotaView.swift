@@ -305,12 +305,18 @@ struct QuotaView: View {
     @State private var showsVisibility = false
     @State private var googleSettings = false
     @State private var showsDisconnected = false
+    @State private var showsBilling = false
+    @State private var termKey: String?
+    @AppStorage(SubscriptionTermSettings.enabledKey, store: DemoMode.defaults) private var termsEnabled = false
     var body: some View {
         Group {
             if showsWindows {
                 VStack(alignment: .leading, spacing: Theme.spacing) {
                     HStack(spacing: 8) {
-                        Button("返回额度") { showsWindows = false }.buttonStyle(DashboardButton())
+                        Button("返回额度") { showsWindows = false; showsBilling = false }.buttonStyle(DashboardButton())
+                        if termsEnabled, center.subscriptionTerm(for: windowKey) != nil {
+                            SegmentStrip(options: [false, true], value: $showsBilling) { $0 ? String(localized: "账期") : String(localized: "额度窗口") }
+                        }
                         Spacer()
                         if ["cursor", "factory"].contains(windowKey) {
                             Button { if windowKey == "factory" { factoryEntry = true } else { cursor = true } } label: {
@@ -321,11 +327,20 @@ struct QuotaView: View {
                     }
                     HStack(spacing: 12) {
                         ProviderTile(key: windowKey, size: 36)
-                        PageHeading(title: String(localized: "\((planForWindow(windowKey)?.windowTitle ?? "")) · 订阅窗口"),
-                                    subtitle: String(localized: "按服务商读数整理每个周期，并对照同期本地用量。"))
+                        if billingDetail {
+                            PageHeading(title: String(localized: "\(QuotaCenter.title(for: windowKey)) · 账期"),
+                                        subtitle: String(localized: "按你填写的订阅周期，对照每个账期的本地用量和 API 等价值。"))
+                        } else {
+                            PageHeading(title: String(localized: "\((planForWindow(windowKey)?.windowTitle ?? "")) · 订阅窗口"),
+                                        subtitle: String(localized: "按服务商读数整理每个周期，并对照同期本地用量。"))
+                        }
                     }
-                    if let error = center.historyError ?? historyReadError { Text(error).font(Theme.label).foregroundStyle(Theme.warning) }
-                    windows(windowKey, detail: true)
+                    if billingDetail {
+                        BillingPeriodList(center: center, key: windowKey, service: service, cache: usageCache, revision: ledgerRevision, reload: reload)
+                    } else {
+                        if let error = center.historyError ?? historyReadError { Text(error).font(Theme.label).foregroundStyle(Theme.warning) }
+                        windows(windowKey, detail: true)
+                    }
                 }.padding(Theme.pagePadding).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                  .background(Theme.background).foregroundStyle(Theme.ink)
                  .sheet(isPresented: $factoryEntry) { OfficialWindowEntry(center: center, plan: .factory) }
@@ -355,6 +370,8 @@ struct QuotaView: View {
             if !Task.isCancelled { center.loadWindowHistory() }
         }
     }
+
+    private var billingDetail: Bool { showsBilling && termsEnabled && center.subscriptionTerm(for: windowKey) != nil }
 
     private struct HistoryRequest: Equatable {
         let root: URL?
@@ -437,21 +454,12 @@ struct QuotaView: View {
         .sheet(isPresented: $factoryEntry) { OfficialWindowEntry(center: center, plan: .factory) }
         .sheet(isPresented: $googleSettings) { GoogleOneSettings(center: center) }
         .sheet(isPresented: $showsVisibility) { QuotaVisibilitySheet(center: center) }
+        .sheet(isPresented: Binding(get: { termKey != nil }, set: { if !$0 { termKey = nil } })) {
+            if let termKey { SubscriptionTermSheet(center: center, key: termKey) }
+        }
     }
     private func planForWindow(_ key: String) -> SubscriptionPlan? {
-        if let plan = center.displayedSnapshot(key)?.windowSamples?.first?.plan { return plan }
-        switch key {
-        case "codex": return .chatGPT
-        case "geminiWeb", "antigravity": return .googleAI
-        case "claude": return .claude
-        case "cursor": return center.displayedSnapshot(key)?.plan == "The X Subscription" ? .xSubscription : .cursorLegacy
-        case "go": return .openCodeGo
-        case "factory": return .factory
-        case "devin": return .devin
-        case "glmCN": return .glmDomestic
-        case "glmGlobal": return .glmInternational
-        default: return nil
-        }
+        key == "googleCredits" && center.displayedSnapshot(key)?.windowSamples?.first == nil ? nil : center.windowPlan(for: key)
     }
 
     private func reorderCard(_ source: String) -> some Gesture {
@@ -497,10 +505,11 @@ struct QuotaView: View {
                 if let plan = center.displayedSnapshot(key)?.plan { Text(LocalizedStringKey(plan)).font(Theme.label).foregroundStyle(Theme.muted) }
                 if key == "googleCredits", let membership = center.googleMembership {
                     Text("Google One · " + membership.tier).font(Theme.label)
-                    if let price = membership.price { Text(price.formatted(.number) + " " + membership.currency).font(Theme.small) }
-                    if let renewal = membership.renewal {
-                        Text(String(localized: "续订日期") + " · " + renewal.formatted(date: .abbreviated, time: .omitted)).font(Theme.small)
-                    }
+                }
+                if termsEnabled, SubscriptionTermSettings.cards.contains(key) {
+                    SubscriptionTermSummary(center: center, key: key, now: now, service: service, cache: usageCache,
+                                            revision: ledgerRevision, reload: reload, edit: { termKey = key },
+                                            openPeriods: { windowKey = key; showsBilling = true; showsWindows = true })
                 }
                 if key == "cursor", center.snapshots[key] != nil, center.desktopEnabled.contains(key), center.demoState == nil {
                     Button(center.showsManualCursor ? String(localized: "查看官方读数") : String(localized: "查看独立的手动快照")) { center.showsManualCursor.toggle() }

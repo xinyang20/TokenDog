@@ -39,7 +39,7 @@ public struct SubscriptionAmounts: Equatable, Sendable {
 
   public init() {}
 
-  mutating func add(_ other: Self) {
+  public mutating func add(_ other: Self) {
     func add<T: AdditiveArithmetic>(_ lhs: T?, _ rhs: T?) -> T? {
       lhs == nil && rhs == nil ? nil : (lhs ?? .zero) + (rhs ?? .zero)
     }

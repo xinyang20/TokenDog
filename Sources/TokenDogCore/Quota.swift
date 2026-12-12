@@ -27,6 +27,17 @@ public struct QuotaMetric: Codable, Sendable, Equatable {
     }
 }
 
+/// Billing details an authorized response already carries. Read only when the user asks to fill a subscription form.
+public struct QuotaBillingHint: Codable, Sendable, Equatable {
+    public var planName: String?
+    public var periodStart: Date?
+    public var periodEnd: Date?
+    public init(planName: String? = nil, periodStart: Date? = nil, periodEnd: Date? = nil) {
+        self.planName = planName; self.periodStart = periodStart; self.periodEnd = periodEnd
+    }
+    public var isEmpty: Bool { planName == nil && periodStart == nil && periodEnd == nil }
+}
+
 public struct QuotaSnapshot: Codable, Sendable {
     public let observedAt: Date
     public let metrics: [QuotaMetric]
@@ -36,6 +47,7 @@ public struct QuotaSnapshot: Codable, Sendable {
     public var factoryIdentity: [String]?
     public let available: Bool?
     public var windowSamples: [SubscriptionWindowSample]?
+    public var billing: QuotaBillingHint?
     public init(observedAt: Date, metrics: [QuotaMetric], plan: String? = nil, available: Bool? = nil,
                 windowSamples: [SubscriptionWindowSample]? = nil) {
         self.observedAt = observedAt; self.metrics = metrics; self.plan = plan; self.available = available
