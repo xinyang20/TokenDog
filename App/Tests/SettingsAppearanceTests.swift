@@ -58,7 +58,7 @@ import XCTest
             }
             try await capture(QuotaConnectionSheet(provider: .devin, center: quotas), name: mode + "sheet-connection",
                               size: CGSize(width: 510, height: 420), dark: dark)
-            try await capture(PriceUpdateView {}, name: mode + "sheet-prices", size: CGSize(width: 540, height: 380), dark: dark)
+            try await capture(PriceUpdateView(targets: { [] }) {}, name: mode + "sheet-prices", size: CGSize(width: 540, height: 380), dark: dark)
             try await capture(OfficialWindowEntry(center: quotas, plan: .factory), name: mode + "sheet-window",
                               size: CGSize(width: 500, height: 630), dark: dark)
             try await capture(CursorReview(store: store), name: mode + "sheet-cursor", size: CGSize(width: 720, height: 450), dark: dark)

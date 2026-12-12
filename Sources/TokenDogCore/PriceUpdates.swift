@@ -38,6 +38,8 @@ public struct PriceChange: Identifiable, Sendable {
 public struct PricePreview: Sendable {
     public let changes: [PriceChange]
     public let protectedCount: Int
+    /// Recorded models the source does not list, or lists under conflicting rates.
+    public var unmatched: [String] = []
     let generation: Int
 }
 
@@ -108,7 +110,25 @@ final class PriceUpdates: @unchecked Sendable {
         try apply(change)
     }
 
-    func preview(_ incoming: [PriceRow], uncoveredOnly: Bool = false) throws -> PricePreview {
+    /// Matches a public catalog to recorded models only. Each row is stored under the name price lookup
+    /// searches for the recorded model, so the feed's provider prefix and spelling need not match.
+    func preview(_ incoming: [PriceRow], models: Set<String>) throws -> PricePreview {
+        let index = PublicPrices.index(incoming)
+        var matched: [String: PriceRow] = [:]
+        var unmatched: [String] = []
+        for model in models.sorted() {
+            guard let (name, row) = PublicPrices.lookupNames(model).lazy
+                .compactMap({ pair in index[PublicPrices.matchKey(pair.match)].map { (pair.store, $0) } }).first
+            else { unmatched.append(model); continue }
+            matched[name] = matched[name] ?? PriceRow(models: [name], currency: row.currency, source: row.source, since: row.since,
+                input: row.input, output: row.output, read: row.read, write: row.write, rule: nil, contextTiers: row.contextTiers)
+        }
+        var result = try preview(Array(matched.values))
+        result.unmatched = unmatched
+        return result
+    }
+
+    func preview(_ incoming: [PriceRow]) throws -> PricePreview {
         try lock.withLock {
             guard !damaged else { throw PriceUpdateError.damagedStore }
             var protectedCount = 0
@@ -117,11 +137,7 @@ final class PriceUpdates: @unchecked Sendable {
                 guard let raw = row.models.first else { continue }
                 let model = Self.key(raw)
                 let base = String(model.split(separator: "/").last ?? Substring(model))
-                if official[model] != nil || official[base] != nil {
-                    protectedCount += 1
-                    if uncoveredOnly { continue }
-                }
-                if uncoveredOnly, (rows[model] ?? []).contains(where: \.isManual) || (rows[base] ?? []).contains(where: \.isManual) { continue }
+                if official[model] != nil || official[base] != nil { protectedCount += 1 }
                 let old = rows[model]?.filter { $0.since <= row.since && $0.source == row.source }.max { $0.since < $1.since }
                 if let old, old.input == row.input, old.output == row.output, old.read == row.read,
                    old.write == row.write, old.source == row.source, old.currency == row.currency,
@@ -170,7 +186,8 @@ public extension PriceBook {
     static func saveManual(model: String, input: Decimal, output: Decimal, read: Decimal?, write: Decimal?, currency: String, since: Date) throws {
         try updates.saveManual(model: model, input: input, output: output, read: read, write: write, currency: currency, since: since)
     }
-    static func preview(source: PriceFeed, effectiveFrom: Date, uncoveredOnly: Bool = false) async throws -> PricePreview {
+    /// Only recorded models are matched, never the whole public catalog.
+    static func preview(source: PriceFeed, effectiveFrom: Date, models: Set<String>) async throws -> PricePreview {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
@@ -183,13 +200,62 @@ public extension PriceBook {
               let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 24 * 1024 * 1024
         else { throw PriceUpdateError.unavailable }
         let rows = try PublicPrices.parse(Data(contentsOf: file), source: source, effectiveFrom: effectiveFrom)
-        return try updates.preview(rows, uncoveredOnly: uncoveredOnly)
+        return try updates.preview(rows, models: models)
     }
 
     static func apply(_ preview: PricePreview) throws { try updates.apply(preview) }
 }
 
 enum PublicPrices {
+    /// Spelling-insensitive identity shared by a recorded model and a feed entry: no provider prefix,
+    /// no release date, and dots read as hyphens (claude-opus-4.5 and claude-opus-4-5-20251101).
+    static func matchKey(_ name: String) -> String {
+        var key = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let slash = key.lastIndex(of: "/") { key = String(key[key.index(after: slash)...]) }
+        key = PriceBook.canonicalModel(key)
+        if let date = key.range(of: #"-20\d{6}$"#, options: .regularExpression) { key.removeSubrange(date) }
+        return key.replacingOccurrences(of: ".", with: "-")
+    }
+
+    /// Names to match a recorded model by, each with the name its row is stored under. A reasoning or
+    /// routing variant and a Fast variant are stored under the base model that price lookup falls back to.
+    static func lookupNames(_ model: String) -> [(store: String, match: String)] {
+        var name = PriceBook.canonicalModel(model)
+        for channel in ["cursor/", "devin/", "opencode-go/"] where name.hasPrefix(channel) { name.removeFirst(channel.count); break }
+        if name.hasPrefix("custom:") {
+            let bare = String(name.dropFirst("custom:".count))
+            let unslotted = bare.range(of: #"-[0-9]+$"#, options: .regularExpression).map { String(bare[..<$0.lowerBound]) }
+            return [(name, bare)] + (unslotted.map { [(name, $0)] } ?? [])
+        }
+        var pairs = [(store: name, match: name)]
+        if name.hasSuffix("-fast"), name.count > "-fast".count {
+            let standard = String(name.dropLast("-fast".count))
+            pairs.append((standard, standard))
+            if let base = PriceBook.withoutEffort(standard) { pairs.append((base, base)) }
+        } else if let base = PriceBook.withoutEffort(name) { pairs.append((base, base)) }
+        return pairs
+    }
+
+    /// Variants such as :free or :thinking carry their own terms and never stand in for the model.
+    /// When several entries share a key, first-party providers win. Differing rates leave the key unmatched.
+    static func index(_ rows: [PriceRow]) -> [String: PriceRow] {
+        let firstParty = Set(PriceBook.vendors.flatMap { vendor in
+            [vendor.id] + (vendor.feeds ?? []) + vendor.aliases.map { String($0.dropLast()) } })
+        var groups: [String: [(id: String, row: PriceRow)]] = [:]
+        for row in rows {
+            guard let id = row.models.first, !id.contains(":") else { continue }
+            groups[matchKey(id), default: []].append((id, row))
+        }
+        return groups.compactMapValues { entries in
+            func owner(_ id: String) -> String? { id.contains("/") ? String(id.split(separator: "/")[0]) : nil }
+            let preferred = entries.filter { owner($0.id).map(firstParty.contains) ?? true }
+            let pool = (preferred.isEmpty ? entries : preferred).sorted { $0.id < $1.id }
+            guard let first = pool.first?.row, pool.allSatisfy({ $0.row.input == first.input && $0.row.output == first.output
+                && $0.row.read == first.read && $0.row.write == first.write && $0.row.contextTiers == first.contextTiers }) else { return nil }
+            return first
+        }
+    }
+
     private static func rate(_ raw: Any?, scale: Decimal) -> Decimal? {
         guard let raw else { return nil }
         let text: String

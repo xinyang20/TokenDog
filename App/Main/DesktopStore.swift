@@ -373,31 +373,49 @@ struct CursorPreference: Codable {
     private var fxAttempt: String?
     private var fxTask: Task<Void,Never>?
     private var priceTask: Task<Void,Never>?
+    private var priceCheck: Date?
+
+    func publicPriceTargets() async throws -> Set<String> {
+        try await queryService?.publicPriceTargets().all ?? []
+    }
+
+    /// Daily, every recorded model a public rate can value is refreshed from OpenRouter. Between those runs,
+    /// a model that newly lacks a rate is looked up once, at most one check a minute.
+    private func updatePublicPrices(_ service: TokenDogService, today: Date) {
+        guard automaticPrices, priceTask == nil else { return }
+        let daily = DemoMode.defaults.object(forKey: "prices.attempt") as? Date != today
+        guard daily || (priceCheck ?? .distantPast) < .now.addingTimeInterval(-60) else { return }
+        priceCheck = .now
+        priceTask = Task {
+            defer { priceTask = nil }
+            guard let targets = try? await service.publicPriceTargets() else { return }
+            let checked = Set(DemoMode.defaults.stringArray(forKey: "prices.lookedUp") ?? [])
+            let models = daily ? targets.all : targets.unpriced.subtracting(checked)
+            if daily { DemoMode.defaults.set(today, forKey: "prices.attempt") }
+            guard !models.isEmpty else { return }
+            let stamp = Date.now.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: AppLanguage.locale))
+            do {
+                let preview = try await PriceBook.preview(source: .openRouter, effectiveFrom: today, models: models)
+                try Task.checkCancellation()
+                try PriceBook.apply(preview)
+                DemoMode.defaults.set(checked.union(targets.unpriced).sorted(), forKey: "prices.lookedUp")
+                if !preview.changes.isEmpty { await reprice() }
+                guard daily || !preview.changes.isEmpty else { return }
+                priceUpdateStatus = stamp + " · " + (daily ? String(localized: "更新完成") : String(localized: "已为新模型补充 \(preview.changes.count) 项价目"))
+            } catch is CancellationError { return }
+            catch {
+                priceCheck = .now.addingTimeInterval(3600)
+                priceUpdateStatus = stamp + " · " + PriceFeed.openRouter.rawValue + " · " + PriceUpdateView.previewError(error)
+            }
+            DemoMode.defaults.set(priceUpdateStatus, forKey: "prices.status")
+        }
+    }
 
     private func updateCatalogs() {
         guard let service = queryService, !DemoMode.isEnabled,
               ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         let today = Calendar.current.startOfDay(for: .now)
-        if automaticPrices, priceTask == nil, DemoMode.defaults.object(forKey: "prices.attempt") as? Date != today {
-            DemoMode.defaults.set(today, forKey: "prices.attempt")
-            priceTask = Task {
-                defer { priceTask = nil }
-                var problems: [String] = []
-                var changed = false
-                for feed in PriceFeed.allCases {
-                    do {
-                        let preview = try await PriceBook.preview(source: feed, effectiveFrom: today, uncoveredOnly: true)
-                        try Task.checkCancellation()
-                        try PriceBook.apply(preview)
-                        changed = changed || !preview.changes.isEmpty
-                    } catch { problems.append(feed.rawValue + " · " + PriceUpdateView.previewError(error)) }
-                    if Task.isCancelled { break }
-                }
-                if changed { await reprice() }
-                priceUpdateStatus = Date.now.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: AppLanguage.locale)) + " · " + (problems.isEmpty ? String(localized: "更新完成") : problems.joined(separator: " / "))
-                DemoMode.defaults.set(priceUpdateStatus, forKey: "prices.status")
-            }
-        }
+        updatePublicPrices(service, today: today)
         let earliest = sourceStats.values.compactMap(\.first).min() ?? today
         let attempt = ExchangeRates.month(earliest) + "/" + String(today.timeIntervalSince1970)
         if readsRates, fxTask == nil, fxAttempt != attempt {

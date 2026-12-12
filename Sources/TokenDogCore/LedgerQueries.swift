@@ -757,3 +757,30 @@ extension TokenDogService {
         try await queryWorker.perform { try $0.sourceModels(filter) }
     }
 }
+
+public struct PublicPriceTargets: Sendable, Equatable {
+    /// Recorded models whose valuation lacks a rate.
+    public let unpriced: Set<String>
+    /// Recorded models valued from a public feed, whose public rate can be refreshed.
+    public let publicPriced: Set<String>
+    public var all: Set<String> { unpriced.union(publicPriced) }
+}
+
+extension UsageLedger {
+  func publicPriceTargets() throws -> PublicPriceTargets {
+    try read {
+      let q = try readDB.prepare("""
+        SELECT model_key,max(price_reason IN ('missing_rate','missing_read_rate','missing_write_rate')),
+               max(price_tier LIKE 'public\\_%' ESCAPE '\\')
+        FROM hourly WHERE model_key<>'' GROUP BY model_key
+        """)
+      var unpriced = Set<String>(), publicPriced = Set<String>()
+      while try q.next() {
+        guard let model = q.text(0) else { continue }
+        if q.integer(1) == 1 { unpriced.insert(model) }
+        if q.integer(2) == 1 { publicPriced.insert(model) }
+      }
+      return PublicPriceTargets(unpriced: unpriced, publicPriced: publicPriced)
+    }
+  }
+}

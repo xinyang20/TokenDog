@@ -51,7 +51,8 @@ struct RevisionFourTests {
         let noWrite = PriceBook.valuation(event(.codex,"openai",write:0), catalog: book).estimate
         #expect(noWrite?.tier == "官方价目" && noWrite?.amount == 9)
         #expect(PriceBook.valuation(event(.codex,"openai",read:nil),catalog:book).reason == "缺缓存读取计数")
-        #expect(try book.preview([price(PriceFeed.modelsDev.url,input:1,write:0)],uncoveredOnly:true).changes.isEmpty)
+        try book.apply(book.preview([price(PriceFeed.modelsDev.url,input:1,write:0)]))
+        #expect(PriceBook.valuation(fixture, catalog: book).estimate?.tier == "自定义")
     }
 
     @Test func monthlyRatesAreImmutableAndConversionUsesEachEventMonth() async throws {

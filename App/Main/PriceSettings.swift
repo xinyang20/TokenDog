@@ -13,7 +13,7 @@ struct PricesPane: View {
     var body: some View {
         PageHeading(title: String(localized: "模型价目"), subtitle: String(localized: "每百万 token 的标准价。先预览差异，再确认重算。"))
         SettingsGroup {
-            SettingsToggle(String(localized: "每天自动更新公开价目"), detail: store.priceUpdateStatus, isOn: $store.automaticPrices)
+            SettingsToggle(String(localized: "自动从 OpenRouter 补充价目"), detail: store.priceUpdateStatus, isOn: $store.automaticPrices)
             SettingsToggle(String(localized: "读取汇率"), detail: store.fxStatus, warning: true, isOn: $store.readsRates)
             SettingsRow(String(localized: "金额币种")) {
                 SegmentStrip(options: MoneyMode.allCases, value: $store.moneyMode,
@@ -105,7 +105,7 @@ struct PricesPane: View {
                 }
             }
         }
-        .sheet(isPresented: $editingPrices) { PriceUpdateView { await store.reprice(); priceVersion = PriceBook.catalogVersion } }
+        .sheet(isPresented: $editingPrices) { PriceUpdateView(targets: { try await store.publicPriceTargets() }) { await store.reprice(); priceVersion = PriceBook.catalogVersion } }
     }
 
     @ViewBuilder private var actions: some View {

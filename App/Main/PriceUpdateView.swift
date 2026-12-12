@@ -2,23 +2,29 @@ import SwiftUI
 import TokenDogCore
 
 struct PriceUpdateView: View {
+    let targets: () async throws -> Set<String>
     let onApply: () async -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var source = PriceFeed.liteLLM
+    @State private var source = PriceFeed.openRouter
     @State private var since = Date()
     @State private var preview: PricePreview?
     @State private var busy = false
     @State private var error: String?
+    @State private var noTargets = false
 
     var body: some View {
         SheetScaffold(title: String(localized: "更新模型价目"),
-                      subtitle: String(localized: "预览会读取所选公开来源。确认后保存后备价格，并重算所选生效日期以来的估值。")) {
+                      subtitle: String(localized: "只匹配账本中有记录、缺少价目或已按公开价目估值的模型。确认后保存后备价格，并重算所选生效日期以来的估值。")) {
             HStack(spacing: 20) {
-                ThemedPicker("公开价目源", selection: $source, values: PriceFeed.allCases) { $0.rawValue }
+                ThemedPicker("公开价目源", selection: $source, values: [.openRouter, .modelsDev, .liteLLM]) { $0.rawValue }
                 CalendarField(String(localized: "适用起始时间"), selection: $since, latest: .now)
             }.disabled(busy)
             if let preview {
-                Text("可更新 \(preview.changes.count) 项 · 内置价优先 \(preview.protectedCount) 项").font(Theme.label.weight(.semibold))
+                Text("可更新 \(preview.changes.count) 项 · 来源未收录 \(preview.unmatched.count) 项").font(Theme.label.weight(.semibold))
+                if !preview.unmatched.isEmpty {
+                    Text("来源未收录：\(preview.unmatched.joined(separator: ", "))").font(Theme.small).foregroundStyle(Theme.muted)
+                        .lineLimit(3).help(preview.unmatched.joined(separator: "\n"))
+                }
                 if preview.changes.isEmpty {
                     Text("当前生效日期没有可应用的差异。可选择另一个来源，或关闭窗口。")
                         .font(Theme.label).foregroundStyle(Theme.muted)
@@ -32,6 +38,9 @@ struct PriceUpdateView: View {
                     }
                 }
                 .frame(minHeight: 160)
+            } else if noTargets {
+                Text("账本中没有缺少价目或已按公开价目估值的模型，无需更新。")
+                    .font(Theme.label).foregroundStyle(Theme.muted).frame(maxHeight: .infinity)
             } else if busy {
                 ProgressView("正在读取 \(source.rawValue) 的公开价目…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -56,8 +65,13 @@ struct PriceUpdateView: View {
         busy = true
         preview = nil
         error = nil
+        noTargets = false
         defer { busy = false }
-        do { preview = try await PriceBook.preview(source: source, effectiveFrom: since) }
+        do {
+            let models = try await targets()
+            guard !models.isEmpty else { noTargets = true; return }
+            preview = try await PriceBook.preview(source: source, effectiveFrom: since, models: models)
+        }
         catch is CancellationError { return }
         catch { self.error = Self.previewError(error) }
     }

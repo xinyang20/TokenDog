@@ -39,7 +39,7 @@ struct PriceUpdateTests {
             let url = dir.appending(path: "prices.json")
             let store = PriceUpdates(official: [], url: url)
             let rows = try PublicPrices.parse(Data(json.utf8), source: feed, effectiveFrom: date)
-            let preview = try store.preview(rows, uncoveredOnly: true)
+            let preview = try store.preview(rows)
             #expect(preview.changes.count == 1)
             try store.apply(preview)
             let reopened = PriceUpdates(official: [], url: url)
@@ -110,7 +110,6 @@ struct PriceUpdateTests {
         let rows = try PublicPrices.parse(Data(json.utf8), source:.openRouter, effectiveFrom:stamp)
         let preview = try updates.preview(rows)
         #expect(preview.changes.map(\.id) == ["p/known", "p/model"] && preview.protectedCount == 1)
-        #expect(try updates.preview(rows, uncoveredOnly: true).changes.map(\.id) == ["p/model"])
         #expect(updates.candidates(model:"model", provider:"p").isEmpty)
         #expect(!FileManager.default.fileExists(atPath:url.path))
         try updates.apply(preview)
@@ -123,5 +122,55 @@ struct PriceUpdateTests {
                                  timestamp:stamp.addingTimeInterval(-1), input:1, output:1, cacheRead:0)
         #expect(PriceBook.estimate(earlier, using:candidates)?.isCarriedForward == true)
         #expect(try reopened.preview(rows).changes.isEmpty)
+    }
+
+    @Test func onlyRecordedModelsAreMatchedAndStoredUnderTheirLookupNames() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let stamp = Date(timeIntervalSince1970: 2_000_000)
+        let json = """
+            {"data":[{"id":"acme/acme-coder-2.1","pricing":{"prompt":"0.000001","completion":"0.000002"}},
+            {"id":"acme/acme-coder-2.1:free","pricing":{"prompt":"0","completion":"0"}},
+            {"id":"acme/unused-model","pricing":{"prompt":"0.000005","completion":"0.000005"}},
+            {"id":"other/dup-model","pricing":{"prompt":"0.000001","completion":"0.000001"}},
+            {"id":"third/dup-model","pricing":{"prompt":"0.000002","completion":"0.000002"}},
+            {"id":"anthropic/claude-test-9.1","pricing":{"prompt":"0.000003","completion":"0.000015"}},
+            {"id":"reseller/claude-test-9.1","pricing":{"prompt":"0.000009","completion":"0.000009"}}]}
+            """
+        let rows = try PublicPrices.parse(Data(json.utf8), source: .openRouter, effectiveFrom: stamp)
+        let updates = PriceUpdates(official: [], url: folder.appending(path: "prices.json"))
+        let models: Set<String> = ["acme-coder-2-1-20260101", "devin/acme-coder-2.1-high", "acme-coder-2.1-fast",
+                                   "custom:acme-coder-2.1-3", "claude-test-9-1", "dup-model", "missing-model"]
+        let preview = try updates.preview(rows, models: models)
+        #expect(preview.changes.map(\.id) == ["acme-coder-2-1-20260101", "acme-coder-2.1", "claude-test-9-1", "custom:acme-coder-2.1-3"])
+        #expect(preview.unmatched == ["dup-model", "missing-model"])
+        #expect(preview.changes.first { $0.id == "claude-test-9-1" }?.row.input == 3)
+        #expect(preview.changes.allSatisfy { $0.row.source == PriceFeed.openRouter.url && $0.row.input != 0 })
+        try updates.apply(preview)
+        let event = UsageEvent(id: "a", source: .codex, sessionID: "s", model: "acme-coder-2-1-20260101", timestamp: stamp,
+                               input: 1_000_000, output: 1_000_000, cacheRead: 0)
+        let estimate = try #require(PriceBook.codedValuation(event, catalog: updates.snapshot()).estimate)
+        #expect(estimate.amount == 3 && estimate.tierCode == "public_openrouter")
+        #expect(try updates.preview(rows, models: models).changes.isEmpty)
+    }
+
+    @Test func publicPriceTargetsListOnlyRecordedModelsAPublicRateCanValue() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let stamp = Date(timeIntervalSince1970: 1_800_000_000)
+        let ledger = try UsageLedger(url: folder.appending(path: "ledger.sqlite"))
+        try ledger.upsert(["gpt-5.4", "fixture-unpriced", "fixture-feed", "fixture-manual"].map {
+            UsageEvent(id: $0, source: .codex, sessionID: "s", model: $0, timestamp: stamp, input: 10, output: 10, cacheRead: 0)
+        })
+        func row(_ model: String, _ source: URL) -> PriceRow {
+            PriceRow(models: [model], currency: "USD", source: source, since: stamp, input: 1, output: 1, read: 0, write: nil, rule: nil)
+        }
+        let current = PriceBook.updates.snapshot()
+        try ledger.applyCatalog(PriceCatalog(official: current.official, additional: [
+            "fixture-feed": [row("fixture-feed", PriceFeed.openRouter.url)],
+            "fixture-manual": [row("fixture-manual", URL(string: "tokendog://prices/manual")!)]
+        ], version: "fixture"))
+        let targets = try ledger.publicPriceTargets()
+        #expect(targets.unpriced == ["fixture-unpriced"] && targets.publicPriced == ["fixture-feed"])
     }
 }

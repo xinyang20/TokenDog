@@ -13095,47 +13095,6 @@
         }
       }
     },
-    "可更新 %lld 项 · 内置价优先 %lld 项": {
-      "extractionState": "manual",
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld Elemente aktualisierbar · %lld integrierte Preise bevorzugt"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld items updatable · %lld built-in price priority"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 件更新可能 · 内蔵価格優先 %lld 件"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld개 업데이트 가능 · 내장 가격 우선 %lld개"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "可更新 %lld 项 · 内置价优先 %lld 项"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 項可更新 · 內置價優先 %lld 項"
-          }
-        }
-      }
-    },
     "可立即读取已登录的 Codex、Cursor 和 Claude Code，或连接下方的服务。": {
       "extractionState": "manual",
       "localizations": {
@@ -29789,47 +29748,6 @@
         }
       }
     },
-    "每天自动更新公开价目": {
-      "extractionState": "manual",
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Öffentliche Preislisten täglich aktualisieren"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Update public price lists daily"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "公開料金表を毎日自動更新"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "공개 요금표를 매일 자동 업데이트"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "每天自动更新公开价目"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "每天自動更新公開價目表"
-          }
-        }
-      }
-    },
     "每日": {
       "extractionState": "manual",
       "localizations": {
@@ -43934,47 +43852,6 @@
         }
       }
     },
-    "预览会读取所选公开来源。确认后保存后备价格，并重算所选生效日期以来的估值。": {
-      "extractionState": "manual",
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Die Vorschau liest die ausgewählten öffentlichen Quellen. Durch Bestätigen werden Fallback-Preise gespeichert und der geschätzte Wert seit dem gewählten Gültigkeitsdatum neu berechnet."
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Preview will read selected public sources. Confirming will save fallback prices and recalculate estimated value since the selected effective date."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "プレビューでは選択した公開ソースが読み込まれます。確認するとバックアップ価格が保存され、選択した有効日以降の推定値が再計算されます。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "미리보기에 선택한 공개 소스가 읽힙니다. 확인하면 백업 가격이 저장되고 선택한 적용일 이후의 추정값이 재계산됩니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "预览会读取所选公开来源。确认后保存后备价格，并重算所选生效日期以来的估值。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "預覽會讀取所選公開來源。確認後保存後備價格，並重算所選生效日期以來的估值。"
-          }
-        }
-      }
-    },
     "预览差异": {
       "extractionState": "manual",
       "localizations": {
@@ -45652,6 +45529,252 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@　%lld 個模型　核對於 %@"
+          }
+        }
+      }
+    },
+    "只匹配账本中有记录、缺少价目或已按公开价目估值的模型。确认后保存后备价格，并重算所选生效日期以来的估值。": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abgeglichen werden nur Modelle mit Einträgen im Verlauf, denen ein Preis fehlt oder die nach einer öffentlichen Preisliste bewertet sind. Beim Bestätigen werden Ersatzpreise gespeichert und Schätzungen ab dem gewählten Gültigkeitsdatum neu berechnet."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only models recorded in the ledger that lack a price or are valued from a public price list are matched. Confirming saves fallback prices and recalculates estimates since the selected effective date."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "台帳に記録があり、価格が未設定または公開料金表で見積もられているモデルだけを照合します。確定すると代替価格を保存し、選択した適用日以降の見積もりを再計算します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "원장에 기록이 있고 가격이 없거나 공개 요금표로 추정된 모델만 대조합니다. 확인하면 대체 가격을 저장하고 선택한 적용일 이후의 추정치를 다시 계산합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只匹配账本中有记录、缺少价目或已按公开价目估值的模型。确认后保存后备价格，并重算所选生效日期以来的估值。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只比對帳本中有記錄、缺少價目或已按公開價目估值的模型。確認後儲存後備價格，並重算所選生效日期以來的估值。"
+          }
+        }
+      }
+    },
+    "可更新 %lld 项 · 来源未收录 %lld 项": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld Elemente aktualisierbar · %lld nicht in der Quelle"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld items updatable · %lld not listed by the source"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 件更新可能 · ソース未収録 %lld 件"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld개 업데이트 가능 · 출처 미수록 %lld개"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可更新 %lld 项 · 来源未收录 %lld 项"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 項可更新 · 來源未收錄 %lld 項"
+          }
+        }
+      }
+    },
+    "来源未收录：%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nicht in der Quelle: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not listed by the source: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ソース未収録：%@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "출처 미수록: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "来源未收录：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "來源未收錄：%@"
+          }
+        }
+      }
+    },
+    "账本中没有缺少价目或已按公开价目估值的模型，无需更新。": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kein erfasstes Modell ohne Preis oder mit Bewertung nach öffentlicher Preisliste. Keine Aktualisierung nötig."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No recorded model lacks a price or is valued from a public price list. Nothing to update."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "価格が未設定、または公開料金表で見積もられている記録済みモデルはありません。更新は不要です。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "가격이 없거나 공개 요금표로 추정된 기록 모델이 없습니다. 업데이트할 필요가 없습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "账本中没有缺少价目或已按公开价目估值的模型，无需更新。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "帳本中沒有缺少價目或已按公開價目估值的模型，無需更新。"
+          }
+        }
+      }
+    },
+    "自动从 OpenRouter 补充价目": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preise automatisch aus OpenRouter ergänzen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fill in prices from OpenRouter automatically"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenRouter から価格を自動補完"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenRouter에서 가격 자동 보완"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动从 OpenRouter 补充价目"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動從 OpenRouter 補充價目"
+          }
+        }
+      }
+    },
+    "已为新模型补充 %lld 项价目": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld Preise für neue Modelle ergänzt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added %lld prices for new models"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいモデルの価格を %lld 件補完しました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "새 모델의 가격 %lld개를 보완했습니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已为新模型补充 %lld 项价目"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已為新模型補充 %lld 項價目"
           }
         }
       }
