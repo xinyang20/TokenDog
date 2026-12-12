@@ -119,4 +119,4 @@ Gemini 的 API 等价值使用 Google 公布的 Standard 单价，按请求日�
 
 TokenDog 采用 GNU 通用公共许可证第 3 版（`GPL-3.0-only`）。你可以使用、修改和分发 TokenDog；分发修改版时须按 GPLv3 授权整个修改版，分发应用程序时须按许可证规定向接收者提供对应的源代码。详见 [LICENSE](LICENSE)。
 
-应用图标和菜单栏标记采用 MIT 许可证，随包提供的 Zstandard 解码器采用 BSD 三条款许可证。[图标许可](App/Main/AppIcon-LICENSE.txt) · [Zstandard 许可](Sources/CZstd/LICENSE)
+应用图标和菜单栏标记采用 MIT 许可证，未安装客户端时显示的来源标志取自 Simple Icons（CC0 1.0），随包提供的 Zstandard 解码器采用 BSD 三条款许可证。[图标许可](App/Main/AppIcon-LICENSE.txt) · [来源标志说明](App/Main/BrandMarks-NOTICE.txt) · [Zstandard 许可](Sources/CZstd/LICENSE)

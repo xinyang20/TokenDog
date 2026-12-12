@@ -1,0 +1,13 @@
+Third-party source marks (SPDX-License-Identifier: CC0-1.0)
+
+The following asset catalog images reproduce single-path marks from Simple Icons (https://github.com/simple-icons/simple-icons), released under CC0 1.0 Universal. Each mark is placed on a neutral rounded tile and filled with the colour listed by Simple Icons.
+
+- CursorMark: icons/cursor.svg
+- WindsurfMark: icons/windsurf.svg
+- DeepSeekMark: icons/deepseek.svg
+- OpenCodeMark: icons/opencode.svg
+- ZaiMark: icons/zdotai.svg
+
+The Anthropic mark drawn in App/Main/Design/AnthropicMark.swift comes from the same project (icons/anthropic.svg).
+
+These marks are trademarks of their respective owners. TokenDog uses them only to identify which local tool or account a reading comes from, and is not affiliated with or endorsed by those owners. They are shown only when the corresponding client is not installed and no icon was saved while it was installed; otherwise TokenDog shows the icon of that application.

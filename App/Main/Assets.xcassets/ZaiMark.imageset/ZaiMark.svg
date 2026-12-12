@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <!-- Z.ai mark from Simple Icons (CC0-1.0, icons/zdotai.svg). The mark is a trademark of its owner and identifies the source only. -->
+  <rect x="3.1" y="3.1" width="25.8" height="25.8" rx="5.8" fill="#F5F5F3" stroke="#E2E2DE" stroke-width="0.4"/>
+  <path transform="translate(8 8) scale(0.6667)" fill="#2D2D2D" d="M12.606 1.806l-1.677 2.388c-0.258 0.374-0.697 0.606-1.161 0.606h-9.162V1.794C0.594 1.806 12.606 1.806 12.606 1.806zM24 1.806L9.6 22.206 0 22.206 14.4 1.806zM11.394 22.206l1.69-2.4c0.258-0.374 0.697-0.606 1.161-0.606h9.149v3.006H11.394z"/>
+</svg>
