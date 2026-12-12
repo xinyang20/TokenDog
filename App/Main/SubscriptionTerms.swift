@@ -103,13 +103,6 @@ enum SubscriptionTermText {
         }
     }
 
-    static func basisRule(_ basis: BillingBasis) -> String {
-        switch basis {
-        case .calendar: String(localized: "在下个周期的同一天续费，当月没有这一天时取最后一天。Stripe、App Store 和 Google Play 的订阅按这种方式续费。")
-        case .fixedDays: String(localized: "每期固定天数：月 30 天，季度 90 天，年 365 天，从首次扣费日起连续计算。")
-        }
-    }
-
     static func price(_ price: SubscriptionPrice) -> String {
         ShortFormat.money(NSDecimalNumber(decimal: price.amount).doubleValue, currency: price.currency)
     }
@@ -442,8 +435,6 @@ struct SubscriptionTermSheet: View {
                             Spacer()
                         }
                     }
-                    Text(SubscriptionTermText.basisRule(basis))
-                        .font(Theme.small).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                     CalendarField(String(localized: "首次扣费日"), selection: $start, includesTime: false)
                     if let preview {
                         Text(String(localized: "按当前设置：\(preview)")).font(Theme.small).monospacedDigit().foregroundStyle(Theme.muted)
