@@ -83,6 +83,12 @@ struct ContextPriceTier: Codable, Equatable, Sendable {
     let write: Decimal?
 }
 
+struct SpeedRates: Codable, Equatable, Sendable {
+    let input: Decimal
+    let output: Decimal
+    let read: Decimal?
+}
+
 struct PriceRow: Codable, Equatable, Sendable {
     let models: [String]
     let currency: String
@@ -97,6 +103,8 @@ struct PriceRow: Codable, Equatable, Sendable {
     /// Published Fast and Ultrafast rates as multiples of every standard rate of the row.
     var fast: Decimal?
     var ultrafast: Decimal?
+    /// Published Fast rates that are no finite multiple of the standard rates.
+    var fastRates: SpeedRates?
     /// The tariff publishes no Fast rate above its long-context threshold.
     var fastShortContext: Bool?
     var contextTiers: [ContextPriceTier]?
@@ -113,7 +121,7 @@ struct PriceRow: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case models, currency, source, since, input, output, read, write, rule, fast, ultrafast, fastShortContext, contextTiers
+        case models, currency, source, since, input, output, read, write, rule, fast, ultrafast, fastRates, fastShortContext, contextTiers
         // Retain the key used by bundled and persisted catalogs.
         case defaultWriteDuration = "droidWriteDefault"
     }
@@ -269,7 +277,7 @@ public enum PriceBook {
         case .codex:
             switch event.serviceMode {
             case nil: break
-            case "fast": speed = SpeedRequest(tier: .fast, inferable: false)
+            case "fast": speed = SpeedRequest(tier: .fast, inferable: true)
             case "ultrafast": speed = SpeedRequest(tier: .ultrafast, inferable: false)
             default: return (nil, "unknown_service_tier")
             }
@@ -474,10 +482,12 @@ public enum PriceBook {
         // context tier, so it stacks with the long-context premium.
         var speedDefault = false
         if let speed {
-            let published = speed.tier == .fast ? row.fast : row.ultrafast
-            let factor: Decimal
-            if let published {
-                if row.fastShortContext == true, prompt > 272_000 { return (nil, "unpriced_fast_mode") }
+            let published = (speed.tier == .fast ? row.fast : row.ultrafast)
+                .flatMap { row.fastShortContext == true && prompt > 272_000 ? nil : $0 }
+            var factor = Decimal(1)
+            if speed.tier == .fast, let fixed = row.fastRates {
+                (inputRate, outputRate, readRate) = (fixed.input, fixed.output, fixed.read ?? readRate)
+            } else if let published {
                 factor = published
             } else if speed.inferable, speed.tier == .fast {
                 factor = 2

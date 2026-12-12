@@ -45,12 +45,12 @@ struct FastModeTests {
     #expect(forked.count == 1 && forked.first?.serviceMode == "fast")
   }
 
-  @Test func codexUsesOnlyPublishedFastAndUltrafastRates() throws {
+  @Test func codexUsesPublishedRatesAndTwiceStandardForUnpublishedFast() throws {
     let date = try instant("2026-11-17T05:00:00Z")
-    func quote(_ model: String, _ mode: String?, input: Int = 100_000, read: Int = 0)
+    func quote(_ model: String, _ mode: String?, input: Int = 100_000, read: Int = 0, at time: Date? = nil)
       -> (estimate: MoneyEstimate?, reason: String)
     {
-      let event = UsageEvent(id: "c", source: .codex, sessionID: "s", model: model, provider: "openai", timestamp: date,
+      let event = UsageEvent(id: "c", source: .codex, sessionID: "s", model: model, provider: "openai", timestamp: time ?? date,
                              input: input, output: 100_000, cacheRead: read, cacheWrite: 0, serviceMode: mode)
       return PriceBook.codedValuation(event, catalog: catalog)
     }
@@ -62,9 +62,18 @@ struct FastModeTests {
     // Fast stacks with the long-context premium of the same request.
     #expect(quote("gpt-6-astra", "fast", input: 300_000).estimate?.amount == Decimal(string: "27")!)
     #expect(quote("gpt-5.5", "fast").estimate?.amount == Decimal(string: "8.75")!)
-    #expect(quote("gpt-5.5", "fast", input: 300_000).reason == "unpriced_fast_mode")
+    // Without a published Fast rate, Fast is estimated at twice the standard rate; Ultrafast is not.
+    let longFast = try #require(quote("gpt-5.5", "fast", input: 300_000).estimate)
+    #expect(longFast.amount == 15 && longFast.speedDefault && longFast.tierCode == "official_fast_2x")
+    let nano = try #require(quote("gpt-5.4-nano", "fast").estimate)
+    #expect(nano.amount == Decimal(string: "0.29")! && nano.speedDefault)
     #expect(quote("gpt-6.1-terra", "ultrafast").reason == "unpriced_fast_mode")
-    #expect(quote("gpt-5.4-nano", "fast").reason == "unpriced_fast_mode")
+    let released = try instant("2026-12-12T05:00:00Z")
+    #expect(quote("gpt-6.3-astra", nil, at: released).estimate?.amount == Decimal(string: "4.8")!)
+    let astra = try #require(quote("gpt-6.3-astra", "fast", at: released).estimate)
+    #expect(astra.amount == Decimal(string: "9.6")! && !astra.speedDefault && astra.tierCode == "official")
+    #expect(quote("gpt-6.3-astra", "fast", input: 300_000, at: released).estimate?.amount == Decimal(string: "21.6")!)
+    #expect(quote("gpt-6.3-astra", "ultrafast", at: released).reason == "unpriced_fast_mode")
     #expect(quote("gpt-6-astra", "flex").reason == "unknown_service_tier")
   }
 

@@ -14,7 +14,7 @@ struct PriceCatalogTests {
     "google": ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-flash-preview-tts", "gemini-2.5-pro", "gemini-2.5-pro-preview-tts", "gemini-3-flash-preview", "gemini-3.1-flash-lite", "gemini-3.1-flash-tts-preview", "gemini-3.1-pro-preview", "gemini-3.1-pro-preview-customtools", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.5-transcribe", "gemini-3.5-transcribe-live", "gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts", "gemini-4-argon", "gemini-4-argon-trial", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon", "gemini-robotics-er-2-preview", "gemini-robotics-er-2-streaming-preview"],
     "minimax": ["minimax-m3", "minimax-m3.1-flash", "minimax-m4"],
     "moonshot": ["kimi-k2.6", "kimi-k2.7-code", "kimi-k2.7-code-highspeed", "kimi-k3", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"],
-    "openai": ["codex-mini-latest", "gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano", "gpt-4o", "gpt-4o-mini", "gpt-5", "gpt-5-codex", "gpt-5-mini", "gpt-5-nano", "gpt-5-pro", "gpt-5.1", "gpt-5.1-codex", "gpt-5.1-codex-max", "gpt-5.1-codex-mini", "gpt-5.2", "gpt-5.2-codex", "gpt-5.2-pro", "gpt-5.3-codex", "gpt-5.4", "gpt-5.4-mini", "gpt-5.4-nano", "gpt-5.4-pro", "gpt-5.5", "gpt-5.5-pro", "gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-6-astra", "gpt-6-luna", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-daybreak-blue-latest", "o3", "o3-pro", "o4-mini"],
+    "openai": ["codex-mini-latest", "gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano", "gpt-4o", "gpt-4o-mini", "gpt-5", "gpt-5-codex", "gpt-5-mini", "gpt-5-nano", "gpt-5-pro", "gpt-5.1", "gpt-5.1-codex", "gpt-5.1-codex-max", "gpt-5.1-codex-mini", "gpt-5.2", "gpt-5.2-codex", "gpt-5.2-pro", "gpt-5.3-codex", "gpt-5.4", "gpt-5.4-mini", "gpt-5.4-nano", "gpt-5.4-pro", "gpt-5.5", "gpt-5.5-pro", "gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-6-astra", "gpt-6-luna", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-daybreak-blue-latest", "o3", "o3-pro", "o4-mini"],
     "tencent": ["hy3", "hy4", "hy4-flash", "hy4-preview"],
     "xai": ["grok-4.20-0309-non-reasoning", "grok-4.20-0309-reasoning", "grok-4.20-multi-agent-0309", "grok-4.3", "grok-4.5", "grok-4.6", "grok-4.7"],
     "xiaomi": ["mimo-v2.5", "mimo-v2.5-pro", "mimo-v2.6-flash", "mimo-v2.6-pro"],
@@ -68,6 +68,7 @@ struct PriceCatalogTests {
           #expect((rates.read ?? 0) <= rates.input, "\(label)")
         }
         #expect([row.fast, row.ultrafast].compactMap { $0 }.allSatisfy { $0 > 1 }, "\(label)")
+        #expect(row.fastRates.map { $0.input > row.input && $0.output > row.output && ($0.read ?? 0) >= (row.read ?? 0) } ?? true, "\(label)")
         for model in row.models {
           #expect(PriceBook.canonicalModel(model) == model, "\(label)")
           #expect(seen.insert("\(model) \(row.currency) \(row.since.timeIntervalSince1970)").inserted, "\(label)")
@@ -111,7 +112,8 @@ struct PriceCatalogTests {
     #expect(fast.amount == 48 && fast.tierCode == "official")
     #expect(try cost("o3", "2025-05-01T00:00:00Z", source: .codex, provider: "openai")?.amount == 50)
     #expect(try cost("o3", "2025-07-01T00:00:00Z", source: .codex, provider: "openai", mode: "fast")?.amount == Decimal(string: "17.5"))
-    #expect(try cost("gpt-4o-mini", "2025-07-01T00:00:00Z", source: .codex, provider: "openai", mode: "fast") == nil)
+    let mini = try #require(try cost("gpt-4o-mini", "2025-07-01T00:00:00Z", read: 1_000_000, source: .codex, provider: "openai", mode: "fast"))
+    #expect(mini.amount == Decimal(string: "1.375") && !mini.speedDefault)
     #expect(try cost("mimo-v2.6-pro", "2026-12-04T00:00:00Z", input: 0, write: 1_000_000)?.amount == Decimal(string: "0.87"))
   }
 
