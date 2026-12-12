@@ -207,7 +207,7 @@ private struct ValueBar: View {
         GeometryReader { area in
             Capsule().fill(Theme.layer)
                 .overlay(alignment: .leading) {
-                    Capsule().fill(paidOff ? Theme.good : Theme.accent).frame(width: area.size.width * min(1, max(0, ratio)))
+                    Capsule().fill(Theme.good).frame(width: area.size.width * min(1, max(0, ratio)))
                 }
                 .overlay(alignment: .leading) {
                     if let line = paidOff ? 1 / ratio : elapsed {
