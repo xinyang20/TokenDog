@@ -49,7 +49,7 @@
       <div class="shell hero-text">
         <p class="kicker">开源 macOS 应用</p>
         <h1 id="headline">看清 AI 编程的 token 用量，<br>掌握各平台订阅额度</h1>
-        <p class="lead">读取 Codex、Claude Code、Cursor、Devin 等工具的本地记录，按项目、会话和模型统计用量与估算费用，在菜单栏查看额度进度和重置时间。</p>
+        <p class="lead">读取 Codex、Claude Code、Devin 等工具的本地记录，按项目、会话和模型统计用量与估算费用，在菜单栏查看额度进度和重置时间。</p>
         <div class="actions">
           <a class="button primary" href="https://github.com/xinyang20/TokenDog/releases/latest/download/TokenDog.dmg">下载 macOS 版</a>
           <a class="button" href="https://github.com/xinyang20/TokenDog">查看源码</a>
@@ -127,7 +127,7 @@
             <h2>按公开 API 单价估算费用</h2>
           </div>
           <div class="text">
-            <p>根据调用当时的公开 API 单价折算费用，输入、输出、推理和缓存读写分别计算。除了内置价目，也可以在设置里自己填单价。</p>
+            <p>按调用时的 API 单价分别计算输入、输出、推理和缓存读写。在「设置 → 价目」里可以查看各厂商的官方价目和核对日期，也可以手动填写单价，或让 OpenRouter 自动补充账本中用过的模型价格。</p>
           </div>
         </div>
         <figure class="window">
@@ -143,13 +143,13 @@
         <div class="copy">
           <div class="head">
             <p class="label">订阅额度</p>
-            <h2>额度进度与重置时间</h2>
+            <h2>订阅额度与账期</h2>
           </div>
           <div class="text">
-            <p>在一个页面里看各平台的已用比例、余额和下次重置时间，并按最近的消耗速度估算会不会提前用完。每个窗口都会关联同时段的本地用量，以前的周期也能随时回看。</p>
+            <p>集中查看各平台的已用比例、余额和下次重置时间，按最近的消耗速度估算额度还能用多久。打开订阅周期管理后，还能在额度卡上看到续费或到期提醒。</p>
             <ul class="facts">
-              <li>按近期消耗速度预估用尽时间</li>
-              <li>没有接口的套餐支持手动录入</li>
+              <li>按额度窗口回看同期的本地用量</li>
+              <li>按月、季度或年设置账期，对比每期的 API 等价值和订阅费</li>
             </ul>
           </div>
         </div>
@@ -184,7 +184,7 @@
     <section id="sources" class="band" aria-labelledby="sources-title">
       <div class="shell">
         <h2 id="sources-title">支持的工具</h2>
-        <p class="intro">首次启动时扫描各工具的本地记录，之后增量更新；订阅额度在「设置 → 联网额度」里按需开启。</p>
+        <p class="intro">首次扫描后，本地记录会增量更新。在「设置 → 联网额度」里按需开启各平台，额度按设定的间隔刷新，也可以手动刷新。打开主窗口或菜单栏面板时不会额外刷新。</p>
         <div class="table-wrap">
           <table>
             <thead>
@@ -242,8 +242,12 @@
         <p>目前只提供 Apple 芯片的 macOS 版本（macOS 14+），暂不支持 Intel Mac、Windows 和 Linux。</p>
       </details>
       <details>
+        <summary>怎么看订阅的回本比例？</summary>
+        <p>在「设置 → 通用」打开「在额度页管理订阅周期」，再到对应的额度卡填写首次扣费日、账期和每期价格。本期 API 等价值除以订阅费，就是回本比例。低于 100% 时，进度条上的竖线表示账期已过去的时间比例。达到 100% 后，竖线表示订阅费占当前 API 等价值的比例。</p>
+      </details>
+      <details>
         <summary>API 等价值为什么和订阅账单不一样？</summary>
-        <p>订阅套餐一般按月或按额度收费，不按 token 计价。API 等价值是把同样的调用按公开 API 单价折算出来的参考数字，方便比较不同工具和模型的消耗；有模型暂无价目时，总额前会显示「≥」。</p>
+        <p>API 等价值是把本地记录的用量按 API 单价折算出的参考金额。部分工具的记录无法区分订阅和 API Key 调用，所以回本比例只能用来比较，实际扣费以平台账单为准。部分模型缺少价目时，总额前会显示「≥」。</p>
       </details>
       <details>
         <summary>某个工具的记录没有出现怎么办？</summary>

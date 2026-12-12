@@ -127,7 +127,7 @@
             <h2>Estimate costs from public API rates</h2>
           </div>
           <div class="text">
-            <p>Calculates estimated cost using the public API rates active when each call ran, pricing input, output, reasoning, and cache separately. You can also enter custom rates in Settings.</p>
+            <p>TokenDog applies the API rates in effect at the time of each call to input, output, reasoning, and cache reads and writes. Under Settings → Price list, check each provider’s rates and verification date, enter custom prices, or enable automatic updates from OpenRouter for models in your ledger.</p>
           </div>
         </div>
         <figure class="window">
@@ -143,13 +143,13 @@
         <div class="copy">
           <div class="head">
             <p class="label">Subscription quotas</p>
-            <h2>Quotas and reset times</h2>
+            <h2>Track quotas and billing cycles</h2>
           </div>
           <div class="text">
-            <p>See usage percentages, balances, and next reset times across platforms on one page, with pace-based estimates for when you might hit the limit. Each window pairs with local usage from the same period, and past cycles remain viewable.</p>
+            <p>Check usage percentages, balances, and reset times across platforms. See how long your quota might last at your recent pace. Turn on billing cycles to see renewal and expiration reminders on each supported quota card.</p>
             <ul class="facts">
-              <li>Run-out estimates from recent pace</li>
-              <li>Manual entry for plans without an API</li>
+              <li>Review local usage for each quota window</li>
+              <li>Compare API-equivalent value with your subscription fee by month, quarter, or year</li>
             </ul>
           </div>
         </div>
@@ -184,7 +184,7 @@
     <section id="sources" class="band" aria-labelledby="sources-title">
       <div class="shell">
         <h2 id="sources-title">Supported tools</h2>
-        <p class="intro">Scans local records on first launch and updates incrementally after that. Turn on subscription quotas under Settings → Internet Quota.</p>
+        <p class="intro">Local records update incrementally after the first scan. Choose providers under Settings → Internet Quota. Quotas refresh on your schedule or manually. Opening the main window or menu bar panel doesn’t trigger an extra refresh.</p>
         <div class="table-wrap">
           <table>
             <thead>
@@ -242,8 +242,12 @@
         <p>TokenDog is built for Apple silicon Macs (macOS 14+). Intel Macs, Windows, and Linux are not supported.</p>
       </details>
       <details>
+        <summary>How do I read the subscription value ratio?</summary>
+        <p>Under Settings → General, turn on “Manage billing cycles on the Quota page.” Enter the first charge date, billing cycle, and price on the relevant quota card. The value ratio is the API-equivalent value for that period divided by the subscription fee. Below 100%, the vertical line shows how much of the period has elapsed. At 100% or above, it shows the fee as a share of the current API-equivalent value.</p>
+      </details>
+      <details>
         <summary>Why doesn't the API-equivalent value match my subscription bill?</summary>
-        <p>Subscriptions are usually billed monthly or by quota, not per token. API-equivalent value translates your usage into public API prices so you can compare tools and models; totals show “≥” when some models lack a price.</p>
+        <p>API-equivalent value estimates what your locally recorded usage would cost at API rates. Some tools group subscription and API key usage together, so use the ratio for comparison and check your provider’s bill for actual charges. A “≥” before the total means some models lack prices.</p>
       </details>
       <details>
         <summary>A tool's records aren't showing up.</summary>
