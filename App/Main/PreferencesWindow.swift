@@ -52,7 +52,7 @@ struct PreferencesWindow: View {
                 VStack(alignment: .leading, spacing: Theme.spacing) {
                     switch section {
                     case .sources: SourcesView(store: store)
-                    case .accounts: QuotaConnections(center: quotas, store: store)
+                    case .accounts: QuotaConnections(center: quotas)
                     case .appearance: AppearancePane()
                     case .surfaces: SurfacesPane(store: store, quotas: quotas)
                     case .prices: PricesPane(store: store)

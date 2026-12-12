@@ -68,14 +68,13 @@ import XCTest
     }
 
     func testAntigravityDataSourceActionSharesItsConnectionRow() async throws {
-        let store = try await workspaceFixture()
         let suite = "TokenDog.test.connections." + UUID().uuidString
         let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
         let folder = FileManager.default.temporaryDirectory.appending(path: suite)
         defer { prefs.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: folder) }
         let center = QuotaCenter(historyDirectory: folder, visibilityDefaults: prefs, accountDefaults: prefs)
         let view = VStack(alignment: .leading, spacing: Theme.spacing) {
-            QuotaConnections(center: center, store: store)
+            QuotaConnections(center: center)
         }.padding(Theme.pagePadding).background(Theme.background).buttonStyle(DashboardButton())
         try await capture(view, name: "antigravity-connection", size: CGSize(width: 650, height: 1100), dark: false) { host, _ in
             let row = try XCTUnwrap(self.visibleLabelPoint("Antigravity", in: host))

@@ -31,7 +31,7 @@ import XCTest
 
     func testChoicesDefaultOffAndReloadIndependently() {
         let defaults = DemoMode.defaults
-        let keys = ["islandEnabled", "menuBarEnabled", "menuShowsTokens", "refreshOnOpen", "hideDockIcon"]
+        let keys = ["islandEnabled", "menuBarEnabled", "menuShowsTokens", "hideDockIcon"]
         let original = keys.map { defaults.object(forKey: $0) }
         for key in keys { defaults.removeObject(forKey: key) }
         defer {
@@ -40,11 +40,8 @@ import XCTest
         // Older installations can have a number-display preference without opting into the entry point.
         defaults.set(true, forKey: "menuShowsTokens")
         let store = DesktopStore()
-        XCTAssertTrue(store.refreshOnOpen)
         XCTAssertFalse(store.hideDockIcon)
-        store.refreshOnOpen = false
         store.hideDockIcon = true
-        XCTAssertFalse(DesktopStore().refreshOnOpen)
         XCTAssertTrue(DesktopStore().hideDockIcon)
         XCTAssertFalse(store.islandEnabled)
         XCTAssertFalse(store.menuBarEnabled)

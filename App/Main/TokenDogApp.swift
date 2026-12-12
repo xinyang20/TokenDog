@@ -132,7 +132,7 @@ struct MainWindow: View {
             }
         }
         .tint(Theme.accent)
-        .task { await store.bootstrap(); store.refreshOpenedSurface(quotas: quotaCenter) }
+        .task { await store.bootstrap() }
         .task(id: store.filter) { await store.updateReport() }
         .sheet(isPresented: $store.welcome) { WelcomeView(store: store) }
         .alert("TokenDog", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {

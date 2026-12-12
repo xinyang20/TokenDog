@@ -93,18 +93,6 @@ struct CursorPreference: Codable {
     @Published var hideDockIcon: Bool {
         didSet { DemoMode.defaults.set(hideDockIcon, forKey: "hideDockIcon") }
     }
-    @Published var refreshOnOpen: Bool {
-        didSet { DemoMode.defaults.set(refreshOnOpen, forKey: "refreshOnOpen") }
-    }
-    private var lastOpenScan: Date?
-    func refreshOpenedSurface(quotas: QuotaCenter) {
-        guard refreshOnOpen, booted, !DemoMode.isEnabled, quotas.demoState == nil,
-              ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
-        quotas.refreshAutomatically()
-        guard lastOpenScan.map({ Date.now.timeIntervalSince($0) >= 3 }) ?? true else { return }
-        lastOpenScan = .now
-        refresh()
-    }
 
     @Published var menuBarEnabled: Bool {
         didSet {
@@ -163,7 +151,6 @@ struct CursorPreference: Codable {
         query = ViewQueries(demonstrationPhase: demonstrationPhase)
         let defaults = DemoMode.defaults
         hideDockIcon = defaults.bool(forKey: "hideDockIcon")
-        refreshOnOpen = defaults.object(forKey: "refreshOnOpen") as? Bool ?? true
         menuBarEnabled = defaults.bool(forKey: "menuBarEnabled")
         savedMenuConfiguration = .load(from: defaults)
         islandEnabled = defaults.bool(forKey: "islandEnabled")
