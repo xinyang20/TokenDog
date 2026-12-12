@@ -4,12 +4,13 @@ import TokenDogCore
 @testable import TokenDog
 
 @MainActor final class SourceColorTests: XCTestCase {
-    func testBundledGoogleMarksRenderWithoutInstalledApps() throws {
-        for name in ["GeminiMark", "AntigravityMark"] {
+    func testBundledSourceMarksRenderWithoutInstalledApps() throws {
+        for name in ["AntigravityMark", "CursorMark", "WindsurfMark", "DeepSeekMark", "OpenCodeMark", "ZaiMark"] {
             let image = try XCTUnwrap(NSImage(named: name))
             let bitmap = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation)))
             let center = try XCTUnwrap(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB))
             XCTAssertGreaterThan(center.alphaComponent, 0.8, name)
+            guard name == "AntigravityMark" else { continue }
             let channels = [center.redComponent, center.greenComponent, center.blueComponent]
             XCTAssertGreaterThan(try XCTUnwrap(channels.max()) - XCTUnwrap(channels.min()), 0.1, name)
         }

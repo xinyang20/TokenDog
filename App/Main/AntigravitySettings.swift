@@ -3,15 +3,6 @@ import SwiftUI
 import TokenDogCore
 import UniformTypeIdentifiers
 
-struct GoogleMembership: Codable, Equatable {
-    var tier = ""
-    var sharing = ""
-    var price: Decimal?
-    var currency = ""
-    var renewal: Date?
-    var observedAt = Date.now
-}
-
 enum AgyBilling {
     static let key = "usage.confirmedAgyProPeriods"
     static func periods(_ data: Data) throws -> [DateInterval] {
@@ -31,39 +22,25 @@ enum AgyBilling {
     }
 }
 
-struct GoogleOneSettings: View {
+struct AntigravitySettings: View {
     @ObservedObject var center: QuotaCenter
     @Environment(\.dismiss) private var dismiss
-    @State private var draft: GoogleMembership
     @State private var observed = Date.now
     @State private var json = ""
     @State private var message: String?
-    @State private var manualWindow = false
     @State private var manualCredits = ""
     @AppStorage(AgyBilling.key, store: DemoMode.defaults) private var agyBilling = Data()
 
-    init(center: QuotaCenter) {
-        self.center = center
-        let value = center.googleMembership ?? GoogleMembership()
-        _draft = State(initialValue: value)
-    }
-
     var body: some View {
-        SheetScaffold(title: "Google One · Google AI") {
+        SheetScaffold(title: String(localized: "Antigravity · 数据来源")) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Link("Google One", destination: URL(string: "https://one.google.com/")!)
-                    if let tier = center.displayedSnapshot("geminiWeb")?.plan { Text("Gemini Apps · " + tier) }
                     if let tier = center.displayedSnapshot("antigravity")?.plan { Text("Antigravity · " + tier) }
-                    TextField("套餐", text: $draft.tier)
-                    Picker("订阅范围", selection: $draft.sharing) {
-                        Text("未知").tag("")
-                        Text("个人").tag("individual")
-                        Text("家庭").tag("family")
-                    }
-                    DatePicker("观测时间", selection: $draft.observedAt, in: ...Date.now)
-                    Button("保存套餐") { saveMembership() }
-                    Toggle("将后续 agy 额度记录归入此订阅档案", isOn: Binding(
+                    Toggle("自动读取 agy /usage", isOn: Binding(get: { center.desktopEnabled.contains("antigravity") },
+                                                             set: { center.setDesktopEnabled("antigravity", $0) }))
+                    Toggle("自动读取 agy /credits", isOn: Binding(get: { center.desktopEnabled.contains("googleCredits") },
+                                                               set: { center.setDesktopEnabled("googleCredits", $0) }))
+                    Toggle("将后续 agy 额度记录保存为连续的额度历史", isOn: Binding(
                         get: { center.agyHistoryScope != nil }, set: center.linkAgyProfile))
                     Toggle("将后续 Antigravity 本地用量归入 Google AI Pro", isOn: Binding(
                         get: { (try? AgyBilling.periods(agyBilling).last?.end) == .distantFuture },
@@ -93,32 +70,14 @@ struct GoogleOneSettings: View {
                             Button("移除") { perform { try center.setAgyProjection(nil) } }
                         }
                     }
-                    Divider()
-                    HStack {
-                        Link("Gemini Apps · Usage", destination: URL(string: "https://gemini.google.com/usage")!)
-                        Button("录入官方窗口") { manualWindow = true }
-                    }
                     if let message { Text(message).font(Theme.small) }
                 }.textFieldStyle(.roundedBorder)
             }.frame(maxHeight: 510)
         } actions: {
-            if center.googleMembership != nil {
-                Button("移除套餐", role: .destructive) {
-                    perform { try center.saveGoogleMembership(nil); draft = GoogleMembership() }
-                }
-            }
             Spacer()
             Button("关闭") { dismiss() }
         }
         .frame(width: 530)
-        .sheet(isPresented: $manualWindow) { OfficialWindowEntry(center: center, plan: .googleAI) }
-    }
-
-    private func saveMembership() {
-        perform {
-            guard !draft.tier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw QuotaFailure.invalidFormat }
-            try center.saveGoogleMembership(draft)
-        }
     }
 
     private func perform(_ action: () throws -> Void) {

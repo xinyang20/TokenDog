@@ -56,6 +56,13 @@ public struct CalendarDay: Hashable, Comparable, Codable, Sendable, CustomString
         return Self(year: year, month: month, day: min(anchorDay, Self.days(year, month)))!
     }
 
+    public func addingDays(_ count: Int) -> Self {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let from = utc.date(from: DateComponents(year: year, month: month, day: day)) ?? .distantPast
+        return Self(utc.date(byAdding: .day, value: count, to: from) ?? from, calendar: utc)
+    }
+
     public func days(until other: Self) -> Int {
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(secondsFromGMT: 0)!
@@ -70,7 +77,15 @@ public struct CalendarDay: Hashable, Comparable, Codable, Sendable, CustomString
 }
 
 public enum BillingInterval: String, Codable, CaseIterable, Sendable {
-    case month, year
+    case month, quarter, year
+    public var months: Int { switch self { case .month: 1; case .quarter: 3; case .year: 12 } }
+    public var days: Int { switch self { case .month: 30; case .quarter: 90; case .year: 365 } }
+}
+
+/// How a period is measured. Calendar periods renew on the same day of month as the first charge
+/// (Stripe, Apple and Google Play bill this way); fixed periods last 30, 90 or 365 days.
+public enum BillingBasis: String, Codable, CaseIterable, Sendable {
+    case calendar, fixedDays
 }
 
 public struct SubscriptionPrice: Codable, Equatable, Sendable {
@@ -176,6 +191,7 @@ public struct SubscriptionTerm: Codable, Equatable, Identifiable, Sendable {
     public var planName: String
     public var interval: BillingInterval
     public var intervalCount: Int
+    public var basis: BillingBasis
     /// The first real charge, not a trial start. Every period boundary is derived from it.
     public var start: CalendarDay
     public var autoRenew: Bool
@@ -185,13 +201,30 @@ public struct SubscriptionTerm: Codable, Equatable, Identifiable, Sendable {
     public var prices: [SubscriptionPrice]
     public var updatedAt: Date
 
+    public static let counts = 1...36
+
     public init(id: UUID = UUID(), binding: SubscriptionBinding, planName: String, interval: BillingInterval = .month,
-                intervalCount: Int = 1, start: CalendarDay, autoRenew: Bool = true, end: CalendarDay? = nil,
-                prices: [SubscriptionPrice] = [], updatedAt: Date = .now) {
+                intervalCount: Int = 1, basis: BillingBasis = .calendar, start: CalendarDay, autoRenew: Bool = true,
+                end: CalendarDay? = nil, prices: [SubscriptionPrice] = [], updatedAt: Date = .now) {
         self.id = id; self.binding = binding; self.planName = planName; self.interval = interval
-        self.intervalCount = min(24, max(1, intervalCount)); self.start = start; self.autoRenew = autoRenew
-        self.end = autoRenew ? nil : end
+        self.intervalCount = min(Self.counts.upperBound, max(1, intervalCount)); self.basis = basis
+        self.start = start; self.autoRenew = autoRenew; self.end = autoRenew ? nil : end
         self.prices = Self.normalized(prices); self.updatedAt = updatedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, binding, planName, interval, intervalCount, basis, start, autoRenew, end, prices, updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try values.decode(UUID.self, forKey: .id), binding: try values.decode(SubscriptionBinding.self, forKey: .binding),
+                  planName: try values.decode(String.self, forKey: .planName), interval: try values.decode(BillingInterval.self, forKey: .interval),
+                  intervalCount: try values.decode(Int.self, forKey: .intervalCount),
+                  basis: try values.decodeIfPresent(BillingBasis.self, forKey: .basis) ?? .calendar,
+                  start: try values.decode(CalendarDay.self, forKey: .start), autoRenew: try values.decode(Bool.self, forKey: .autoRenew),
+                  end: try values.decodeIfPresent(CalendarDay.self, forKey: .end), prices: try values.decode([SubscriptionPrice].self, forKey: .prices),
+                  updatedAt: try values.decode(Date.self, forKey: .updatedAt))
     }
 
     static func normalized(_ prices: [SubscriptionPrice]) -> [SubscriptionPrice] {
@@ -202,17 +235,21 @@ public struct SubscriptionTerm: Codable, Equatable, Identifiable, Sendable {
         return byDay.values.sorted { $0.effective < $1.effective }
     }
 
-    public var months: Int { intervalCount * (interval == .year ? 12 : 1) }
-
     public func boundary(_ index: Int) -> CalendarDay {
-        start.addingMonths(index * months, anchorDay: start.day)
+        switch basis {
+        case .calendar: start.addingMonths(index * intervalCount * interval.months, anchorDay: start.day)
+        case .fixedDays: start.addingDays(index * intervalCount * interval.days)
+        }
     }
 
     public var stop: CalendarDay? { autoRenew ? nil : end ?? boundary(1) }
 
     private func index(containing day: CalendarDay) -> Int {
-        let elapsed = (day.year - start.year) * 12 + (day.month - start.month)
-        var index = max(0, elapsed / months)
+        let estimate = switch basis {
+        case .calendar: ((day.year - start.year) * 12 + (day.month - start.month)) / (intervalCount * interval.months)
+        case .fixedDays: start.days(until: day) / (intervalCount * interval.days)
+        }
+        var index = max(0, estimate)
         while boundary(index + 1) <= day { index += 1 }
         while index > 0 && boundary(index) > day { index -= 1 }
         return index

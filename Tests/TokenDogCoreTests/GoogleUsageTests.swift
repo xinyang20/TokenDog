@@ -4,34 +4,8 @@ import Testing
 @testable import TokenDogCore
 
 @Suite struct GoogleUsageTests {
-    @Test func cookieOnlyTravelsToGeminiUsage() throws {
-        let request = try QuotaClient.request(.geminiWeb, key: "Cookie: test=a=b; other=x", org: "")
-        #expect(request.httpMethod == "GET")
-        #expect(request.url?.scheme == "https")
-        #expect(request.url?.host == "gemini.google.com")
-        #expect(request.url?.path.hasSuffix("/GEMINI_WEB_GRAPHQL/executeQuery") == true)
-        #expect(request.value(forHTTPHeaderField: "Cookie") == "test=a=b; other=x")
-        #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
-        #expect(!request.url!.absoluteString.contains("test=a"))
-        for input in ["a=b\r\nX-Bad: x", "Bearer test", "Cookie: ", "test=x; broken", "a=b\n"] {
-            #expect(throws: QuotaFailure.self) { try QuotaClient.normalizedKey(input, for: .geminiWeb) }
-        }
-    }
-
-    @Test func independentPoolsPreserveZeroAndTime() throws {
-        let json = #"[{"data":{"viewer":{"rpcs":{"getUsageInfo":{"subscriptionTier":"TIER1","pools":[{"poolType":"GXU_FIVE_HOURLY","percentageUsed":0.24,"gxu":{"windowRefreshesAt":"2026-11-23T04:05:06Z"}},{"poolType":"GXU_WEEKLY","percentageUsed":0},{"poolType":"UNKNOWN","percentageUsed":1}]}}}}}]"#
-        let snapshot = try QuotaDecoder.decode(Data((")]}'\n" + json).utf8), for: .geminiWeb)
-        #expect(snapshot.metrics.map(\.value) == [24, 0])
-        #expect(snapshot.metrics.first?.reset != nil && snapshot.metrics.last?.reset == nil)
-        #expect(snapshot.plan == "Google AI Pro")
-        #expect(SubscriptionWindowSample.sourceSamples(snapshot, provider: "geminiWeb", scope: "sample").map(\.scope) == ["sample", "sample"])
-        let partial = try QuotaDecoder.decode(Data(json.replacingOccurrences(of: "0.24", with: "1.01").utf8), for: .geminiWeb)
-        #expect(partial.metrics.map(\.value) == [0])
-        #expect(throws: QuotaFailure.self) { try QuotaDecoder.decode(Data(#"[{"data":{"viewer":null}}]"#.utf8), for: .geminiWeb) }
-    }
-
-    @Test func geminiRedirectAndCredentialLifecycle() async throws {
-        let request = try QuotaClient.request(.geminiWeb, key: "synthetic=fixture", org: "")
+    @Test func quotaRedirectAndCredentialLifecycle() async throws {
+        let request = try QuotaClient.request(.factory, key: "synthetic-fixture", org: "")
         let url = try #require(request.url)
         let target = URL(string: "https://example.invalid/")!
         let response = try #require(HTTPURLResponse(url: url, statusCode: 302, httpVersion: nil, headerFields: ["Location": target.absoluteString]))
@@ -44,13 +18,13 @@ import Testing
         #expect(decision == nil)
         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let secret = Data("synthetic=fixture".utf8)
+        let secret = Data("synthetic-fixture".utf8)
         let vault = CredentialDatabase(directory: dir)
-        try vault.store(secret, for: .geminiWeb)
-        #expect(try CredentialDatabase(directory: dir).read(.geminiWeb) == secret)
+        try vault.store(secret, for: .factory)
+        #expect(try CredentialDatabase(directory: dir).read(.factory) == secret)
         #expect(try Data(contentsOf: dir.appending(path: "credentials.sqlite")).range(of: secret) == nil)
-        try vault.remove(.geminiWeb)
-        #expect(try CredentialDatabase(directory: dir).read(.geminiWeb) == nil)
+        try vault.remove(.factory)
+        #expect(try CredentialDatabase(directory: dir).read(.factory) == nil)
     }
 
     @Test func agyVersionAndCommandBoundaries() throws {

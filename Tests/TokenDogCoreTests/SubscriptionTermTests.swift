@@ -4,9 +4,9 @@ import Testing
 
 struct SubscriptionTermTests {
     func day(_ text: String) -> CalendarDay { CalendarDay(text)! }
-    func term(_ start: String, interval: BillingInterval = .month, count: Int = 1, autoRenew: Bool = true,
+    func term(_ start: String, interval: BillingInterval = .month, count: Int = 1, basis: BillingBasis = .calendar, autoRenew: Bool = true,
               end: String? = nil, prices: [SubscriptionPrice] = []) -> SubscriptionTerm {
-        SubscriptionTerm(binding: .init(card: "claude"), planName: "Max", interval: interval, intervalCount: count,
+        SubscriptionTerm(binding: .init(card: "claude"), planName: "Max", interval: interval, intervalCount: count, basis: basis,
                          start: day(start), autoRenew: autoRenew, end: end.map(day), prices: prices)
     }
 
@@ -83,5 +83,21 @@ struct SubscriptionTermTests {
         #expect(CalendarDay("2026-02-30") == nil && CalendarDay("2026-2-3") == nil)
         #expect(SubscriptionBinding(card: "cursor").matches(card: "cursor", account: "a"))
         #expect(!SubscriptionBinding(card: "cursor", account: "b").matches(card: "cursor", account: "a"))
+    }
+}
+
+extension SubscriptionTermTests {
+    @Test func quartersAndFixedDayPeriods() throws {
+        #expect(term("2026-11-30", interval: .quarter).boundary(1).description == "2027-02-28")
+        #expect(term("2026-11-30", interval: .quarter, count: 2).boundary(1).description == "2027-05-30")
+        let fixed = term("2026-01-31", basis: .fixedDays)
+        #expect((0...2).map { fixed.boundary($0).description } == ["2026-01-31", "2026-03-02", "2026-04-01"])
+        #expect(fixed.renewal(on: day("2026-03-01")) == .renews(day("2026-03-02"), days: 1))
+        #expect(fixed.period(containing: day("2026-03-02"))?.index == 1)
+        #expect(term("2026-01-01", interval: .quarter, basis: .fixedDays).boundary(1).description == "2026-04-01")
+        #expect(term("2026-01-01", interval: .year, basis: .fixedDays).boundary(1).description == "2027-01-01")
+        #expect(term("2026-01-01", count: 99).intervalCount == SubscriptionTerm.counts.upperBound)
+        let stored = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","binding":{"card":"go"},"planName":"Go","interval":"month","intervalCount":1,"start":"2026-01-05","autoRenew":true,"prices":[],"updatedAt":0}"#
+        #expect(try JSONDecoder().decode(SubscriptionTerm.self, from: Data(stored.utf8)).basis == .calendar)
     }
 }

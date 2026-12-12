@@ -14,30 +14,9 @@ import TokenDogCore
             DateInterval(start: end.addingTimeInterval(100), end: .distantFuture)])
     }
 
-    func testPartialGeminiResponseAndFailureKeepDistinctTimestamps() throws {
-        let center = QuotaCenter(demoState: .ready)
-        center.applyReadingEnabled(true, for: .geminiWeb)
-        let first = Date.now.addingTimeInterval(-600)
-        func result(_ pools: String, at date: Date) throws -> QuotaSnapshot {
-            try QuotaDecoder.decode(Data(("[{\"data\":{\"viewer\":{\"rpcs\":{\"getUsageInfo\":{\"pools\":[" + pools + "]}}}}}]").utf8),
-                                    for: .geminiWeb, at: date)
-        }
-        let short = #"{"poolType":"GXU_FIVE_HOURLY","percentageUsed":0.24}"#
-        let weekly = #"{"poolType":"GXU_WEEKLY","percentageUsed":0}"#
-        try center.acceptProvider(result(short + "," + weekly, at: first), for: .geminiWeb)
-        try center.acceptProvider(result(weekly, at: .now), for: .geminiWeb)
-        XCTAssertEqual(center.snapshots["geminiWeb"]?.metrics.count, 1)
-        XCTAssertEqual(center.snapshots["geminiWeb"]?.previouslyReportedWindows?.first?.observedAt, first)
-        XCTAssertEqual(center.quotaNotices("geminiWeb", manual: false).count, 1)
-        center.rejectProvider(.geminiWeb, error: QuotaFailure.credential)
-        XCTAssertFalse(center.enabled.contains(.geminiWeb))
-        XCTAssertEqual(center.displayedSnapshot("geminiWeb")?.metrics.first?.value, 0)
-        XCTAssertNil(center.menuQuotaScope(for: "geminiWeb"))
-    }
-
     func testGoogleQuotaSourcesAreOptIn() {
         XCTAssertTrue(QuotaCenter.optInDesktopKeys.isSuperset(of: ["googleCredits", "antigravity"]))
-        XCTAssertEqual(SubscriptionPlan.googleAI.windowTitle, "Google One · Google AI")
+        XCTAssertEqual(SubscriptionPlan.googleAI.windowTitle, "Antigravity")
     }
 
     func testOfflineGoogleProfileAndLatestReportsSurviveReopen() throws {
@@ -54,18 +33,17 @@ import TokenDogCore
         func credits(_ balance: Double, _ date: Date) -> (key: String, snapshot: QuotaSnapshot) {
             ("googleCredits", .init(observedAt: date, metrics: [.init("Google AI credits", balance, "credits")]))
         }
-        try center.saveGoogleMembership(.init(tier: "Example plan", sharing: "family"))
         try center.importAgy(credits(19, first))
         try center.importAgy(credits(0, first.addingTimeInterval(300)), manual: true)
         try center.importAgy(credits(19, first))
         let reopened = QuotaCenter(historyDirectory: folder, visibilityDefaults: prefs, accountDefaults: prefs)
-        XCTAssertEqual(reopened.googleMembership?.sharing, "family")
         XCTAssertEqual(reopened.displayedSnapshot("googleCredits")?.metrics.first?.value, 0)
         XCTAssertTrue(reopened.displayedSnapshot("googleCredits")?.manuallyEnteredBalance == true)
         XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: folder.path).contains { $0.hasSuffix(".jsonl") })
-        prefs.set(["geminiWeb": UUID().uuidString], forKey: "quota.scopes")
-        let otherAccount = QuotaCenter(historyDirectory: folder, visibilityDefaults: prefs, accountDefaults: prefs)
-        XCTAssertNil(otherAccount.googleMembership)
-        XCTAssertNil(otherAccount.agyHistoryScope)
+        reopened.linkAgyProfile(true)
+        XCTAssertEqual(reopened.agyHistoryScope, "agy-google-one-manual")
+        prefs.set("earlier-profile", forKey: "quota.linkedAgyProfile")
+        let linkedEarlier = QuotaCenter(historyDirectory: folder, visibilityDefaults: prefs, accountDefaults: prefs)
+        XCTAssertEqual(linkedEarlier.agyHistoryScope, "agy-earlier-profile")
     }
 }

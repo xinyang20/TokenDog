@@ -4,7 +4,7 @@ import TokenDogCore
 enum SubscriptionTermSettings {
     static let enabledKey = "quota.subscriptionTerms.enabled"
     /// Cards whose local usage can be matched to a subscription. DeepSeek bills per request.
-    static let cards: Set<String> = ["codex", "claude", "cursor", "devin", "factory", "go", "glmCN", "glmGlobal", "googleCredits"]
+    static let cards: Set<String> = ["codex", "claude", "cursor", "devin", "factory", "go", "glmCN", "glmGlobal", "antigravity"]
     static let candidatePlans: Set<SubscriptionPlan> = [.chatGPT, .devin, .cursorLegacy, .xSubscription, .factory, .claude]
 }
 
@@ -22,7 +22,7 @@ extension SubscriptionTerm {
         return [
             SubscriptionTerm(binding: .init(card: "go"), planName: "Go", start: go, prices: price(go, 10, "USD")),
             SubscriptionTerm(binding: .init(card: "cursor"), planName: "The X Subscription", start: cursor, prices: price(cursor, 20, "USD")),
-            SubscriptionTerm(binding: .init(card: "glmCN"), planName: "Coding Plan", interval: .month, intervalCount: 3,
+            SubscriptionTerm(binding: .init(card: "glmCN"), planName: "Coding Plan", interval: .quarter,
                              start: glm, prices: price(glm, 120, "CNY")),
         ]
     }
@@ -43,7 +43,7 @@ extension QuotaCenter {
         if let plan = displayedSnapshot(key)?.windowSamples?.first?.plan { return plan }
         switch key {
         case "codex": return .chatGPT
-        case "geminiWeb", "antigravity", "googleCredits": return .googleAI
+        case "antigravity": return .googleAI
         case "claude": return .claude
         case "cursor": return displayedSnapshot(key)?.plan == "The X Subscription" ? .xSubscription : .cursorLegacy
         case "go": return .openCodeGo
@@ -55,15 +55,13 @@ extension QuotaCenter {
         }
     }
 
-    /// Antigravity's model groups do not overlap, so their amounts can be added for the Google One plan.
+    /// Antigravity's model groups do not overlap, so their amounts can be added for one Google AI plan.
     func subscriptionPools(for key: String) -> [SubscriptionPool] {
-        key == "googleCredits" ? [.agyGemini, .agyOther, .agyArgon] : [.plan]
+        key == "antigravity" ? [.agyGemini, .agyOther, .agyArgon] : [.plan]
     }
 
     func billingHint(for key: String) -> QuotaBillingHint? {
-        let snapshot = key == "googleCredits"
-            ? displayedSnapshot("antigravity") ?? displayedSnapshot("geminiWeb") ?? displayedSnapshot(key)
-            : displayedSnapshot(key)
+        let snapshot = displayedSnapshot(key)
         var hint = snapshot?.billing ?? QuotaBillingHint()
         if hint.planName == nil, let plan = snapshot?.plan?.trimmingCharacters(in: .whitespacesAndNewlines), !plan.isEmpty {
             hint.planName = String(localized: String.LocalizationValue(plan))
@@ -80,9 +78,35 @@ enum SubscriptionTermText {
     static func cycle(_ interval: BillingInterval, _ count: Int) -> String {
         switch (interval, count) {
         case (.month, 1): String(localized: "每月")
+        case (.quarter, 1): String(localized: "每季度")
         case (.year, 1): String(localized: "每年")
         case (.month, _): String(localized: "每 \(count) 个月")
+        case (.quarter, _): String(localized: "每 \(count) 个季度")
         case (.year, _): String(localized: "每 \(count) 年")
+        }
+    }
+
+    static func unit(_ interval: BillingInterval) -> String {
+        switch interval {
+        case .month: String(localized: "月")
+        case .quarter: String(localized: "季度")
+        case .year: String(localized: "年")
+        }
+    }
+
+    static func basis(_ basis: BillingBasis, _ interval: BillingInterval) -> String {
+        switch (basis, interval) {
+        case (.calendar, .month): String(localized: "自然月")
+        case (.calendar, .quarter): String(localized: "自然季度")
+        case (.calendar, .year): String(localized: "自然年")
+        case (.fixedDays, _): String(localized: "\(interval.days) 天")
+        }
+    }
+
+    static func basisRule(_ basis: BillingBasis) -> String {
+        switch basis {
+        case .calendar: String(localized: "在下个周期的同一天续费，当月没有这一天时取最后一天。Stripe、App Store 和 Google Play 的订阅按这种方式续费。")
+        case .fixedDays: String(localized: "每期固定天数：月 30 天，季度 90 天，年 365 天，从首次扣费日起连续计算。")
         }
     }
 
@@ -148,18 +172,20 @@ struct PeriodValueLine: View {
                 let value = MoneyDisplay.shared.subscriptionValue(amounts.money, price: price)
                 let floor = usage.partial || value.missingRate ? "≥ " : ""
                 let unpriced = amounts.records > 0 && amounts.money.isEmpty
-                HStack(alignment: .firstTextBaseline) {
-                    Text("API 等价")
-                    Text(unpriced ? String(localized: "无法估值") : floor + ShortFormat.money(value.value, currency: price.currency)).monospacedDigit()
-                    Text("/ " + SubscriptionTermText.price(price)).monospacedDigit().foregroundStyle(Theme.muted)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("回本比例").font(Theme.small).foregroundStyle(Theme.muted)
                     Spacer(minLength: 4)
-                    if let ratio = value.ratio, !unpriced {
-                        Text(String(localized: "回本比例 \(floor + SubscriptionTermText.ratio(ratio))"))
-                            .fontWeight(.semibold).monospacedDigit().foregroundStyle(ratio >= 1 ? Theme.good : Theme.ink)
-                    }
-                }.font(Theme.label)
+                    Text(unpriced ? String(localized: "无法估值") : value.ratio.map { floor + SubscriptionTermText.ratio($0) } ?? "—")
+                        .font(Theme.label.weight(.semibold)).monospacedDigit()
+                        .foregroundStyle(!unpriced && (value.ratio ?? 0) >= 1 ? Theme.good : Theme.ink)
+                }.lineLimit(1)
                 if let ratio = value.ratio, !unpriced { ValueBar(ratio: ratio, elapsed: elapsed) }
+                if !unpriced {
+                    Text(String(localized: "API 等价 \(floor + ShortFormat.money(value.value, currency: price.currency)) / 订阅 \(SubscriptionTermText.price(price))"))
+                        .font(Theme.small).monospacedDigit().foregroundStyle(Theme.muted).lineLimit(1)
+                }
                 let notes = [
+                    unpriced ? String(localized: "本账期的本地记录没有可用价目") : nil,
                     SubscriptionTermSettings.candidatePlans.contains(plan) ? String(localized: "按同期候选用量，未区分订阅与 API key 结算") : nil,
                     amounts.records == 0 ? String(localized: "本地没有此账期的用量记录") : nil,
                     usage.incomplete ? String(localized: "本地历史不完整") : nil,
@@ -168,6 +194,7 @@ struct PeriodValueLine: View {
                 ].compactMap { $0 }
                 if !notes.isEmpty {
                     Text(notes.joined(separator: " · ")).font(Theme.small).foregroundStyle(Theme.muted)
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         .help(([usage.note] + value.notes).filter { !$0.isEmpty }.joined(separator: "\n"))
                 }
             } else {
@@ -227,26 +254,25 @@ struct SubscriptionTermSummary: View {
             let plan = center.windowPlan(for: key)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Image(systemName: "creditcard").foregroundStyle(Theme.muted)
-                    Text(term.planName).fontWeight(.semibold).lineLimit(1)
+                    Text(term.planName).fontWeight(.semibold).lineLimit(1).layoutPriority(1)
                     if let price = period.flatMap(term.price(for:)) ?? term.currentPrice {
                         Text(SubscriptionTermText.price(price) + " · " + SubscriptionTermText.cycle(term.interval, term.intervalCount))
                             .monospacedDigit().foregroundStyle(Theme.muted).lineLimit(1)
                     }
                     Spacer(minLength: 4)
-                    Button(action: edit) { Image(systemName: "pencil") }.buttonStyle(.plain)
+                    Button(action: edit) { Image(systemName: "pencil") }.buttonStyle(.plain).fixedSize()
                         .help("编辑订阅周期").accessibilityLabel("编辑订阅周期")
                 }.font(Theme.label)
-                HStack {
+                HStack(alignment: .firstTextBaseline) {
                     Text(SubscriptionTermText.renewal(renewal)).font(Theme.small.weight(renewal.reminder == .none ? .regular : .semibold))
-                        .foregroundStyle(renewal.reminder.color ?? Theme.muted)
-                    Spacer()
+                        .foregroundStyle(renewal.reminder.color ?? Theme.muted).lineLimit(1).layoutPriority(1)
+                    Spacer(minLength: 4)
                     Button(action: openPeriods) {
                         HStack(spacing: 2) {
                             Text("账期")
                             Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
                         }.font(Theme.small.weight(.medium)).foregroundStyle(Theme.accent).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(.plain).fixedSize()
                 }
                 if let period, let plan, service != nil {
                     if let usage {
@@ -356,7 +382,8 @@ struct SubscriptionTermSheet: View {
     private let existing: SubscriptionTerm?
     @State private var planName: String
     @State private var interval: BillingInterval
-    @State private var count: Int
+    @State private var count: String
+    @State private var basis: BillingBasis
     @State private var start: Date
     @State private var autoRenew: Bool
     @State private var end: Date
@@ -376,7 +403,8 @@ struct SubscriptionTermSheet: View {
         let start = term?.start ?? today
         _planName = State(initialValue: term?.planName ?? "")
         _interval = State(initialValue: term?.interval ?? .month)
-        _count = State(initialValue: term?.intervalCount ?? 1)
+        _count = State(initialValue: String(term?.intervalCount ?? 1))
+        _basis = State(initialValue: term?.basis ?? .calendar)
         _start = State(initialValue: start.start())
         _autoRenew = State(initialValue: term?.autoRenew ?? true)
         let stop: CalendarDay? = term.flatMap { term in
@@ -397,20 +425,29 @@ struct SubscriptionTermSheet: View {
                       subtitle: String(localized: "按你填写的套餐和价格推算续费日期与回本比例。总览和其他总金额只显示 API 等价值。")) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    GroupBox {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Button(reading ? String(localized: "正在读取…") : String(localized: "从已连接的账户读取套餐信息")) { readHint() }
-                                .buttonStyle(DashboardButton()).disabled(reading)
-                            Text("只在点击时读取一次，使用这张额度卡已有的官方读取方式。只填写接口提供的套餐名称和账期日期，价格需要手动填写。")
-                                .font(Theme.small).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
-                        }.padding(3).frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                    Button(reading ? String(localized: "正在读取…") : String(localized: "从已连接的账户读取套餐信息")) { readHint() }
+                        .buttonStyle(DashboardButton()).disabled(reading)
                     LabeledContent("套餐名称") { TextField("套餐名称", text: $planName).labelsHidden() }
-                    HStack(spacing: 10) {
-                        SegmentStrip(options: BillingInterval.allCases, value: $interval) { $0 == .month ? String(localized: "按月") : String(localized: "按年") }
-                        Stepper(value: $count, in: 1...24) { Text(SubscriptionTermText.cycle(interval, count)).font(Theme.label) }
+                    LabeledContent("账期") {
+                        HStack(spacing: 8) {
+                            TextField("倍数", text: $count).labelsHidden().multilineTextAlignment(.center).frame(width: 48)
+                            Text(verbatim: "×").foregroundStyle(Theme.muted)
+                            SegmentStrip(options: BillingInterval.allCases, value: $interval) { SubscriptionTermText.unit($0) }
+                            Spacer()
+                        }
                     }
+                    LabeledContent("计算方式") {
+                        HStack {
+                            SegmentStrip(options: BillingBasis.allCases, value: $basis) { SubscriptionTermText.basis($0, interval) }
+                            Spacer()
+                        }
+                    }
+                    Text(SubscriptionTermText.basisRule(basis))
+                        .font(Theme.small).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                     CalendarField(String(localized: "首次扣费日"), selection: $start, includesTime: false)
+                    if let preview {
+                        Text(String(localized: "按当前设置：\(preview)")).font(Theme.small).monospacedDigit().foregroundStyle(Theme.muted)
+                    }
                     Toggle("自动续费", isOn: $autoRenew)
                     if !autoRenew { CalendarField(String(localized: "到期日"), selection: $end, includesTime: false) }
                     Divider()
@@ -452,6 +489,17 @@ struct SubscriptionTermSheet: View {
         .frame(width: 500)
     }
 
+    private var parsedCount: Int? {
+        Int(count.trimmingCharacters(in: .whitespaces)).flatMap { SubscriptionTerm.counts.contains($0) ? $0 : nil }
+    }
+
+    private var preview: String? {
+        guard let parsedCount else { return nil }
+        let term = SubscriptionTerm(binding: .init(card: key), planName: "", interval: interval, intervalCount: parsedCount,
+                                    basis: basis, start: CalendarDay(start))
+        return (0...2).map { SubscriptionTermText.day(term.boundary($0)) }.joined(separator: " → ")
+    }
+
     private func readHint() {
         reading = true
         message = nil
@@ -469,7 +517,7 @@ struct SubscriptionTermSheet: View {
                 filled.append(String(localized: "首次扣费日"))
                 if let to = hint.periodEnd {
                     let days = CalendarDay(from).days(until: CalendarDay(to))
-                    if (27...31).contains(days) { interval = .month; count = 1 } else if (360...366).contains(days) { interval = .year; count = 1 }
+                    for unit in BillingInterval.allCases where abs(days - unit.days) <= unit.months * 2 { interval = unit; count = "1" }
                 }
             }
             message = filled.isEmpty ? String(localized: "接口没有提供套餐名称或账期日期。")
@@ -482,6 +530,7 @@ struct SubscriptionTermSheet: View {
         let text = amount.trimmingCharacters(in: .whitespaces)
         let first = CalendarDay(start), stop = CalendarDay(end)
         guard !name.isEmpty else { message = String(localized: "请填写套餐名称。"); return }
+        guard let parsedCount else { message = String(localized: "账期倍数请填写 1–36 的整数。"); return }
         guard autoRenew || stop > first else { message = String(localized: "到期日须晚于首次扣费日。"); return }
         var recorded = prices
         if !text.isEmpty {
@@ -497,7 +546,7 @@ struct SubscriptionTermSheet: View {
             recorded[earliest].effective = first
         }
         let term = SubscriptionTerm(id: existing?.id ?? UUID(), binding: existing?.binding ?? .init(card: key), planName: name,
-                                    interval: interval, intervalCount: count, start: first, autoRenew: autoRenew,
+                                    interval: interval, intervalCount: parsedCount, basis: basis, start: first, autoRenew: autoRenew,
                                     end: autoRenew ? nil : stop, prices: recorded)
         do { try center.saveSubscriptionTerm(term); dismiss() } catch { message = String(localized: "未能保存，请检查本机存储空间。") }
     }

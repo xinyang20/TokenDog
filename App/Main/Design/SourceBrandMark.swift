@@ -9,7 +9,6 @@ struct SourceBrandMark: View {
 
     @MainActor private static var images: [SourceKind: NSImage] = [:]
     @MainActor private static var missing = Set<SourceKind>()
-    @MainActor static let geminiImage = applicationIcon("com.google.GeminiMacOS") ?? Bundle.main.image(forResource: "GeminiMark")
 
     @MainActor static func installedImage(for source: SourceKind) -> NSImage? {
         if source == .claude { return AnthropicMark.image }

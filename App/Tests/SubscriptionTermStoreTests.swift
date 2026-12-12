@@ -28,21 +28,16 @@ import XCTest
         XCTAssertNil(QuotaCenter(historyDirectory: folder, visibilityDefaults: prefs, accountDefaults: prefs).subscriptionTerm(for: "claude"))
     }
 
-    func testGoogleOnePriceAndRenewalMoveIntoTheSubscriptionRecordOnce() throws {
+    func testGoogleSubscriptionMovesFromTheCreditsCardToAntigravity() throws {
         let (prefs, folder, cleanup) = try store()
         defer { cleanup() }
-        let renewal = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 10, to: .now))
-        let old = GoogleMembership(tier: "AI Pro", sharing: "individual", price: Decimal(string: "19.99"), currency: "USD", renewal: renewal)
-        prefs.set(try JSONEncoder().encode(["google-one-manual": old]), forKey: "quota.googleMemberships")
+        let start = try XCTUnwrap(CalendarDay("2026-11-05"))
+        let earlier = SubscriptionTerm(binding: .init(card: "googleCredits"), planName: "AI Pro", start: start)
+        prefs.set(try JSONEncoder().encode(SubscriptionTermDocument(terms: [earlier])), forKey: QuotaCenter.subscriptionTermsKey)
         let center = QuotaCenter(historyDirectory: folder, visibilityDefaults: prefs, accountDefaults: prefs)
-        let term = try XCTUnwrap(center.subscriptionTerm(for: "googleCredits"))
-        XCTAssertEqual(term.planName, "AI Pro")
-        XCTAssertEqual(term.prices.first?.amount, Decimal(string: "19.99"))
-        if CalendarDay(renewal).day <= 28 { XCTAssertEqual(term.renewal(on: CalendarDay(.now)), .renews(CalendarDay(renewal), days: 10)) }
-        XCTAssertNil(center.googleMembership?.price)
-        XCTAssertNil(center.googleMembership?.renewal)
-        XCTAssertEqual(center.googleMembership?.sharing, "individual")
-        let reopened = QuotaCenter(historyDirectory: folder, visibilityDefaults: prefs, accountDefaults: prefs)
-        XCTAssertEqual(reopened.subscriptionTerms.count, 1)
+        XCTAssertNil(center.subscriptionTerm(for: "googleCredits"))
+        XCTAssertEqual(center.subscriptionTerm(for: "antigravity")?.id, earlier.id)
+        XCTAssertEqual(center.windowPlan(for: "antigravity"), .googleAI)
+        XCTAssertEqual(center.subscriptionPools(for: "antigravity"), [.agyGemini, .agyOther, .agyArgon])
     }
 }

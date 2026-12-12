@@ -41,14 +41,14 @@ import XCTest
         let folder = FileManager.default.temporaryDirectory.appending(path: suite)
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         let later = start.addingTimeInterval(100)
-        prefs.set(["go": start, "geminiWeb": later], forKey: "quota.lastAttempts")
+        prefs.set(["go": start, "devin": later], forKey: "quota.lastAttempts")
         for minutes in [5, 15, 30] {
             prefs.set(minutes, forKey: "quota.interval")
             let center = QuotaCenter(historyDirectory: folder, accountDefaults: prefs)
             for elapsed in [0, 7, 15, 61, 299] {
                 let now = start.addingTimeInterval(Double(elapsed))
                 XCTAssertEqual(center.automaticDeadline(for: "go", now: now), start.addingTimeInterval(Double(minutes * 60)))
-                XCTAssertEqual(center.automaticDeadline(for: "geminiWeb", now: now), later.addingTimeInterval(Double(minutes * 60)))
+                XCTAssertEqual(center.automaticDeadline(for: "devin", now: now), later.addingTimeInterval(Double(minutes * 60)))
             }
             XCTAssertEqual(center.automaticDeadline(for: "factory", now: start), start)
         }

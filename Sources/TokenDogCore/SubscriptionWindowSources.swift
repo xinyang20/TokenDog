@@ -19,7 +19,7 @@ public extension SubscriptionWindowSample {
         case "factory":
             return (snapshot.windowSamples ?? []).filter { $0.plan == .factory }
                 .map { $0.scopedForHistory(scope, origin: $0.origin) }
-        case "geminiWeb", "antigravity":
+        case "antigravity":
             return (snapshot.windowSamples ?? []).filter { $0.plan == .googleAI }
                 .map { $0.scopedForHistory(scope, origin: $0.origin) }
         case "claude":

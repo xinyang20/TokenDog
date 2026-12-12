@@ -60,7 +60,7 @@ struct QuotaProblem: Equatable {
     private let database = CredentialDatabase(directory: URL.applicationSupportDirectory.appending(path: "TokenDog/Credentials"))
 
     func save(_ login: Login, for provider: QuotaProvider, replacingLegacy: Bool) throws {
-        try database.store(JSONEncoder().encode(login), for: provider, removeLegacyAfterSave: replacingLegacy && provider != .factory && provider != .geminiWeb)
+        try database.store(JSONEncoder().encode(login), for: provider, removeLegacyAfterSave: replacingLegacy && provider != .factory)
     }
 
     nonisolated static func readQuery(_ provider: QuotaProvider, allowCredentialPrompt: Bool) -> [String: Any] {
@@ -91,7 +91,7 @@ struct QuotaProblem: Equatable {
             }
             return login
         }
-        guard provider != .factory && provider != .geminiWeb else { throw QuotaFailure.credential }
+        guard provider != .factory else { throw QuotaFailure.credential }
         guard allowCredentialPrompt else {
             let attributes = Self.legacyPresenceQuery(provider)
             let status = try QuotaKeychain.withInteraction(allowed: false) {
@@ -124,7 +124,7 @@ struct QuotaProblem: Equatable {
     }
 
     private func removeLegacy(_ provider: QuotaProvider) throws {
-        guard provider != .factory && provider != .geminiWeb else { return }
+        guard provider != .factory else { return }
         let status = SecItemDelete(Self.query(provider) as CFDictionary)
         guard [errSecSuccess, errSecItemNotFound].contains(status) else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
@@ -230,7 +230,6 @@ final class QuotaCenter: ObservableObject {
     private var tasks: [QuotaProvider: Task<Void, Never>] = [:]
     private var generations: [QuotaProvider: UUID] = [:]
     private var retryAfter: [QuotaProvider: Date] = [:]
-    @Published private(set) var googleMemberships: [String: GoogleMembership] = [:]
     @Published private(set) var subscriptionTerms: [SubscriptionTerm] = []
     @Published private(set) var agyProjection: URL?
     @Published private(set) var linkedAgyProfile: String?
@@ -319,7 +318,6 @@ final class QuotaCenter: ObservableObject {
             }
             return
         }
-        googleMemberships = defaults.data(forKey: "quota.googleMemberships").flatMap { try? JSONDecoder().decode([String: GoogleMembership].self, from: $0) } ?? [:]
         agyProjection = defaults.url(forKey: "quota.agyProjection")
         linkedAgyProfile = defaults.string(forKey: "quota.linkedAgyProfile")
         prefersManualFactory = defaults.bool(forKey: "quota.factory.preferManual")
@@ -335,9 +333,13 @@ final class QuotaCenter: ObservableObject {
         manualScopes = defaults.dictionary(forKey:"quota.manualWindowScopes") as? [String:String] ?? [:]
         enabled = Set(QuotaProvider.allCases.filter { accountDefaults.bool(forKey: "quota.enabled." + $0.rawValue) })
         lapsed = Set((defaults.stringArray(forKey: "quota.lapsed") ?? []).compactMap(QuotaProvider.init(rawValue:)))
-        subscriptionTerms = defaults.data(forKey: Self.subscriptionTermsKey)
-            .flatMap { try? JSONDecoder().decode(SubscriptionTermDocument.self, from: $0).terms } ?? []
-        migrateGoogleMembershipBilling()
+        // Google subscriptions moved from the credits card to the Antigravity card.
+        subscriptionTerms = (defaults.data(forKey: Self.subscriptionTermsKey)
+            .flatMap { try? JSONDecoder().decode(SubscriptionTermDocument.self, from: $0).terms } ?? []).map { term in
+                var term = term
+                if term.binding.card == "googleCredits" { term.binding.card = "antigravity" }
+                return term
+            }
         for (key, scope) in scopes {
             if key == "codex.rpc" { continue }
             if key == "cursor.auto", lastProviderAttempt["cursor"] != nil { continue }
@@ -570,7 +572,7 @@ final class QuotaCenter: ObservableObject {
         return backup
     }
 
-    func configure(_ provider: QuotaProvider, key: String, org: String, sameAccount: Bool = false) async throws {
+    func configure(_ provider: QuotaProvider, key: String, org: String) async throws {
         guard demoState == nil else { throw QuotaFailure.unavailable }
         let parsed = try QuotaClient.normalizedKey(key, for: provider)
         try await QuotaVault.shared.save(Login(key: parsed, organization: org), for: provider, replacingLegacy: hasStoredConfiguration(provider))
@@ -578,13 +580,9 @@ final class QuotaCenter: ObservableObject {
         tasks[provider] = nil
         generations[provider] = UUID()
         retryAfter.removeValue(forKey: provider)
-        let replaceScope = provider != .geminiWeb || !sameAccount || scopes[provider.rawValue] == nil
-        if replaceScope {
-            if provider == .geminiWeb { detachGoogleProfile() }
-            scopes[provider.rawValue] = UUID().uuidString
-        }
+        scopes[provider.rawValue] = UUID().uuidString
         defaults.set(scopes, forKey: "quota.scopes")
-        if replaceScope { snapshots[provider.rawValue] = nil }
+        snapshots[provider.rawValue] = nil
         if historyRequested { queueHistory([]) }
         if provider == .factory { selectManualFactory(false) }
         setEnabled(true, provider)
@@ -614,7 +612,6 @@ final class QuotaCenter: ObservableObject {
         guard demoState == nil else { return }
         try await QuotaVault.shared.remove(provider)
         setEnabled(false, provider)
-        if provider == .geminiWeb { detachGoogleProfile() }
         scopes.removeValue(forKey: provider.rawValue)
         defaults.set(scopes, forKey: "quota.scopes")
         snapshots[provider.rawValue] = nil
@@ -658,13 +655,7 @@ final class QuotaCenter: ObservableObject {
 
     func acceptProvider(_ snapshot: QuotaSnapshot, for provider: QuotaProvider) throws {
         let key = provider.rawValue
-        var current = snapshot
-        if provider == .geminiWeb, let previous = snapshots[key] {
-            let fresh = Set((current.windowSamples ?? []).map(\.windowKey))
-            current.previouslyReportedWindows = ((previous.windowSamples ?? []) + (previous.previouslyReportedWindows ?? []))
-                .filter { !fresh.contains($0.windowKey) }
-        }
-        try keep(current, key: key)
+        try keep(snapshot, key: key)
         if snapshots[key]?.observedAt == snapshot.observedAt { menuReadFailures.removeValue(forKey: provider) }
         problems.removeValue(forKey: provider)
         status[provider] = String(localized: "已更新")
@@ -716,7 +707,6 @@ final class QuotaCenter: ObservableObject {
         if let start = sample.startsAt, let end = sample.resetsAt, start >= end { throw QuotaFailure.invalidFormat }
         let provider: String?
         switch sample.plan {
-        case .googleAI: provider = "geminiWeb"
         case .openCodeGo: provider = "go"
         case .factory: provider = "factory"
         case .devin: provider = "devin"
@@ -726,8 +716,8 @@ final class QuotaCenter: ObservableObject {
         case .deepSeekAPI: provider = "deepSeek"
         default: provider = nil
         }
-        if sample.plan == .factory || sample.plan == .googleAI {
-            let key = sample.plan == .factory ? "factory.manual" : "geminiWeb.manual"
+        if sample.plan == .factory {
+            let key = "factory.manual"
             let scope = newScope ? UUID().uuidString : scopes[key] ?? UUID().uuidString
             var points = scopes[key] == scope ? snapshots[key]?.windowSamples ?? [] : []
             let point = sample.scopedForHistory(scope, origin: .manual)
@@ -740,7 +730,7 @@ final class QuotaCenter: ObservableObject {
             if usesDiskHistory { try await historyArchive.add([point]) }
             try keep(current, key: key, scopeOverride: scope, historyAlreadySaved: true)
             if !usesDiskHistory { queueHistory([point]) }
-            if sample.plan == .factory { selectManualFactory(true) }
+            selectManualFactory(true)
             return
         }
         let id = sample.plan.rawValue
@@ -950,14 +940,11 @@ extension QuotaCenter {
         publishHistory()
     }
 
-    var googleMembershipScope: String { scopes["geminiWeb"] ?? "google-one-manual" }
-    var googleMembership: GoogleMembership? { googleMemberships[googleMembershipScope] }
-    var agyHistoryScope: String? {
-        linkedAgyProfile == googleMembershipScope ? "agy-" + googleMembershipScope : nil
-    }
+    /// A linked profile keeps agy readings in one history across sessions. Earlier links keep their profile ID.
+    var agyHistoryScope: String? { linkedAgyProfile.map { "agy-" + $0 } }
 
     func linkAgyProfile(_ active: Bool) {
-        linkedAgyProfile = active ? googleMembershipScope : nil
+        linkedAgyProfile = active ? linkedAgyProfile ?? "google-one-manual" : nil
         defaults.set(linkedAgyProfile, forKey: "quota.linkedAgyProfile")
         // A request started before the user's selection cannot establish account continuity.
         for key in ["antigravity", "googleCredits"] {
@@ -965,12 +952,6 @@ extension QuotaCenter {
             if desktopEnabled.contains(key) { refreshDesktop(key) }
         }
         queueHistory([])
-    }
-
-    private func detachGoogleProfile() {
-        if linkedAgyProfile != nil { linkAgyProfile(false) }
-        scopes.removeValue(forKey: "geminiWeb.manual")
-        snapshots.removeValue(forKey: "geminiWeb.manual")
     }
 
     private func recordLinkedAgyWindows(_ snapshot: QuotaSnapshot, key: String) {
@@ -1003,38 +984,11 @@ extension QuotaCenter {
         subscriptionTerms = terms
     }
 
-    /// Google One price, currency and renewal date move into the subscription record once.
-    private func migrateGoogleMembershipBilling() {
-        guard var membership = googleMembership, membership.price != nil || membership.renewal != nil else { return }
-        let movesPrice = membership.price != nil && SubscriptionPrice.currencies.contains(membership.currency)
-        if !subscriptionTerms.contains(where: { $0.binding.card == "googleCredits" }) {
-            let today = CalendarDay(.now)
-            let renewal = membership.renewal.map { CalendarDay($0) }
-            let start = renewal.map { $0 > today ? $0.addingMonths(-1, anchorDay: $0.day) : $0 } ?? CalendarDay(membership.observedAt)
-            let prices = movesPrice ? membership.price.map { [SubscriptionPrice(effective: start, amount: $0, currency: membership.currency)] } ?? [] : []
-            let tier = membership.tier.trimmingCharacters(in: .whitespacesAndNewlines)
-            let term = SubscriptionTerm(binding: .init(card: "googleCredits"), planName: tier.isEmpty ? "Google One" : tier,
-                                        start: start, prices: prices)
-            guard (try? storeSubscriptionTerms(subscriptionTerms + [term])) != nil else { return }
-        }
-        membership.renewal = nil
-        if movesPrice { membership.price = nil; membership.currency = "" }
-        try? saveGoogleMembership(membership)
-    }
-
     /// Runs the card's existing read once, only when the user asks for billing details in the form.
     func refreshForBillingHint(_ key: String) async {
         guard canRefreshCard(key) else { return }
         refreshCard(key)
         if let provider = QuotaProvider(rawValue: key) { await tasks[provider]?.value } else { await desktopTasks[key]?.value }
-    }
-
-    func saveGoogleMembership(_ value: GoogleMembership?) throws {
-        guard demoState == nil else { throw QuotaFailure.unavailable }
-        var updated = googleMemberships
-        updated[googleMembershipScope] = value
-        defaults.set(try JSONEncoder().encode(updated), forKey: "quota.googleMemberships")
-        googleMemberships = updated
     }
 
     func setAgyProjection(_ url: URL?) throws {
@@ -1069,7 +1023,6 @@ extension QuotaCenter {
         if key == "antigravity" || key == "googleCredits" {
             return desktopEnabled.contains(key) ? snapshots[key] : snapshots[key + ".import"]
         }
-        if key == "geminiWeb", snapshots[key] == nil { return snapshots["geminiWeb.manual"] }
         if key == "factory", let manual = snapshots["factory.manual"],
            snapshots[key] == nil || prefersManualFactory || lapsed.contains(.factory) { return manual }
         if key == "codex" { return liveCodex?.snapshot }
@@ -1099,7 +1052,6 @@ extension QuotaCenter {
     }
 
     func menuQuotaScope(for key: String) -> String? {
-        if key == "geminiWeb", snapshots[key] == nil, snapshots["geminiWeb.manual"] != nil { return scopes["geminiWeb.manual"] }
         if key == "factory", displaysManualFactory { return scopes["factory.manual"] }
         if let provider = QuotaProvider(rawValue: key) {
             guard enabled.contains(provider), let scope = scopes[key] ?? (demoState != nil ? "demo" : nil),
@@ -1130,7 +1082,6 @@ extension QuotaCenter {
     }
 
     func currentSource(_ key: String) -> String? {
-        if key == "geminiWeb", snapshots[key] != nil { return "Gemini Apps · Web" }
         if key == "antigravity" || key == "googleCredits" {
             guard displayedSnapshot(key) != nil else { return nil }
             if !desktopEnabled.contains(key) {
@@ -1138,7 +1089,6 @@ extension QuotaCenter {
             }
             return key == "antigravity" && agyProjection != nil ? "agy statusLine" : "agy"
         }
-        if key == "geminiWeb", snapshots[key] == nil, snapshots["geminiWeb.manual"] != nil { return String(localized: "手动记录") }
         if key == "factory" { return displaysManualFactory ? String(localized: "手动记录") : snapshots[key] == nil ? nil : "Factory API" }
         if key == "codex" {
             if liveCodex != nil { return "Codex app-server" }

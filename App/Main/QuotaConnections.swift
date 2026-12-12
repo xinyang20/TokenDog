@@ -5,7 +5,7 @@ struct QuotaConnections: View {
     @ObservedObject var center: QuotaCenter
     @ObservedObject var store: DesktopStore
     @State private var selected: QuotaProvider?
-    @State private var googleSettings = false
+    @State private var agySettings = false
     @State private var manualFactory = false
     var body: some View {
         PageHeading(title: String(localized: "联网额度"), subtitle: String(localized: "手动填写的凭据保存在本机加密凭据库，每个平台可独立关闭。"))
@@ -20,6 +20,7 @@ struct QuotaConnections: View {
                         if let state = desktopState(key) { Text(state.text).foregroundStyle(state.problem ? Theme.warning : Theme.good) }
                     }
                 } control: {
+                    if key == "antigravity" { Button("数据来源") { agySettings = true }.disabled(center.demoState != nil) }
                     Toggle("自动读取", isOn: Binding(get: { center.desktopEnabled.contains(key) },
                                                    set: { center.setDesktopEnabled(key, $0) }))
                         .toggleStyle(ThemedSwitchStyle()).disabled(center.demoState != nil)
@@ -35,9 +36,6 @@ struct QuotaConnections: View {
                     }
                 } control: {
                     if provider == .factory { Button("手动记录") { manualFactory = true } }
-                    if provider == .geminiWeb {
-                        Button("Google One") { googleSettings = true }.disabled(center.demoState != nil)
-                    }
                     Button(center.enabled.contains(provider) ? String(localized: "管理") : String(localized: "连接")) { selected = provider }
                 }
             }
@@ -54,7 +52,7 @@ struct QuotaConnections: View {
                 }.labelsHidden()
             }
         }
-        .sheet(isPresented: $googleSettings) { GoogleOneSettings(center: center) }
+        .sheet(isPresented: $agySettings) { AntigravitySettings(center: center) }
         .sheet(item: $selected) { QuotaConnectionSheet(provider: $0, center: center) }
         .sheet(isPresented: $manualFactory) { OfficialWindowEntry(center: center, plan: .factory) }
     }
@@ -86,13 +84,11 @@ struct QuotaConnectionSheet: View {
     @State private var org = ""
     @State private var issue: String?
     @State private var saving = false
-    @State private var sameAccount = false
     @State private var unreadable = false
     @State private var confirmReset = false
     private var steps: [String] {
         switch provider {
         case .factory: [String(localized: "在 Factory 账户的 API Keys 页面创建个人 Key。"), String(localized: "仅向 api.factory.ai 查询额度、账期和账户。也可从 /limits 手动录入窗口。")]
-        case .geminiWeb: [String(localized: "在本机填写 Gemini Apps 会话 Cookie，仅用于查询网页额度。")]
         case .devin: [
             String(localized: "登录 Devin 官网，选择组织，进入 Settings → Usage & limits。"),
             String(localized: "在浏览器开发者工具的 Network 中找到成功的 billing/quota/usage 请求。"),
@@ -107,7 +103,7 @@ struct QuotaConnectionSheet: View {
     }
     private var validation: String? {
         if key.isEmpty { return nil }
-        guard (try? QuotaClient.normalizedKey(key, for: provider)) != nil else { return provider == .geminiWeb ? String(localized: "请输入单行 Cookie。") : String(localized: "请输入纯密钥，Devin 也可粘贴一整行 Authorization: Bearer …。") }
+        guard (try? QuotaClient.normalizedKey(key, for: provider)) != nil else { return String(localized: "请输入纯密钥，Devin 也可粘贴一整行 Authorization: Bearer …。") }
         if provider == .devin, org.range(of: #"^org[-_][A-Za-z0-9_-]+$"#, options: .regularExpression) == nil { return String(localized: "请输入 org- 或 org_ 开头的内部组织 ID。") }
         return nil
     }
@@ -121,12 +117,8 @@ struct QuotaConnectionSheet: View {
                     }
                 }
             }
-            if provider == .geminiWeb {
-                Link("Gemini Apps · Usage", destination: URL(string: "https://gemini.google.com/usage")!)
-                if center.hasStoredConfiguration(provider) { Toggle("沿用当前账户的额度历史", isOn: $sameAccount) }
-            }
             if provider == .devin { TextField("组织 ID", text: $org).themedField() }
-            SecureField(provider == .geminiWeb ? "Cookie" : provider == .devin ? String(localized: "Authorization 行或 Bearer 值") : String(localized: "账户 API key"), text: $key).themedField()
+            SecureField(provider == .devin ? String(localized: "Authorization 行或 Bearer 值") : String(localized: "账户 API key"), text: $key).themedField()
             if let problem = validation ?? issue { Text(problem).foregroundStyle(Theme.danger).font(Theme.label) }
             if center.vaultNeedsReset || unreadable {
                 Button("重置无法解密的凭据库…", role: .destructive) { confirmReset = true }.buttonStyle(DashboardButton(destructive: true))
@@ -146,7 +138,7 @@ struct QuotaConnectionSheet: View {
             Spacer()
             Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
             Button("连接并查询") {
-                updateCredential { try await center.configure(provider, key: key, org: org, sameAccount: sameAccount) }
+                updateCredential { try await center.configure(provider, key: key, org: org) }
             }.buttonStyle(DashboardButton(prominent: true)).disabled(key.isEmpty || validation != nil || center.demoState != nil)
         }
         .frame(width: 510)

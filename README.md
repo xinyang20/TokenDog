@@ -36,7 +36,6 @@
 | ZCode | 本地数据库 | GLM Coding Plan（国内版与 Z.ai）：填写 API Key |
 | DeepSeek Harness | 会话日志 | DeepSeek API 余额：填写 API Key |
 | Antigravity | CLI 与 IDE 会话数据库 | 通过本机 `agy` 读取额度与 Google AI 积分 |
-| Gemini Apps | — | 填写网页会话 Cookie |
 
 ## 安装与使用
 
@@ -75,13 +74,11 @@ open build/Xcode/Build/Products/Release/TokenDog.app
 ## 进阶配置
 
 <details>
-<summary>Google One、Antigravity 与 Gemini Apps 配置说明</summary>
+<summary>Antigravity 与 Google AI credits 配置说明</summary>
 
-在「设置 → 联网额度」分别启用 **Antigravity** 和 **Google AI credits**。TokenDog 使用本机已登录的 `agy`（1.1.11 或更高版本）读取模型组的额度窗口和账户积分余额。应用运行期间沿用全局刷新间隔，默认每 5 分钟一次。点击 Gemini Apps 行内的「Google One」，或从额度页的 Google AI credits 卡片进入，可以填写会员页显示的套餐、个人或家庭范围、续订日及价格。只有确认 `agy` 与当前档案属于同一账户时，才勾选将后续额度记录归入该档案。
+在「设置 → 联网额度」分别启用 **Antigravity** 和 **Google AI credits**。TokenDog 使用本机已登录的 `agy`（1.1.11 或更高版本）读取模型组的额度窗口和账户积分余额。应用运行期间沿用全局刷新间隔，默认每 5 分钟一次。点击 Antigravity 行内或额度卡上的「数据来源」可以导入报告、录入积分余额和设置状态栏导出。只有确认后续 `agy` 读数都来自同一账户时，才勾选将其保存为连续的额度历史。Google AI 订阅与其他平台一样，在打开「订阅周期」后从 Antigravity 额度卡设置。
 
-**Gemini Apps** 有独立的连接入口。用户可以在本机安全输入框填写自己网页会话的 Cookie。TokenDog 将其加密保存在本机，仅向 `gemini.google.com` 发送固定的网页额度查询，显示该账户返回的五小时和每周用量。会话失效后请重新连接。该查询来自网页内部实现，字段可能随网页更新，可在同一账户的官方页面对照读数：[Gemini Apps 额度页](https://gemini.google.com/usage)。
-
-要离线查看两个 `agy` 报告，可在终端导出 JSON，在「Google One · Google AI」选择实际查看时间后一次导入两个文件。关闭相应来源的自动读取后，额度卡显示导入的报告：
+要离线查看两个 `agy` 报告，可在终端导出 JSON，在「Antigravity · 数据来源」选择实际查看时间后一次导入两个文件。关闭相应来源的自动读取后，额度卡显示导入的报告：
 
 ```sh
 agy -p /usage --output-format json > antigravity-usage.json
