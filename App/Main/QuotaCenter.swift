@@ -118,6 +118,8 @@ struct QuotaProblem: Equatable {
         return login
     }
 
+    func removeRetired(_ provider: String) throws { try database.removeRetired(provider) }
+
     func remove(_ provider: QuotaProvider) throws {
         try removeLegacy(provider)
         try database.remove(provider)
@@ -327,6 +329,7 @@ final class QuotaCenter: ObservableObject {
         lastGlobalTick = defaults.object(forKey: "quota.globalTick") as? Date
         minutes = defaults.object(forKey: "quota.interval") as? Int ?? 5
         scopes = defaults.dictionary(forKey: "quota.scopes") as? [String: String] ?? [:]
+        retireGeminiApps()
         desktopEnabled.subtract(defaults.stringArray(forKey: "quota.disabledDesktopSources") ?? [])
         desktopEnabled.formUnion(Set(defaults.stringArray(forKey: "quota.enabledDesktopSources") ?? []).intersection(Self.optInDesktopKeys))
         claudeFromCache = defaults.bool(forKey: "quota.claude.fromCache")
@@ -478,8 +481,30 @@ final class QuotaCenter: ObservableObject {
         guard !started, demoState == nil else { return }
         prepareGlobalClock()
         started = true
+        if !defaults.bool(forKey: Self.geminiCookieRemovedKey) {
+            Task { if (try? await QuotaVault.shared.removeRetired("geminiWeb")) != nil { defaults.set(true, forKey: Self.geminiCookieRemovedKey) } }
+        }
         scheduleResetDisplay()
         refreshAutomatically()
+    }
+
+    static let geminiCookieRemovedKey = "quota.geminiCookieRemoved"
+
+    /// Gemini Apps quotas are no longer read. Their saved snapshots and settings are removed;
+    /// the saved cookie is removed from the credential vault once the app starts.
+    private func retireGeminiApps() {
+        var changed = false
+        for key in ["geminiWeb", "geminiWeb.manual"] {
+            guard let scope = scopes.removeValue(forKey: key) else { continue }
+            try? FileManager.default.removeItem(at: folder.appending(path: scope + ".json"))
+            changed = true
+        }
+        if changed { defaults.set(scopes, forKey: "quota.scopes") }
+        defaults.removeObject(forKey: "quota.enabled.geminiWeb")
+        if lastProviderAttempt.removeValue(forKey: "geminiWeb") != nil {
+            defaults.set(lastProviderAttempt, forKey: "quota.lastAttempts")
+            lastRefreshAttempt = lastProviderAttempt.values.max()
+        }
     }
 
     private var automaticKeys: [String] {

@@ -49,3 +49,16 @@ import Testing
     #expect(throws: CredentialRecoveryError.resetNotNeeded) { try db.resetUnreadable() }
     #expect(try CredentialDatabase(directory: dir).read(.devin) == replacement)
 }
+
+@Test func retiredCredentialsAreRemovedWithoutCreatingAVault() throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let db = CredentialDatabase(directory: dir)
+    try db.removeRetired("geminiWeb")
+    #expect(!FileManager.default.fileExists(atPath: dir.appending(path: "credentials.sqlite").path))
+    try db.store(Data("kept".utf8), for: .go)
+    try db.cacheCursorToken("retired-fixture")
+    try db.removeRetired("cursor-access-token")
+    #expect(try db.cursorAccessToken() == nil)
+    #expect(try db.read(.go) == Data("kept".utf8))
+}

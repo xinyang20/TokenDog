@@ -41,3 +41,26 @@ import XCTest
         XCTAssertEqual(center.subscriptionPools(for: "antigravity"), [.agyGemini, .agyOther, .agyArgon])
     }
 }
+
+@MainActor final class RetiredGeminiTests: XCTestCase {
+    func testGeminiAppsSnapshotsAndSettingsAreRemovedOnLaunch() throws {
+        let suite = "TokenDog.test.gemini." + UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let folder = FileManager.default.temporaryDirectory.appending(path: suite)
+        defer { prefs.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let snapshot = try JSONEncoder().encode(QuotaSnapshot(observedAt: .now, metrics: [QuotaMetric("5 小时", 10, "%")]))
+        for name in ["web-scope", "manual-scope", "go-scope"] { try snapshot.write(to: folder.appending(path: name + ".json")) }
+        prefs.set(["geminiWeb": "web-scope", "geminiWeb.manual": "manual-scope", "go": "go-scope"], forKey: "quota.scopes")
+        prefs.set(true, forKey: "quota.enabled.geminiWeb")
+        prefs.set(["geminiWeb": Date.now, "go": Date(timeIntervalSince1970: 1_800_000_000)], forKey: "quota.lastAttempts")
+        let center = QuotaCenter(historyDirectory: folder, visibilityDefaults: prefs, accountDefaults: prefs)
+        XCTAssertEqual(prefs.dictionary(forKey: "quota.scopes") as? [String: String], ["go": "go-scope"])
+        XCTAssertNil(prefs.object(forKey: "quota.enabled.geminiWeb"))
+        XCTAssertEqual((prefs.dictionary(forKey: "quota.lastAttempts") as? [String: Date])?.keys.sorted(), ["go"])
+        XCTAssertEqual(center.lastRefreshAttempt, Date(timeIntervalSince1970: 1_800_000_000))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appending(path: "web-scope.json").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appending(path: "manual-scope.json").path))
+        XCTAssertNotNil(center.snapshots["go"])
+    }
+}

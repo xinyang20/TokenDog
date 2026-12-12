@@ -187,6 +187,12 @@ public struct CredentialDatabase: Sendable {
         }
     }
 
+    /// Deletes the credential of a source TokenDog no longer reads. A missing vault is not created.
+    public func removeRetired(_ provider: String) throws {
+        guard FileManager.default.fileExists(atPath: databaseFile.path) else { return }
+        try access(writing: true) { db in try db.run("DELETE FROM credentials WHERE provider=?", [.text(provider)]) }
+    }
+
     public func remove(_ provider: QuotaProvider) throws {
         try access(writing: true) { db in
             let q = try db.prepare("DELETE FROM credentials WHERE provider=?")
