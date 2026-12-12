@@ -47788,84 +47788,84 @@
         }
       }
     },
-    "深色竖线为回本线，浅色竖线为推断线：按匀速回本，到现在应达到的位置": {
+    "竖线标出本账期已过去的时间比例": {
       "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Die dunkle Linie markiert die Kostendeckung, die helle die Tempolinie: wo der Wert jetzt bei gleichmäßigem Tempo bis zur Kostendeckung stehen sollte"
+            "value": "Die senkrechte Linie zeigt, wie viel dieses Abrechnungszeitraums vergangen ist"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The dark line marks break-even; the light line is the pace line, where the value should be by now to break even at a steady rate"
+            "value": "The vertical line marks how much of this billing period has passed"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "濃い縦線は損益分岐線、薄い縦線は推定線で、一定のペースで元を取るために現時点で到達しているべき位置です"
+            "value": "縦線はこの請求期間の経過割合を示します"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "진한 세로선은 본전선, 연한 세로선은 추정선으로, 일정한 속도로 본전을 찾으려면 지금 도달해야 할 위치입니다"
+            "value": "세로선은 이번 청구 기간의 경과 비율을 표시합니다"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "深色竖线为回本线，浅色竖线为推断线：按匀速回本，到现在应达到的位置"
+            "value": "竖线标出本账期已过去的时间比例"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "深色直線為回本線，淺色直線為推斷線：按勻速回本，到現在應達到的位置"
+            "value": "直線標出本帳務週期已經過的時間比例"
           }
         }
       }
     },
-    "竖线为推断线：按匀速回本，到现在应达到的位置": {
+    "竖线为成本线：订阅价格在当前 API 等价值中的位置": {
       "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Die Linie ist die Tempolinie: wo der Wert jetzt bei gleichmäßigem Tempo bis zur Kostendeckung stehen sollte"
+            "value": "Die Linie ist die Kostenlinie: wo der Abonnementpreis innerhalb des aktuellen API-Gegenwerts liegt"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The line is the pace line: where the value should be by now to break even at a steady rate"
+            "value": "The line is the cost line: where the subscription price falls within the current API-equivalent value"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "縦線は推定線で、一定のペースで元を取るために現時点で到達しているべき位置です"
+            "value": "縦線はコスト線で、現在の API 換算額に対するサブスクリプション価格の位置です"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "세로선은 추정선으로, 일정한 속도로 본전을 찾으려면 지금 도달해야 할 위치입니다"
+            "value": "세로선은 비용선으로, 현재 API 환산 금액에서 구독 가격이 차지하는 위치입니다"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "竖线为推断线：按匀速回本，到现在应达到的位置"
+            "value": "竖线为成本线：订阅价格在当前 API 等价值中的位置"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "直線為推斷線：按勻速回本，到現在應達到的位置"
+            "value": "直線為成本線：訂閱價格在目前 API 等值金額中的位置"
           }
         }
       }

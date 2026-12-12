@@ -197,33 +197,28 @@ struct PeriodValueLine: View {
     }
 }
 
-/// The bar measures value against the price. Its scale grows past the price once the plan has paid off.
-/// The break-even line marks the price and appears only after break-even; the pace line marks the value
-/// needed by now to break even at the end of the period.
+/// The coloured fill is the API-equivalent value measured against the price. Before break-even the line
+/// marks how much of the billing period has passed; afterwards the fill stays full and the line marks the cost.
 private struct ValueBar: View {
     let ratio: Double
     let elapsed: Double?
     var body: some View {
-        let scale = max(1, ratio)
+        let paidOff = ratio >= 1
         GeometryReader { area in
             Capsule().fill(Theme.layer)
                 .overlay(alignment: .leading) {
-                    Capsule().fill(ratio >= 1 ? Theme.good : Theme.accent).frame(width: area.size.width * max(0, ratio) / scale)
+                    Capsule().fill(paidOff ? Theme.good : Theme.accent).frame(width: area.size.width * min(1, max(0, ratio)))
                 }
                 .overlay(alignment: .leading) {
-                    if ratio >= 1 { marker(at: 1 / scale, width: area.size.width, color: Theme.ink) }
-                }
-                .overlay(alignment: .leading) {
-                    if let elapsed { marker(at: elapsed / scale, width: area.size.width, color: Theme.ink.opacity(0.45)) }
+                    if let line = paidOff ? 1 / ratio : elapsed {
+                        Rectangle().fill(Theme.ink.opacity(0.6)).frame(width: 2, height: 9)
+                            .offset(x: min(area.size.width - 2, max(0, area.size.width * line - 1)))
+                    }
                 }
         }.frame(height: 5).padding(.vertical, 2)
-            .help(ratio >= 1 ? String(localized: "深色竖线为回本线，浅色竖线为推断线：按匀速回本，到现在应达到的位置")
-                             : String(localized: "竖线为推断线：按匀速回本，到现在应达到的位置"))
+            .help(paidOff ? String(localized: "竖线为成本线：订阅价格在当前 API 等价值中的位置")
+                          : elapsed == nil ? "" : String(localized: "竖线标出本账期已过去的时间比例"))
             .accessibilityHidden(true)
-    }
-
-    private func marker(at fraction: Double, width: CGFloat, color: Color) -> some View {
-        Rectangle().fill(color).frame(width: 2, height: 9).offset(x: min(width - 2, max(0, width * fraction - 1)))
     }
 }
 
