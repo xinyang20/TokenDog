@@ -172,6 +172,7 @@ struct PeriodValueLine: View {
                         .font(Theme.label.weight(.semibold)).monospacedDigit()
                         .foregroundStyle(!unpriced && (value.ratio ?? 0) >= 1 ? Theme.good : Theme.ink)
                 }.lineLimit(1)
+                .help(SubscriptionTermSettings.candidatePlans.contains(plan) ? String(localized: "按同期候选用量，未区分订阅与 API key 结算") : "")
                 if let ratio = value.ratio, !unpriced { ValueBar(ratio: ratio, elapsed: elapsed) }
                 if !unpriced {
                     Text(String(localized: "API 等价 \(floor + ShortFormat.money(value.value, currency: price.currency)) / 订阅 \(SubscriptionTermText.price(price))"))
@@ -179,7 +180,6 @@ struct PeriodValueLine: View {
                 }
                 let notes = [
                     unpriced ? String(localized: "本账期的本地记录没有可用价目") : nil,
-                    SubscriptionTermSettings.candidatePlans.contains(plan) ? String(localized: "按同期候选用量，未区分订阅与 API key 结算") : nil,
                     amounts.records == 0 ? String(localized: "本地没有此账期的用量记录") : nil,
                     usage.incomplete ? String(localized: "本地历史不完整") : nil,
                     amounts.pricedRecords > 0 && amounts.pricedRecords < amounts.records ? String(localized: "部分定价") : nil,
@@ -197,24 +197,33 @@ struct PeriodValueLine: View {
     }
 }
 
+/// The bar measures value against the price. Its scale grows past the price once the plan has paid off.
+/// The break-even line marks the price and appears only after break-even; the pace line marks the value
+/// needed by now to break even at the end of the period.
 private struct ValueBar: View {
     let ratio: Double
     let elapsed: Double?
     var body: some View {
+        let scale = max(1, ratio)
         GeometryReader { area in
             Capsule().fill(Theme.layer)
                 .overlay(alignment: .leading) {
-                    Capsule().fill(ratio >= 1 ? Theme.good : Theme.accent).frame(width: area.size.width * min(1, max(0, ratio)))
+                    Capsule().fill(ratio >= 1 ? Theme.good : Theme.accent).frame(width: area.size.width * max(0, ratio) / scale)
                 }
                 .overlay(alignment: .leading) {
-                    if let elapsed {
-                        Rectangle().fill(Theme.ink.opacity(0.55)).frame(width: 2, height: 9)
-                            .offset(x: max(0, area.size.width * elapsed - 1))
-                    }
+                    if ratio >= 1 { marker(at: 1 / scale, width: area.size.width, color: Theme.ink) }
+                }
+                .overlay(alignment: .leading) {
+                    if let elapsed { marker(at: elapsed / scale, width: area.size.width, color: Theme.ink.opacity(0.45)) }
                 }
         }.frame(height: 5).padding(.vertical, 2)
-            .help(elapsed == nil ? "" : String(localized: "竖线标出本账期已过去的时间比例"))
+            .help(ratio >= 1 ? String(localized: "深色竖线为回本线，浅色竖线为推断线：按匀速回本，到现在应达到的位置")
+                             : String(localized: "竖线为推断线：按匀速回本，到现在应达到的位置"))
             .accessibilityHidden(true)
+    }
+
+    private func marker(at fraction: Double, width: CGFloat, color: Color) -> some View {
+        Rectangle().fill(color).frame(width: 2, height: 9).offset(x: min(width - 2, max(0, width * fraction - 1)))
     }
 }
 

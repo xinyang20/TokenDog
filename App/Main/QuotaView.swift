@@ -266,7 +266,7 @@ struct QuotaCardPresentation {
         } else if lines.allSatisfy({ ($0.reset ?? .distantFuture) <= now }) {
             label = String(localized: "已重置"); guidance = String(localized: "正在等待下一次观测。")
         } else if partial != nil { label = String(localized: "部分可用"); guidance = nil }
-        else { label = origin ?? String(localized: "正常"); guidance = nil }
+        else { label = String(localized: "正常"); guidance = nil }
     }
 }
 
@@ -515,8 +515,8 @@ struct QuotaView: View {
                     Button("已隐藏额度窗口 · 管理显示") { showsVisibility = true }.buttonStyle(DashboardButton())
                 }
                 if let partial = presentation.partial { Text(partial).font(Theme.small).foregroundStyle(Theme.warning) }
-                if key != "deepSeek" { windows(key, detail: false) }
                 Spacer(minLength: 0)
+                if key != "deepSeek" { windows(key, detail: false) }
                 if let observed {
                     let source = center.currentSource(key) ?? provider?.label
                     Text([source, String(localized: "最近读取 \(QuotaClock.time(observed))")].compactMap { $0 }.joined(separator: " · "))

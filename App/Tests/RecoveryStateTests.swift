@@ -31,6 +31,10 @@ import XCTest
     XCTAssertEqual(state([item("主窗口", percent: nil)], key: "codex").label, "部分可用")
     XCTAssertEqual(state([zero], error: QuotaFailure.forbidden).label, "保留的旧值")
     XCTAssertEqual(state([], error: QuotaFailure.credential).label, "凭据失效")
+    let sourced = QuotaCardPresentation(
+      key: "antigravity", lines: [zero], snapshot: nil, refreshing: false, failed: nil,
+      connected: true, configured: false, minutes: 5, now: now, origin: "agy")
+    XCTAssertEqual(sourced.label, "正常")
   }
 
   func testUntrustedErrorsNeverDisplaySensitiveText() {
