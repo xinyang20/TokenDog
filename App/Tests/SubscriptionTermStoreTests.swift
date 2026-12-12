@@ -42,6 +42,22 @@ import XCTest
     }
 }
 
+extension SubscriptionTermStoreTests {
+    func testExpiryFollowsTheSelectedCycle() {
+        let today = CalendarDay(.now)
+        let started = today.addingDays(-10)
+        XCTAssertEqual(SubscriptionTermSheet.suggestedStop(interval: .year, count: 1, basis: .calendar, start: started),
+                       started.addingMonths(12, anchorDay: started.day))
+        XCTAssertEqual(SubscriptionTermSheet.suggestedStop(interval: .month, count: 1, basis: .fixedDays, start: started), started.addingDays(30))
+        let later = today.addingDays(5)
+        XCTAssertEqual(SubscriptionTermSheet.suggestedStop(interval: .quarter, count: 2, basis: .calendar, start: later),
+                       later.addingMonths(6, anchorDay: later.day))
+        let old = today.addingDays(-45)
+        let next = SubscriptionTermSheet.suggestedStop(interval: .month, count: 1, basis: .fixedDays, start: old)
+        XCTAssertEqual(next, old.addingDays(60))
+    }
+}
+
 @MainActor final class RetiredGeminiTests: XCTestCase {
     func testGeminiAppsSnapshotsAndSettingsAreRemovedOnLaunch() throws {
         let suite = "TokenDog.test.gemini." + UUID().uuidString

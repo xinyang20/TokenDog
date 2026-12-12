@@ -380,6 +380,7 @@ struct SubscriptionTermSheet: View {
     @State private var start: Date
     @State private var autoRenew: Bool
     @State private var end: Date
+    @State private var endEdited: Bool
     @State private var amount: String
     @State private var currency: String
     @State private var effective: Date
@@ -400,12 +401,10 @@ struct SubscriptionTermSheet: View {
         _basis = State(initialValue: term?.basis ?? .calendar)
         _start = State(initialValue: start.start())
         _autoRenew = State(initialValue: term?.autoRenew ?? true)
-        let stop: CalendarDay? = term.flatMap { term in
-            switch term.renewal(on: today) {
-            case .renews(let day, _), .expires(let day, _), .expired(let day): day
-            }
-        }
-        _end = State(initialValue: (stop ?? start.addingMonths(1, anchorDay: start.day)).start())
+        let suggested = Self.suggestedStop(interval: term?.interval ?? .month, count: term?.intervalCount ?? 1,
+                                           basis: term?.basis ?? .calendar, start: start)
+        _end = State(initialValue: (term?.end ?? suggested).start())
+        _endEdited = State(initialValue: term?.end.map { $0 != suggested } ?? false)
         let current = term?.currentPrice
         _amount = State(initialValue: current.map { NSDecimalNumber(decimal: $0.amount).description(withLocale: Locale(identifier: "en_US_POSIX")) } ?? "")
         _currency = State(initialValue: current?.currency ?? "USD")
@@ -440,7 +439,13 @@ struct SubscriptionTermSheet: View {
                         Text(String(localized: "按当前设置：\(preview)")).font(Theme.small).monospacedDigit().foregroundStyle(Theme.muted)
                     }
                     Toggle("自动续费", isOn: $autoRenew)
-                    if !autoRenew { CalendarField(String(localized: "到期日"), selection: $end, includesTime: false) }
+                    if !autoRenew {
+                        HStack(spacing: 10) {
+                            CalendarField(String(localized: "到期日"), selection: Binding(get: { expiry }, set: { end = $0; endEdited = true }),
+                                          includesTime: false)
+                            if endEdited { Button("按账期计算") { endEdited = false }.buttonStyle(.link).font(Theme.small) }
+                        }
+                    }
                     Divider()
                     LabeledContent("每期价格") {
                         HStack {
@@ -478,6 +483,17 @@ struct SubscriptionTermSheet: View {
             Button("保存") { save() }.keyboardShortcut(.defaultAction)
         }
         .frame(width: 500)
+    }
+
+    /// The end of the period that covers today, or of the first period when it has not started.
+    static func suggestedStop(interval: BillingInterval, count: Int, basis: BillingBasis, start: CalendarDay) -> CalendarDay {
+        let term = SubscriptionTerm(binding: .init(card: ""), planName: "", interval: interval, intervalCount: count, basis: basis, start: start)
+        return term.boundary((term.period(containing: max(CalendarDay(.now), start))?.index ?? 0) + 1)
+    }
+
+    private var expiry: Date {
+        guard !endEdited, let parsedCount else { return end }
+        return Self.suggestedStop(interval: interval, count: parsedCount, basis: basis, start: CalendarDay(start)).start()
     }
 
     private var parsedCount: Int? {
@@ -519,7 +535,7 @@ struct SubscriptionTermSheet: View {
     private func save() {
         let name = planName.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = amount.trimmingCharacters(in: .whitespaces)
-        let first = CalendarDay(start), stop = CalendarDay(end)
+        let first = CalendarDay(start), stop = CalendarDay(expiry)
         guard !name.isEmpty else { message = String(localized: "请填写套餐名称。"); return }
         guard let parsedCount else { message = String(localized: "账期倍数请填写 1–36 的整数。"); return }
         guard autoRenew || stop > first else { message = String(localized: "到期日须晚于首次扣费日。"); return }
