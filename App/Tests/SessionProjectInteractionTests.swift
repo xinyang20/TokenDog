@@ -113,16 +113,23 @@ import XCTest
         try await Task.sleep(for: .milliseconds(250))
 
         func labels() throws -> [String] { try visibleLabels(in: host).map(\.0) }
-        func requestTable(in view: NSView) -> NSTableView? {
-            if let table = view as? NSTableView { return table }
-            return view.subviews.lazy.compactMap(requestTable).first
+        // Every request of this fixture used the same model, so its name appears once in each row below the header.
+        func requestRows() throws -> (rows: Int, titles: Set<String>) {
+            let found = try visibleLabels(in: host).filter { $0.1.x > 200 }
+            guard let header = found.first(where: { $0.0 == "模型" }) else { return (0, []) }
+            let titles = found.filter { abs($0.1.y - header.1.y) < 16 }.map { $0.0.filter { !$0.isWhitespace } }
+            return (found.filter { $0.0 == "deepseek-flash" && $0.1.y < header.1.y }.count, Set(titles))
         }
+        let columns = ["时间", "模型", "输入", "窗口占用", "缓存命中率", "估值"]
         func verifyRequests(_ expected: Int) async throws {
             for _ in 0..<40 {
-                if requestTable(in: host)?.numberOfRows == expected { return }
+                let shown = try requestRows()
+                let counted = try labels().contains { $0.filter { !$0.isWhitespace }.contains("共\(expected)项") }
+                // The name that orders the list carries an arrow, which the text recognition reads as one more character.
+                if shown.rows == expected, counted, columns.allSatisfy({ column in shown.titles.contains { $0.hasPrefix(column) } }) { return }
                 try await Task.sleep(for: .milliseconds(50))
             }
-            XCTFail("请求表应有 \(expected) 行，实际显示 \(try labels())")
+            XCTFail("请求表应有 \(expected) 行和列名 \(columns)，实际显示 \(try labels())")
         }
         func tap(_ label: String, in view: NSView? = nil, window target: NSWindow? = nil) async throws {
             let text = try visibleLabels(in: view ?? host)
@@ -134,7 +141,6 @@ import XCTest
         let filter = store.filter
         try await tap(title)
         try await verifyRequests(3)
-        let sessionColumns = try XCTUnwrap(requestTable(in: host)).tableColumns.map(\.title)
         try await tap("返回列表")
         try await tap("按项目")
         XCTAssertEqual(store.sessionGrouping, .project)
@@ -158,13 +164,11 @@ import XCTest
         store.openSidebar(.requests)
         try await Task.sleep(for: .milliseconds(300))
         try await verifyRequests(4)
-        XCTAssertEqual(try XCTUnwrap(requestTable(in: host)).tableColumns.map(\.title), sessionColumns)
         store.openSidebar(.sessions)
         try await Task.sleep(for: .milliseconds(300))
         func openActions() async throws -> (NSWindow,NSView) {
-            let entries = try visibleLabels(in: host)
-            let actions = try XCTUnwrap(entries.first { $0.0.contains("项目操作") }, "缺少项目操作，实际显示 \(entries.map(\.0))")
-            let point = actions.0 == "项目操作" ? actions.1 : CGPoint(x: host.bounds.maxX - Theme.pagePadding - 20, y: actions.1.y)
+            let shown = try labels()
+            let point = try XCTUnwrap(visibleLabelPoint("项目操作", in: host), "缺少项目操作，实际显示 \(shown)")
             try click(point, in: window)
             try await Task.sleep(for: .milliseconds(250))
             for popup in NSApp.windows where popup.isVisible {
@@ -174,7 +178,7 @@ import XCTest
                     return (popup, view)
                 }
             }
-            XCTFail("项目操作弹窗未出现在测试宿主窗口树中，点击位置 \(actions)")
+            XCTFail("项目操作弹窗未出现在测试宿主窗口树中，点击位置 \(point)")
             throw CocoaError(.coderInvalidValue)
         }
         let (popup, menu) = try await openActions()

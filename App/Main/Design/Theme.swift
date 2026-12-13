@@ -481,21 +481,31 @@ struct MetricRibbon: View {
     struct Item { let label: String; let value: String; let icon: String; var help: String = "" }
     let items: [Item]
     var body: some View {
-        HStack(spacing: 0) {
+        // The marks leave first when the items no longer fit side by side. After that the names wrap.
+        ViewThatFits(in: .horizontal) {
+            row(marks: true)
+            row(marks: false)
+        }.padding(.horizontal, 14).padding(.vertical, 11).background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border, lineWidth: 0.6) }
+    }
+    private func row(marks: Bool) -> some View {
+        HStack(alignment: .bottom, spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                if index > 0 { Rectangle().fill(Theme.border).frame(width: 1, height: 30).padding(.horizontal, 12) }
-                HStack(spacing: 9) {
-                    Image(systemName: item.icon).foregroundStyle(Theme.accent).frame(width: 30, height: 30)
-                        .background(Theme.selection, in: RoundedRectangle(cornerRadius: 8))
+                if index > 0 { Rectangle().fill(Theme.border).frame(width: 1, height: 30).padding(.horizontal, marks ? 12 : 9) }
+                HStack(alignment: .bottom, spacing: 9) {
+                    if marks {
+                        Image(systemName: item.icon).foregroundStyle(Theme.accent).frame(width: 30, height: 30)
+                            .background(Theme.selection, in: RoundedRectangle(cornerRadius: 8))
+                    }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(item.label).font(Theme.small).foregroundStyle(Theme.muted)
+                        Text(item.label).font(Theme.small).foregroundStyle(Theme.muted).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        // With the marks shown every value has the room it needs, so none is cut short.
                         Text(item.value).font(.system(size: 18, weight: .semibold, design: Theme.numberDesign)).monospacedDigit()
-                            .foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
+                            .foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.75).fixedSize(horizontal: marks, vertical: false)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).help(item.help.isEmpty ? item.value : item.help)
             }
-        }.padding(.horizontal, 14).padding(.vertical, 11).background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
-            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border, lineWidth: 0.6) }
+        }
     }
 }
 

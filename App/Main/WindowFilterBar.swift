@@ -188,9 +188,14 @@ func channelTitle(_ value: String) -> String {
 struct FilterChips: View {
     @ObservedObject var store: DesktopStore
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            labels
-            ScrollView(.horizontal) { labels }
+        let filter = store.filter
+        // Without a chip this view is absent, so the page keeps one gap between its heading and content.
+        if filter.source != nil || filter.project != nil || filter.model != nil || filter.billingChannel != nil
+            || filter.grokBotOnly || filter.focusedDate != nil {
+            ViewThatFits(in: .horizontal) {
+                labels
+                ScrollView(.horizontal) { labels }
+            }
         }
     }
     private var labels: some View {

@@ -117,30 +117,26 @@ final class DashboardTests: XCTestCase {
         window.contentView = host
         window.orderBack(nil)
         defer { window.orderOut(nil); window.contentView = nil }
-        var table: NSTableView?
+        // The list holds one page of 100 requests, each 44 points and a separator tall, not all 10,000.
+        let rowHeight = 44.7
+        var list: NSScrollView?
         for _ in 0..<40 {
             host.layoutSubtreeIfNeeded()
-            table = nativeTable(in: host)
-            if table?.numberOfRows == 100 { break }
+            list = tallestList(in: host)
+            if (list?.documentView?.frame.height ?? 0) > 99 * rowHeight { break }
             try await Task.sleep(for: .milliseconds(50))
         }
-        let mounted = try XCTUnwrap(table)
-        XCTAssertEqual(mounted.numberOfRows, 100)
+        let mounted = try XCTUnwrap(list)
+        let document = try XCTUnwrap(mounted.documentView)
+        XCTAssertEqual(document.frame.height / rowHeight, 100, accuracy: 2)
         let scrollStart = ContinuousClock.now
-        for row in [30, 55, 80, 99, 5] {
-            mounted.scrollRowToVisible(row)
+        for row in [30.0, 55, 80, 99, 5] {
+            scroll(mounted, to: min(row * rowHeight, document.frame.height - mounted.contentView.bounds.height))
             host.layoutSubtreeIfNeeded()
         }
-        let visible = mounted.rows(in: mounted.visibleRect)
-        XCTAssertLessThan(visible.length, mounted.numberOfRows)
-        print(
-            "TokenDog R2 native request table: 5 scrolls \(scrollStart.duration(to: .now)); \(visible.length) visible rows")
-    }
-    @MainActor
-    private func nativeTable(in view: NSView) -> NSTableView? {
-        if let table = view as? NSTableView { return table }
-        for child in view.subviews { if let table = nativeTable(in: child) { return table } }
-        return nil
+        let visible = Int(mounted.contentView.bounds.height / rowHeight)
+        XCTAssertLessThan(visible, 100)
+        print("TokenDog R2 request table: 5 scrolls \(scrollStart.duration(to: .now)); \(visible) visible rows")
     }
     @MainActor
     func testDemonstrationScreens() async throws {

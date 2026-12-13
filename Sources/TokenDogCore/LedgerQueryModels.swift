@@ -101,6 +101,26 @@ public struct RequestStatistics: Sendable {
   public let averageContext: Double?
   public let windowSamples: Int
   public let peakWindowRatio: Double?
+  public let cacheRead: Int
+  /// Uncached input plus both cache lanes, the denominator of the cache hit rate.
+  public let promptTokens: Int
+  public var cacheHitRatio: Double? { promptTokens > 0 ? Double(cacheRead) / Double(promptTokens) : nil }
+}
+
+/// A value shown for a request that can order the request list. Requests without the value sort last.
+public enum LedgerDetailSortKey: String, CaseIterable, Sendable {
+  case time, tool, model, tokens, prompt, output, reasoning, context, window, occupancy, cacheHit, cacheRead, cacheWrite,
+    firstToken, duration, speed, cost, outcome
+}
+
+public struct LedgerDetailSort: Equatable, Sendable {
+  public var key: LedgerDetailSortKey
+  public var ascending: Bool
+  public init(_ key: LedgerDetailSortKey = .time, ascending: Bool = false) {
+    self.key = key
+    self.ascending = ascending
+  }
+  public static let recent = Self()
 }
 
 public struct LedgerDetail: Sendable {

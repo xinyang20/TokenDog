@@ -86,6 +86,113 @@ import Testing
         #expect(unknown.cacheHitRatio == nil && unknown.promptTokens == nil)
     }
 
+    @Test func requestsSortByEachDisplayedValueWithMissingValuesLast() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let db = try UsageLedger(url: dir.appending(path: "ledger.sqlite"))
+        let base = Date(timeIntervalSince1970: 1_800_000_000)
+        try db.upsert([
+            UsageEvent(id: "a", source: .codex, sessionID: "s", model: "gpt-5.4", provider: "openai", timestamp: base,
+                       input: 100, output: 50, cacheRead: 900, cacheWrite: 0, reasoning: 10, durationMS: 2000, firstTokenMS: 300,
+                       contextTokens: 1000, contextWindow: 4000),
+            UsageEvent(id: "b", source: .dsh, sessionID: "s", model: "Alpha", timestamp: base.addingTimeInterval(1),
+                       input: 400, output: 20, cacheRead: 100, cacheWrite: 500, reportedSpeed: 80,
+                       contextTokens: 3000, contextWindow: 4000, outcome: .failed),
+            // Unknown cache lanes leave the prompt length and the cache hit rate unknown.
+            UsageEvent(id: "c", source: .devinCLI, sessionID: "s", timestamp: base.addingTimeInterval(2), input: 5, output: 500),
+            UsageEvent(id: "d", source: .claude, sessionID: "s", model: "claude-opus-5", provider: "anthropic",
+                       timestamp: base.addingTimeInterval(3), input: 10, output: 5, cacheRead: 0, cacheWrite: 0, reasoning: 0,
+                       turnDurationMS: 9000, turnFirstTokenMS: 700, turnOutputTokens: 90, outcome: .completed),
+            // A reported total establishes the prompt length while one cache lane is missing.
+            UsageEvent(id: "e", source: .openCode, sessionID: "s", model: "zeta", timestamp: base.addingTimeInterval(4),
+                       input: 50, output: 60, cacheRead: 40, reportedTotal: 200, durationMS: 500, outcome: .cancelled),
+            UsageEvent(id: "f", source: .zcode, sessionID: "s", model: "glm-5.3", provider: "account:bigmodel-individual-coding-plan",
+                       timestamp: base.addingTimeInterval(5), input: 90_000, output: 9_000, cacheRead: 1_000, cacheWrite: 0,
+                       durationMS: 4000, firstTokenMS: 900, contextTokens: 100),
+            // Equal to "a" in every sorted value and in time, so only the source and the ID order them.
+            UsageEvent(id: "g", source: .codex, sessionID: "s", model: "gpt-5.4", provider: "openai", timestamp: base,
+                       input: 100, output: 50, cacheRead: 900, cacheWrite: 0, reasoning: 10, durationMS: 2000, firstTokenMS: 300,
+                       contextTokens: 1000, contextWindow: 4000),
+            UsageEvent(id: "h", source: .dsh, sessionID: "s", model: "alpha", timestamp: base,
+                       input: 100, output: 50, cacheRead: 900, cacheWrite: 0, reasoning: 10, durationMS: 2000, firstTokenMS: 300,
+                       contextTokens: 1000, contextWindow: 4000),
+        ])
+        let all = try db.details()
+        #expect(all.map(\.event.id) == ["f", "e", "d", "c", "b", "g", "a", "h"])
+        #expect(try db.details(sort: .recent).map(\.event.id) == all.map(\.event.id))
+        func number(_ row: LedgerDetail, _ key: LedgerDetailSortKey) -> Double? {
+            let event = row.event
+            switch key {
+            case .time: return event.timestamp?.timeIntervalSince1970
+            case .tokens: return event.total.map(Double.init)
+            case .prompt: return event.promptTokens.map(Double.init)
+            case .output: return event.output.map(Double.init)
+            case .reasoning: return event.reasoning.map(Double.init)
+            case .context: return event.contextTokens.map(Double.init)
+            case .window: return event.contextWindow.map(Double.init)
+            case .occupancy:
+                guard let used = event.contextTokens, let capacity = event.contextWindow else { return nil }
+                return Double(used) / Double(capacity)
+            case .cacheHit: return event.cacheHitRatio
+            case .cacheRead: return event.cacheRead.map(Double.init)
+            case .cacheWrite: return event.cacheWrite.map(Double.init)
+            case .firstToken: return event.firstTokenMS ?? event.turnFirstTokenMS.map(Double.init)
+            case .duration: return event.durationMS ?? event.turnDurationMS.map(Double.init)
+            case .speed: return event.outputRate ?? event.turnOutputRate
+            case .cost:
+                guard let price = row.estimate else { return nil }
+                let amount = NSDecimalNumber(decimal: price.amount).doubleValue
+                return price.currency == "CNY" ? amount / 7 : amount
+            case .tool, .model, .outcome: return nil
+            }
+        }
+        func text(_ row: LedgerDetail, _ key: LedgerDetailSortKey) -> String? {
+            switch key {
+            case .tool: row.event.source.label.lowercased()
+            case .model: row.event.model?.lowercased()
+            case .outcome: row.event.outcome?.rawValue
+            default: nil
+            }
+        }
+        func newestFirst(_ l: LedgerDetail, _ r: LedgerDetail) -> Bool {
+            if l.event.timestamp != r.event.timestamp { return l.event.timestamp! > r.event.timestamp! }
+            if l.event.source != r.event.source { return l.event.source.rawValue < r.event.source.rawValue }
+            return l.event.id > r.event.id
+        }
+        func ranked<T: Comparable>(_ value: (LedgerDetail) -> T?, ascending: Bool) -> [String] {
+            all.sorted { l, r in
+                switch (value(l), value(r)) {
+                case let (a?, b?) where a != b: return ascending ? a < b : a > b
+                case (nil, _?): return false
+                case (_?, nil): return true
+                default: return newestFirst(l, r)
+                }
+            }.map(\.event.id)
+        }
+        #expect(all.filter { $0.estimate != nil }.count >= 4 && all.contains { $0.estimate?.currency == "CNY" })
+        for key in LedgerDetailSortKey.allCases {
+            for ascending in [false, true] {
+                let ids = try db.details(sort: .init(key, ascending: ascending)).map(\.event.id)
+                let expected = [.tool, .model, .outcome].contains(key)
+                    ? ranked({ text($0, key) }, ascending: ascending) : ranked({ number($0, key) }, ascending: ascending)
+                #expect(ids == expected, "\(key) ascending \(ascending)")
+            }
+        }
+        // Rows without the value stay at the end in both directions.
+        #expect(try db.details(sort: .init(.prompt)).last?.event.id == "c")
+        #expect(try db.details(sort: .init(.prompt, ascending: true)).last?.event.id == "c")
+        #expect(try db.details(sort: .init(.outcome)).prefix(3).map(\.event.id) == ["b", "d", "e"])
+        // Paging and the session scope keep the chosen order.
+        let sort = LedgerDetailSort(.output)
+        let pages = try db.details(sort: sort, limit: 3) + db.details(sort: sort, limit: 3, offset: 3) + db.details(sort: sort, limit: 3, offset: 6)
+        #expect(pages.map(\.event.id) == (try db.details(sort: sort).map(\.event.id)))
+        #expect(try db.details(source: .codex, sessionID: "s", sort: .init(.model, ascending: true)).map(\.event.id) == ["g", "a"])
+        let summary = try db.requestStatistics(.init())
+        #expect(summary.cacheRead == 3_840 && summary.promptTokens == 95_105)
+        #expect(summary.cacheHitRatio == 3_840.0 / 95_105.0)
+        #expect(try db.requestStatistics(.init(model: "absent")).cacheHitRatio == nil)
+    }
+
     @Test func dshCapacityFollowsReportedRoute() throws {
         var log = DSHLog()
         log.consume(["type":"session", "id":"s"])

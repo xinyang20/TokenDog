@@ -96,12 +96,12 @@ extension TokenDogService {
     try await queryWorker.perform { try $0.detailCount(source: source, sessionID: sessionID, filter: filter) }
   }
   public nonisolated func details(
-    source: SourceKind? = nil, sessionID: String? = nil, filter: LedgerFilter = .init(), limit: Int = 100,
-    offset: Int = 0
+    source: SourceKind? = nil, sessionID: String? = nil, filter: LedgerFilter = .init(), sort: LedgerDetailSort = .recent,
+    limit: Int = 100, offset: Int = 0
   ) async throws -> [LedgerDetail] {
     try await queryWorker.perform {
       try $0.details(
-        source: source, sessionID: sessionID, filter: filter, limit: limit, offset: offset)
+        source: source, sessionID: sessionID, filter: filter, sort: sort, limit: limit, offset: offset)
     }
   }
   public nonisolated func sourceStats() async throws -> [LedgerSourceStat] {

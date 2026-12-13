@@ -511,13 +511,15 @@ extension UsageLedger {
     try read {
       let selection = Selection(filter, timeColumn: "event_time")
       let query = try readDB.statement("""
-        SELECT count(*), count(context_tokens), avg(context_tokens), count(occupancy), max(occupancy)
-        FROM (SELECT context_tokens, CASE WHEN context_window>0 THEN 1.0*context_tokens/context_window END AS occupancy
+        SELECT count(*), count(context_tokens), avg(context_tokens), count(occupancy), max(occupancy), sum(reads), sum(prompt)
+        FROM (SELECT context_tokens, CASE WHEN context_window>0 THEN 1.0*context_tokens/context_window END AS occupancy,
+                     coalesce(cache_read,0) AS reads, coalesce(input,0)+coalesce(cache_read,0)+coalesce(cache_write,0) AS prompt
               FROM event_facts
         """ + selection.sql + ")", selection.parameters)
       _ = try query.next()
       return RequestStatistics(records: query.integer(0) ?? 0, contextSamples: query.integer(1) ?? 0,
-                               averageContext: query.real(2), windowSamples: query.integer(3) ?? 0, peakWindowRatio: query.real(4))
+                               averageContext: query.real(2), windowSamples: query.integer(3) ?? 0, peakWindowRatio: query.real(4),
+                               cacheRead: query.integer(5) ?? 0, promptTokens: query.integer(6) ?? 0)
     }
   }
 
@@ -533,18 +535,22 @@ extension UsageLedger {
   }
 
   public func details(
-    source: SourceKind? = nil, sessionID: String? = nil, filter: LedgerFilter = .init(), limit: Int = 100,
-    offset: Int = 0
+    source: SourceKind? = nil, sessionID: String? = nil, filter: LedgerFilter = .init(), sort: LedgerDetailSort = .recent,
+    limit: Int = 100, offset: Int = 0
   ) throws -> [LedgerDetail] {
     try read {
       var selection = Selection(filter, timeColumn: "event_time")
       if let source { selection.predicate("source=?", .text(source.rawValue)) }
       if let sessionID { selection.predicate("session_id=?", .text(sessionID)) }
-      let index = source != nil && sessionID != nil ? "facts_by_session_time" : "facts_by_time"
+      // The newest-first list reads straight from its index. Any other order ranks the whole
+      // selection by the displayed value, and falls back to newest first between equal values.
+      let index = source != nil && sessionID != nil ? "facts_by_session_time" : sort == .recent ? "facts_by_time" : nil
+      let ranking = sort == .recent ? "" : "(\(sort.key.sql)) IS NULL,(\(sort.key.sql)) \(sort.ascending ? "ASC" : "DESC"),"
       let q = try readDB.statement(
         "SELECT " + LedgerProjection.eventColumns
-          + ",currency,price_status,price_reason,price_version,(SELECT payload FROM price_terms WHERE term_id=event_facts.price_ref),price_exact FROM event_facts INDEXED BY \(index)"
-          + selection.sql + " ORDER BY event_time DESC,source,id DESC LIMIT ? OFFSET ?",
+          + ",currency,price_status,price_reason,price_version,(SELECT payload FROM price_terms WHERE term_id=event_facts.price_ref),price_exact FROM event_facts"
+          + (index.map { " INDEXED BY " + $0 } ?? "")
+          + selection.sql + " ORDER BY " + ranking + "event_time DESC,source,id DESC LIMIT ? OFFSET ?",
         selection.parameters + [.integer(max(0, min(limit, 500))), .integer(max(0, offset))])
       let price = Int32(LedgerProjection.eventColumns.split(separator: ",").count)
       var result: [LedgerDetail] = []
@@ -655,6 +661,56 @@ extension UsageLedger {
         models: try readGroups(.model, filter: filter),
         sources: try readGroups(.source, filter: filter),
         recentSessions: try readSessions(filter, search: "", sort: .recent, limit: 8, offset: 0))
+    }
+  }
+}
+
+extension LedgerDetailSortKey {
+  // These expressions repeat UsageEvent's derived values over the stored columns, so the order
+  // of the list agrees with the numbers in its rows.
+  private static let promptLength = """
+    CASE WHEN input IS NULL OR input<0 OR coalesce(cache_read,0)<0 OR coalesce(cache_write,0)<0 THEN NULL
+         WHEN source='droid' AND reported_total IS NULL THEN NULL
+         WHEN reported_total IS NOT NULL AND output>=0 AND reported_total>=output THEN
+           CASE WHEN reported_total-output>=input+coalesce(cache_read,0)+coalesce(cache_write,0)
+                 AND (cache_read IS NULL OR cache_write IS NULL
+                      OR reported_total-output=input+coalesce(cache_read,0)+coalesce(cache_write,0))
+                THEN reported_total-output END
+         WHEN cache_read IS NOT NULL AND cache_write IS NOT NULL THEN input+cache_read+cache_write END
+    """
+
+  var sql: String {
+    switch self {
+    case .time: "event_time"
+    case .tool:
+      "CASE source " + SourceKind.allCases.map { "WHEN '\($0.rawValue)' THEN '\($0.label)'" }.joined(separator: " ") + " END COLLATE NOCASE"
+    case .model: "nullif(model,'') COLLATE NOCASE"
+    case .tokens: "total"
+    case .prompt: Self.promptLength
+    case .output: "output"
+    case .reasoning: "reasoning"
+    case .context: "context_tokens"
+    case .window: "context_window"
+    case .occupancy: "CASE WHEN context_window>0 THEN 1.0*context_tokens/context_window END"
+    case .cacheHit:
+      "CASE WHEN cache_read>=0 AND (\(Self.promptLength))>0 AND cache_read<=(\(Self.promptLength)) THEN 1.0*cache_read/(\(Self.promptLength)) END"
+    case .cacheRead: "cache_read"
+    case .cacheWrite: "cache_write"
+    case .firstToken: "coalesce(first_token_ms,turn_first_token_ms)"
+    case .duration: "coalesce(duration_ms,turn_duration_ms)"
+    case .speed:
+      """
+      coalesce(CASE WHEN reported_speed>=0 AND reported_speed<9e999 THEN reported_speed END,
+               CASE WHEN output>=0 AND duration_ms>0 AND duration_ms<9e999 THEN output*1000.0/duration_ms END,
+               CASE WHEN turn_output_tokens>=0 AND turn_duration_ms>0 THEN turn_output_tokens*1000.0/turn_duration_ms END)
+      """
+    case .cost:
+      // Amounts in yuan rank by the month's rate. Without a rate a nominal one keeps them comparable.
+      """
+      CASE WHEN currency='CNY' THEN amount/coalesce((SELECT json_extract(payload,'$.rate') FROM monthly_fx
+        WHERE month<=strftime('%Y-%m',event_time,'unixepoch','localtime') ORDER BY month DESC LIMIT 1),7.0) ELSE amount END
+      """
+    case .outcome: "outcome"
     }
   }
 }

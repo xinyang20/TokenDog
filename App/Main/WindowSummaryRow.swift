@@ -112,8 +112,8 @@ struct WindowSummaryRow: View {
         if Self.activityPeriod(row) == nil {
             Text("周期边界不完整，同期金额未知。").font(Theme.small).foregroundStyle(Theme.muted)
         } else if let usage {
-            if usage.confirmed.records > 0 { amounts(String(localized: "同渠道同期活动"), usage.confirmed, prominent: true) }
-            if usage.unattributed.records > 0 { amounts(String(localized: "同期活动 · 渠道待确认"), usage.unattributed, prominent: true) }
+            if usage.confirmed.records > 0 { amounts(String(localized: "同渠道同期活动"), usage.confirmed) }
+            if usage.unattributed.records > 0 { amounts(String(localized: "同期活动 · 渠道待确认"), usage.unattributed) }
             if usage.confirmed.records + usage.unattributed.records == 0 {
                 Text("本地没有此周期的用量记录。").font(Theme.small).foregroundStyle(Theme.muted)
             } else {
@@ -123,25 +123,27 @@ struct WindowSummaryRow: View {
                     stat(String(localized: "输出"), count(value.output))
                     stat(String(localized: "缓存读"), count(value.cacheRead))
                     stat(String(localized: "缓存写"), count(value.cacheWrite))
+                    stat(String(localized: "缓存命中率"), RequestFormat.ratio(entry("", value).cacheHitRatio))
                     stat(String(localized: "推理"), count(value.reasoning))
                     stat(String(localized: "请求"), count(value.requests))
                 }
                 Text(String(localized: "可定价 token \(value.pricedTokens.formatted(.number.locale(AppLanguage.locale))) · 未定价 \(String(value.records - value.pricedRecords)) 条 · 覆盖率 \((value.priceCoverage?.formatted(.percent.locale(AppLanguage.locale).precision(.fractionLength(0...1))) ?? "—"))"))
                     .font(Theme.small).foregroundStyle(Theme.muted)
-                DisclosureGroup {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(usage.models.keys.sorted(), id: \.self) { name in
-                            if let amount = usage.models[name] { amounts(name, amount, prominent: false) }
-                        }
-                        ForEach(usage.tools.keys.sorted(), id: \.self) { name in
-                            if let amount = usage.tools[name] { amounts(SourceKind(rawValue: name)?.label ?? name, amount, prominent: false) }
-                        }
-                        Text("缺时间 \(usage.untimedRecords) 条 · 跨窗口 \(usage.crossingRecords) 条").foregroundStyle(Theme.muted)
-                        Text(usage.note).foregroundStyle(Theme.muted)
-                    }.font(Theme.small).padding(.top, 6)
-                } label: {
-                    Text("按模型和工具查看").font(Theme.label)
-                }.tint(Theme.accent)
+                // The share of each model and its token lanes are shown at once. A second table follows when several tools contributed.
+                VStack(alignment: .leading, spacing: 14) {
+                    UsageBreakdown(title: String(localized: "模型"), entries: entries(usage.models) { ShortFormat.model($0) },
+                                   extraTitle: row.plan == .factory ? "FSC" : nil, showsRequests: true)
+                    if usage.tools.count > 1 {
+                        UsageBreakdown(title: String(localized: "工具"), entries: entries(usage.tools, source: { SourceKind(rawValue: $0) }) { SourceKind(rawValue: $0)?.label ?? $0 },
+                                       extraTitle: row.plan == .factory ? "FSC" : nil, showsRequests: true)
+                    }
+                }
+                .padding(.horizontal, 12).padding(.vertical, 10)
+                .background(Theme.layer.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
+                if usage.untimedRecords > 0 || usage.crossingRecords > 0 {
+                    Text("缺时间 \(usage.untimedRecords) 条 · 跨窗口 \(usage.crossingRecords) 条").font(Theme.small).foregroundStyle(Theme.muted)
+                }
+                Text(usage.note).font(Theme.small).foregroundStyle(Theme.muted)
             }
             if usage.incompleteHistory { Text("本地记录不完整").font(Theme.small).foregroundStyle(Theme.warning) }
         } else {
@@ -168,6 +170,20 @@ struct WindowSummaryRow: View {
     }
 
     private func count(_ value: Int?) -> String { value?.formatted(.number.locale(AppLanguage.locale)) ?? "—" }
+
+    private func entry(_ name: String, _ value: SubscriptionAmounts, source: SourceKind? = nil) -> UsageBreakdown.Entry {
+        let notes = TariffDefault.notes(in: value.money)
+            + (row.plan == .factory ? value.priceCoverage.map { [String(localized: "定价覆盖 \($0.formatted(.percent.locale(AppLanguage.locale).precision(.fractionLength(0...1))))")] } ?? [] : [])
+        return .init(id: name, name: name, source: source, tokens: value.tokens, floorTokens: value.knownTokenRecords < value.records,
+                     input: value.input, output: value.output, cacheRead: value.cacheRead, cacheWrite: value.cacheWrite, reasoning: value.reasoning,
+                     requests: value.requests,
+                     extra: value.factoryCredits?.formatted(.number.locale(AppLanguage.locale).precision(.significantDigits(1...15))),
+                     value: value.compactAmountLabel, valueHelp: notes.joined(separator: "\n"))
+    }
+
+    private func entries(_ groups: [String: SubscriptionAmounts], source: (String) -> SourceKind? = { _ in nil }, name: (String) -> String) -> [UsageBreakdown.Entry] {
+        groups.sorted { ($0.value.tokens ?? 0, $1.key) > ($1.value.tokens ?? 0, $0.key) }.map { entry(name($0.key), $0.value, source: source($0.key)) }
+    }
     private var officialAmounts: [(String, String)] {
         [(String(localized: "已用"), row.latest.resolvedUsed), (String(localized: "剩余"), row.latest.resolvedRemaining), (String(localized: "上限"), row.resolvedCap)]
             .compactMap { label, amount in
@@ -190,11 +206,11 @@ struct WindowSummaryRow: View {
         return (inferred ? String(localized: "推定周期 · ") : "") + rangeText
     }
 
-    private func amounts(_ title: String, _ value: SubscriptionAmounts, prominent: Bool) -> some View {
+    private func amounts(_ title: String, _ value: SubscriptionAmounts) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(title).font(prominent ? Theme.label : Theme.small).foregroundStyle(Theme.muted)
+            Text(title).font(Theme.label).foregroundStyle(Theme.muted)
             Spacer()
-            Text(tokenText(value) + " token").font((prominent ? Theme.heading : Theme.small).monospacedDigit())
+            Text(tokenText(value) + " token").font(Theme.heading.monospacedDigit())
             if let credits = value.factoryCredits {
                 Text(credits.formatted(.number.locale(AppLanguage.locale).precision(.significantDigits(1...15))) + " FSC").font(Theme.label.monospacedDigit())
             }
@@ -202,8 +218,7 @@ struct WindowSummaryRow: View {
                 Text(String(localized: "定价覆盖 \(coverage.formatted(.percent.locale(AppLanguage.locale).precision(.fractionLength(0...1))))"))
                     .font(Theme.small).foregroundStyle(Theme.muted)
             }
-            Text(String(localized: "API 等价值 \(value.amountLabel)")).font((prominent ? Theme.label : Theme.small).monospacedDigit())
-                .foregroundStyle(prominent ? Theme.ink : Theme.muted)
+            Text(String(localized: "API 等价值 \(value.amountLabel)")).font(Theme.label.monospacedDigit())
         }
     }
 }

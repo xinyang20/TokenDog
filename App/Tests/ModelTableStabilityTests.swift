@@ -5,12 +5,7 @@ import XCTest
 @testable import TokenDog
 
 @MainActor final class ModelTableStabilityTests: XCTestCase {
-    private func findTable(_ view: NSView) -> NSTableView? {
-        if let table = view as? NSTableView { return table }
-        return view.subviews.lazy.compactMap { self.findTable($0) }.first
-    }
-
-    func testBackgroundReloadPreservesNativeTableScrollAndRowHeights() async throws {
+    func testBackgroundReloadPreservesTableScrollAndRowHeights() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "TokenDog-model-scroll-" + UUID().uuidString)
         let file = folder.appending(path: "test.sqlite")
         let service = try TokenDogService(databaseURL: file)
@@ -31,14 +26,17 @@ import XCTest
         window.contentView = host
         window.orderBack(nil)
         defer { window.orderOut(nil); window.contentView = nil }
-        for _ in 0..<80 where findTable(host)?.numberOfRows != 81 {
+        // Every model row is 46 points and a separator tall, with or without the second line of a pricing gap.
+        let rowHeight = 46.7
+        for _ in 0..<80 where (tallestList(in: host)?.documentView?.frame.height ?? 0) < 80 * rowHeight {
             try await Task.sleep(for: .milliseconds(25))
         }
-        let table = try XCTUnwrap(findTable(host))
-        XCTAssertEqual(table.numberOfRows, 81)
-        table.scrollRowToVisible(70)
+        let table = try XCTUnwrap(tallestList(in: host))
+        let document = try XCTUnwrap(table.documentView)
+        XCTAssertEqual(document.frame.height / rowHeight, 81, accuracy: 1)
+        scroll(table, to: 70 * rowHeight - table.contentView.bounds.height)
         try await Task.sleep(for: .milliseconds(150))
-        let clip = try XCTUnwrap(table.enclosingScrollView?.contentView)
+        let clip = table.contentView
         let offset = clip.bounds.minY
         XCTAssertGreaterThan(offset, 0)
         for i in 0..<3 {
@@ -48,9 +46,9 @@ import XCTest
             }
             try await store.reload()
             try await Task.sleep(for: .milliseconds(100))
-            XCTAssertTrue(findTable(host) === table)
+            XCTAssertTrue(tallestList(in: host) === table)
             XCTAssertEqual(clip.bounds.minY, offset, accuracy: 1)
         }
-        XCTAssertEqual(table.rect(ofRow: 0).height, table.rect(ofRow: 80).height, accuracy: 1)
+        XCTAssertEqual(document.frame.height / rowHeight, 81, accuracy: 1)
     }
 }

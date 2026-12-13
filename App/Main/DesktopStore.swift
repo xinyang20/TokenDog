@@ -60,6 +60,7 @@ struct CursorPreference: Codable {
     @Published var sessionOrigin: Page?
     @Published var requestPage = 0
     @Published var requestSelection: MeasurementRow.ID?
+    @Published var requestSort = TableSort<LedgerDetailSortKey>.recent
 
     func openSessions(from origin: Page, group: SessionGrouping? = nil, project: String? = nil,
                       interval: DateInterval? = nil, session: SessionSelection? = nil) {

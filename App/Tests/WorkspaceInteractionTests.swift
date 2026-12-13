@@ -41,6 +41,20 @@ import XCTest
         return view.convert(point, to: nil)
     }
 
+    func scrollViews(in view: NSView) -> [NSScrollView] {
+        ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap { scrollViews(in: $0) }
+    }
+
+    /// The scroll view with the tallest content, which is the request list on a page that shows one.
+    func tallestList(in view: NSView) -> NSScrollView? {
+        scrollViews(in: view).max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }
+    }
+
+    func scroll(_ list: NSScrollView, to offset: CGFloat) {
+        list.contentView.scroll(to: CGPoint(x: 0, y: offset))
+        list.reflectScrolledClipView(list.contentView)
+    }
+
     func click(_ point: CGPoint, in window: NSWindow) throws {
         func event(_ type: NSEvent.EventType) throws -> NSEvent {
             try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
@@ -81,14 +95,6 @@ import XCTest
         _ = try await locate(data.totals.tokenText)
         NumberDisplay.shared.units = .international
         _ = try await locate(data.totals.tokenText)
-    }
-
-    private func nativeTable(in view: NSView) -> NSTableView? {
-        if let table = view as? NSTableView { return table }
-        for child in view.subviews {
-            if let table = nativeTable(in: child) { return table }
-        }
-        return nil
     }
 
     private func verifyPeriodSpeed(in window: NSWindow, view: NSView, store: DesktopStore) async throws {
@@ -178,10 +184,11 @@ import XCTest
         window.orderBack(nil)
         defer { window.orderOut(nil); window.contentView = nil }
         try await Task.sleep(for: .milliseconds(300))
-        let table = try XCTUnwrap(nativeTable(in: host))
-        XCTAssertGreaterThan(table.numberOfRows, 50)
-        table.scrollRowToVisible(50)
+        let list = try XCTUnwrap(tallestList(in: host))
+        XCTAssertGreaterThan(try XCTUnwrap(list.documentView).frame.height, 50 * 44, "请求表应有超过 50 行")
+        scroll(list, to: 50 * 44.7)
         try await Task.sleep(for: .milliseconds(180))
+        XCTAssertGreaterThan(list.contentView.bounds.minY, 2_000)
         let labels = try visibleLabels(in: host)
         XCTAssertTrue(labels.contains { $0.0.lowercased().contains("readable session title") }, "滚动请求后应仍能读出标题首行")
         XCTAssertLessThanOrEqual(labels.filter { $0.0.lowercased().contains("synthetic session") }.count, 2)
@@ -209,7 +216,7 @@ import XCTest
                 let shown = try visibleLabels(in: host)
                 XCTAssertTrue(shown.contains { $0.1.x < 160 && $0.0.contains("请求分析") })
                 XCTAssertTrue(shown.contains { $0.0.contains("全部工具") })
-                let scroll = try XCTUnwrap(nativeTable(in: host)?.enclosingScrollView)
+                let scroll = try XCTUnwrap(scrollViews(in: host).max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height })
                 let viewport = scroll.convert(scroll.bounds, to: host)
                 XCTAssertGreaterThan(viewport.height, 100)
                 XCTAssertTrue(host.bounds.insetBy(dx: -1, dy: -1).contains(viewport))

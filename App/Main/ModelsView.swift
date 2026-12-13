@@ -78,7 +78,7 @@ struct ModelsView: View {
     }
     var body: some View {
         // The split view probes its detail's ideal size before it assigns a viewport.
-        // Keep wrapped card heights and the native table inside that viewport.
+        // Keep wrapped card heights and the table inside that viewport.
         GeometryReader { viewport in
             content.frame(width: viewport.size.width, height: viewport.size.height, alignment: .topLeading)
         }
@@ -109,18 +109,9 @@ struct ModelsView: View {
                     }
                     Toggle("仅看有缺口的模型", isOn: $onlyMissing).toggleStyle(.switch).controlSize(.small)
                 }
-                ModelPriceTable(modelRows: modelRows, search: search, onlyMissing: onlyMissing,
-                                knownTokens: total, editing: $editing, expanded: $expanded)
-                if let expanded {
-                    let breakdown = matrix.filter { $0.model == expanded && (store.filter.source == nil || $0.source == store.filter.source) }
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(breakdown) { row in
-                            let t = row.totals
-                            Text(String(localized: "\(row.source.label) · 输入 \(t.input.formatted(.number.locale(AppLanguage.locale))) · 输出 \(t.output.formatted(.number.locale(AppLanguage.locale))) · 缓存读 \(t.cacheRead.formatted(.number.locale(AppLanguage.locale))) · 缓存写 \(t.cacheWrite.formatted(.number.locale(AppLanguage.locale))) · 其中推理 \(t.reasoning.formatted(.number.locale(AppLanguage.locale)))"))
-                                .font(Theme.small)
-                        }
-                    }
-                }
+                ModelPriceTable(modelRows: modelRows, search: search, onlyMissing: onlyMissing, knownTokens: total,
+                                usage: matrix.filter { store.filter.source == nil || $0.source == store.filter.source },
+                                editing: $editing, expanded: $expanded)
             }
         }.padding(Theme.pagePadding).background(Theme.background)
     }
@@ -203,68 +194,135 @@ struct ModelsView: View {
     }
 }
 
+private enum ModelSortKey { case gaps, name, tool, tokens, cost, price, state }
+
 private struct ModelPriceTable: View {
     let modelRows: [ModelRow]
     let search: String
     let onlyMissing: Bool
     let knownTokens: Int
+    let usage: [SourceModelUsage]
     @Binding var editing: ModelRow?
 
     @Binding var expanded: String?
 
-    @State private var sorts = [
-        KeyPathComparator(\ModelRow.missing, order: .reverse),
-        KeyPathComparator(\ModelRow.token, order: .reverse),
-    ]
+    // Until a column is chosen, models with a pricing gap come first and the largest follow.
+    @State private var sort = TableSort(key: ModelSortKey.gaps)
     private var rows: [ModelRow] {
-        modelRows.filter { r in
+        let visible = modelRows.filter { r in
             (!onlyMissing || r.group.totals.pricedEvents < r.group.totals.events)
                 && (search.isEmpty || r.name.localizedCaseInsensitiveContains(search))
-        }.sorted(using: sorts + [KeyPathComparator(\ModelRow.id)])
+        }
+        let up = sort.ascending
+        func by<T: Comparable>(_ value: (ModelRow) -> T) -> [ModelRow] {
+            visible.sorted { l, r in value(l) == value(r) ? l.id < r.id : (value(l) < value(r)) == up }
+        }
+        func text(_ value: (ModelRow) -> String) -> [ModelRow] {
+            visible.sorted { l, r in
+                let order = value(l).localizedStandardCompare(value(r))
+                return order == .orderedSame ? l.id < r.id : (order == .orderedAscending) == up
+            }
+        }
+        switch sort.key {
+        case .gaps: return visible.sorted { l, r in (l.missing, l.token) == (r.missing, r.token) ? l.id < r.id : (l.missing, l.token) > (r.missing, r.token) }
+        case .name: return text(\.name)
+        case .tool: return text(\.sources)
+        case .tokens: return by(\.token)
+        case .cost: return by(\.amount)
+        case .price: return text(\.price)
+        case .state: return text(\.state)
+        }
     }
-    var body: some View {
-        let visibleRows = rows
-        Table(visibleRows, sortOrder: $sorts) {
-            TableColumn("模型", value: \.name) { r in
-                Button { expanded = expanded == r.id ? nil : r.id } label: {
-                    Label(r.name, systemImage: expanded == r.id ? "chevron.down" : "chevron.right")
-                }.buttonStyle(.plain).font(Theme.label.weight(.medium)).lineLimit(1)
-            }.width(min: 100, ideal: 175)
-            TableColumn("工具", value: \.sources).width(min: 64, ideal: 105)
-            TableColumn("Token", value: \.token) { r in
-                Text(r.group.totals.tokenText).monospacedDigit().help(r.token.formatted(.number.locale(AppLanguage.locale)))
-            }.width(min: 48, ideal: 75)
-            TableColumn("估值", value: \.amount) { r in Text(r.group.totals.costText(compact: true)).monospacedDigit()
-            }.width(min: 48, ideal: 75)
-            TableColumn("参考单价 / 百万 · 入 / 出", value: \.price) { row in
+    private typealias Column = DataColumn<ModelRow, ModelSortKey>
+    private typealias Title = ColumnTitle<ModelSortKey>
+    private var columns: [Column] {
+        [
+            Column("model", [[Title(String(localized: "模型"), .name, ascendingFirst: true)]], min: 132, ideal: 205) { r in
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.muted)
+                        .rotationEffect(.degrees(expanded == r.id ? 90 : 0)).frame(width: 12)
+                    Text(r.name).font(Theme.label.weight(.medium)).lineLimit(1).truncationMode(.middle).help(r.name)
+                }
+                .accessibilityLabel(r.name).accessibilityHint(expanded == r.id ? String(localized: "收起详情") : String(localized: "展开详情"))
+            },
+            Column("tool", [[Title(String(localized: "工具"), .tool, ascendingFirst: true)]], min: 64, ideal: 110, rank: 1) { r in
+                Text(r.sources).lineLimit(1).help(r.sources)
+            },
+            Column("tokens", [[Title("Token", .tokens)]], min: 58, ideal: 78) { r in
+                Text(r.group.totals.tokenText).monospacedDigit().lineLimit(1).help(r.token.formatted(.number.locale(AppLanguage.locale)))
+            },
+            Column("cost", [[Title(String(localized: "估值"), .cost)]], min: 58, ideal: 78) { r in
+                Text(r.group.totals.costText(compact: true)).monospacedDigit().lineLimit(1)
+            },
+            Column("price", [[Title(String(localized: "参考单价 / 百万 · 入 / 出"), .price, ascendingFirst: true)]], min: 118, ideal: 160, rank: 2) { row in
                 Text(row.price).monospacedDigit().lineLimit(1).help(row.rateDetail)
-            }.width(min: 105, ideal: 150)
-            TableColumn("价格状态", value: \.state) { r in
+            },
+            Column("state", [[Title(String(localized: "价格状态"), .state, ascendingFirst: true)]], min: 96, ideal: 150) { r in
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(r.defaultTierNotes.isEmpty ? r.state : r.defaultTierNotes)
+                    Text(r.defaultTierNotes.isEmpty ? r.state : r.defaultTierNotes).lineLimit(1)
                         .foregroundStyle(r.missing > 0 ? Theme.warning : Theme.accent)
                         .help([r.state, r.defaultTierNotes].filter { !$0.isEmpty }.joined(separator: " · "))
                     if r.group.totals.pricedEvents < r.group.totals.events {
                         Text(reason(r)).font(Theme.small).foregroundStyle(Theme.muted).lineLimit(1).help(
                             reason(r))
                     }
-                }.frame(height: 38, alignment: .leading)
-            }.width(min: 85, ideal: 145)
-            TableColumn("操作") { r in
+                }
+            },
+            Column("action", [[Title(String(localized: "操作"))]], min: 58, ideal: 78) { r in
                 if r.pricesLoaded, !["未知", "模型未知", "", "codex-auto-review"].contains(r.group.key) {
                     Button("填写价格") { editing = r }.buttonStyle(.link)
                 } else {
                     Text("—").foregroundStyle(Theme.muted)
                 }
-            }.width(min: 58, ideal: 78)
-        }.ledgerTableStyle(minimumRowHeight: 46)
-            .overlay { if visibleRows.isEmpty { Text("没有匹配的模型").foregroundStyle(Theme.muted) } }
+            },
+        ]
+    }
+    var body: some View {
+        DataTable(rows: rows, columns: columns, sort: $sort, expanded: expanded, rowHeight: 46, emptyText: String(localized: "没有匹配的模型"),
+                  activate: { r in withAnimation(Theme.animation) { expanded = expanded == r.id ? nil : r.id } },
+                  detail: { r in AnyView(ModelBreakdown(row: r, usage: usage.filter { $0.model == r.id })) })
+            .font(Theme.label)
     }
     private func reason(_ r: ModelRow) -> String {
         let known = knownTokens
         let pct = known > 0 ? Double(r.missing) / Double(known) : 0
         let reason = r.group.unpricedReasons.max(by: { $0.value < $1.value }).map { CoreLanguage.display($0.key) } ?? String(localized: "缺计量字段")
         return String(localized: "总 token 的 \(pct.formatted(.percent.locale(AppLanguage.locale).precision(.fractionLength(1)))) · \(reason)")
+    }
+}
+
+/// What one model consumed through each tool, shown under its row together with the unit prices that applied.
+private struct ModelBreakdown: View {
+    let row: ModelRow
+    let usage: [SourceModelUsage]
+
+    var body: some View {
+        let parts = TokenComposition.parts(row.group.totals)
+        let sum = parts.reduce(0) { $0 + $1.1 }
+        VStack(alignment: .leading, spacing: 11) {
+            VStack(alignment: .leading, spacing: 6) {
+                TokenComposition(totals: row.group.totals, showLegend: false)
+                HStack(spacing: 14) {
+                    ForEach(parts.indices, id: \.self) { index in
+                        HStack(spacing: 5) {
+                            Circle().fill(parts[index].2).frame(width: 7, height: 7).accessibilityHidden(true)
+                            Text(parts[index].0).foregroundStyle(Theme.muted)
+                            Text(sum > 0 ? (Double(parts[index].1) / Double(sum)).formatted(.percent.locale(AppLanguage.locale).precision(.fractionLength(0...1))) : "—")
+                                .monospacedDigit().help(parts[index].1.formatted(.number.locale(AppLanguage.locale)))
+                        }
+                    }
+                }.font(Theme.small)
+            }
+            UsageBreakdown(title: String(localized: "工具"), entries: usage.sorted { $0.totals.tokens > $1.totals.tokens }.map { item in
+                let totals = item.totals
+                return .init(id: item.id, name: item.source.label, source: item.source, tokens: totals.known == 0 ? nil : totals.tokens,
+                             input: totals.input, output: totals.output, cacheRead: totals.cacheRead, cacheWrite: totals.cacheWrite, reasoning: totals.reasoning,
+                             value: totals.costText(compact: true), valueHelp: totals.priceComposition)
+            }, valueTitle: String(localized: "估值"))
+            if !row.rateDetail.isEmpty {
+                Text(row.rateDetail).font(Theme.small).foregroundStyle(Theme.muted).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+        }.padding(.leading, 18)
     }
 }
 

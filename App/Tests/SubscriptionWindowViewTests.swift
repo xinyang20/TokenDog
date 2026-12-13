@@ -266,7 +266,7 @@ import XCTest
         XCTAssertEqual(activity.confirmed.tokens, 10_000)
         try await capture(
             ScopedWindowUsage(plan: .glmDomestic, scope: "example", samples: [observation], history: records, service: service, cache: .init(), revision: 0, reload: 0, detail: true, open: {}),
-            name: "subscription-window-mcp", requiredText: ["MCP次数", "上限", "同渠道同期活动", "按模型和工具查看", "10,000"])
+            name: "subscription-window-mcp", requiredText: ["MCP次数", "上限", "同渠道同期活动", "glm-5.3", "占比", "缓存命中率", "10,000"])
     }
 
     private func capture<V: View>(_ view: V, name: String, requiredText: [String] = []) async throws {
