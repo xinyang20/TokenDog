@@ -56,7 +56,7 @@ import XCTest
         XCTAssertNil(QuotaCenter(historyDirectory: folder, accountDefaults: prefs).automaticDeadline(for: "go", now: later))
     }
 
-    func testAutomaticTriggersAndRestartDoNotRepeatLocalQuotaRead() async throws {
+    func testLaunchReadsMissingAgyOnceWithoutMovingTheSharedClock() async throws {
         let suite = UUID().uuidString
         let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
         let folder = FileManager.default.temporaryDirectory.appending(path: suite)
@@ -69,25 +69,32 @@ import XCTest
         prefs.set(["antigravity"], forKey: "quota.enabledDesktopSources")
         let previous = Date.now.addingTimeInterval(-299)
         prefs.set(["antigravity": previous], forKey: "quota.lastAttempts")
+        func tick() -> Date? { prefs.object(forKey: "quota.globalTick") as? Date }
         let center = QuotaCenter(historyDirectory: folder, accountDefaults: prefs)
         center.start()
-        center.refreshAutomatically()
-        XCTAssertTrue(center.desktopRefreshing.isEmpty)
+        XCTAssertTrue(center.desktopRefreshing.contains("antigravity"))
         XCTAssertEqual(center.nextRefreshAt, previous.addingTimeInterval(300))
+        XCTAssertEqual(tick(), previous)
         for _ in 0..<300 where center.snapshots["antigravity"] == nil { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(center.snapshots["antigravity"]?.plan, "Example")
-        let first = try XCTUnwrap(center.lastRefreshAttempt)
+        for _ in 0..<300 where tick() == previous { try await Task.sleep(for: .milliseconds(10)) }
+        let first = try XCTUnwrap(tick())
         XCTAssertGreaterThanOrEqual(first.timeIntervalSince(previous), 300)
         for _ in 0..<10 { center.refreshAutomatically() }
+        XCTAssertEqual(tick(), first)
         let reopened = QuotaCenter(historyDirectory: folder, accountDefaults: prefs)
         reopened.start()
         reopened.refreshAutomatically()
-        XCTAssertEqual(center.lastRefreshAttempt, first)
-        XCTAssertEqual(reopened.lastRefreshAttempt, first)
+        XCTAssertTrue(reopened.desktopRefreshing.contains("antigravity"))
         XCTAssertEqual(reopened.nextRefreshAt, first.addingTimeInterval(300))
-        XCTAssertTrue(reopened.desktopRefreshing.isEmpty)
+        XCTAssertEqual(tick(), first)
+        for _ in 0..<300 where reopened.snapshots["antigravity"] == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(reopened.snapshots["antigravity"]?.plan, "Example")
+        let launched = try XCTUnwrap(reopened.lastRefreshAttempt)
+        reopened.refreshAutomatically()
+        XCTAssertEqual(reopened.lastRefreshAttempt, launched)
         reopened.refreshAll()
-        XCTAssertGreaterThan(try XCTUnwrap(reopened.lastRefreshAttempt), first)
+        XCTAssertGreaterThan(try XCTUnwrap(reopened.lastRefreshAttempt), launched)
     }
 
     func testCardRefreshAtMinuteThreeKeepsGlobalTickAtMinuteFive() async throws {

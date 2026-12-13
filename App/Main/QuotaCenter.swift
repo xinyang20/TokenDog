@@ -486,6 +486,7 @@ final class QuotaCenter: ObservableObject {
         }
         scheduleResetDisplay()
         refreshAutomatically()
+        for key in ["antigravity", "googleCredits"] where snapshots[key] == nil { refreshDesktop(key) }
     }
 
     static let geminiCookieRemovedKey = "quota.geminiCookieRemoved"
