@@ -114,9 +114,9 @@ struct ForecastDetails: View {
                 case .estimate(let rate): Text("最近 1 小时：每小时 \(number(rate))%")
                 }
                 Text("本窗口平均每小时 \(number(pace.average.hourlyRate))%")
-                Text(pace.blended ? String(localized: "预测从最近 1 小时速度出发，其影响每 2 小时减半，逐渐回到本窗口平均")
-                     : String(localized: "近期读数不可用，按本窗口平均预测"))
-                    .foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                if !pace.blended {
+                    Text("近期读数不可用，按本窗口平均预测").foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                }
                 Text(deviation(pace.deviation))
                 if let daily = pace.dailyAllowance { Text("每日可用 \(number(daily))%") }
                 if cached != nil, cached?.history == nil { Text("历史读数未能读取") }
