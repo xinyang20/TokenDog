@@ -125,7 +125,7 @@ struct IslandQuotaRow: View {
   let line: QuotaDisplayLine
   let title: String
   let now: Date
-  let center: QuotaCenter
+  @ObservedObject var center: QuotaCenter
   let retained: Bool
   let open: () -> Void
 
@@ -154,6 +154,7 @@ struct IslandQuotaRow: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .loadsForecastHistory(line, center: center)
     .help([title, value, line.menuResetText(at: now), forecast.summary(now: now)].compactMap { $0 }.joined(separator: " · "))
     .accessibilityIdentifier("island.quota." + line.id)
   }

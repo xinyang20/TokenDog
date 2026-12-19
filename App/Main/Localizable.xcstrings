@@ -47746,6 +47746,129 @@
           }
         }
       }
+    },
+    "按全窗口平均": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "nach Fensterdurchschnitt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "based on window average"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ウィンドウ平均で推定"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "window 평균 기준"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按全窗口平均"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按全視窗平均"
+          }
+        }
+      }
+    },
+    "预测从最近 1 小时速度出发，其影响每 2 小时减半，逐渐回到本窗口平均": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Prognose startet mit dem Tempo der letzten Stunde; dessen Einfluss halbiert sich alle 2 Std. und nähert sich dem Fensterdurchschnitt an"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The forecast starts from the last hour's pace; its weight halves every 2 hours, returning to the window average"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "予測は直近 1 時間のペースから始まり、その影響は 2 時間ごとに半減してウィンドウ平均に戻ります"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "예측은 최근 1시간 속도에서 시작하며, 그 영향은 2시간마다 절반으로 줄어 window 평균으로 돌아갑니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "预测从最近 1 小时速度出发，其影响每 2 小时减半，逐渐回到本窗口平均"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "預測從最近 1 小時速度出發，其影響每 2 小時減半，逐漸回到本視窗平均"
+          }
+        }
+      }
+    },
+    "近期读数不可用，按本窗口平均预测": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine aktuellen Messwerte, Prognose nach Fensterdurchschnitt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recent readings unavailable; forecast uses the window average"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直近の読み取り値がないため、ウィンドウ平均で予測"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "최근 측정값이 없어 window 평균으로 예측"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "近期读数不可用，按本窗口平均预测"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "近期讀數不可用，按本視窗平均預測"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

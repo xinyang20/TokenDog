@@ -35,17 +35,42 @@ public enum QuotaForecast: Equatable, Sendable {
         case nonPeriodic, missingBounds, unknownCap, starting, stale, expired, unused, exhausted
     }
     public struct Projection: Equatable, Sendable {
-        public let hourlyRate: Double
+        /// Recent pace fades toward the window average with this half-life.
+        public static let halfLife: TimeInterval = 7200
+        private static let decay = halfLife / log(2)
+        private let point: ForecastPoint
+        private let rate: Double
+        private let longRate: Double
         public let exhaustion: Date?
         public let remainingAtReset: Double
+        public var hourlyRate: Double { rate * 3600 }
 
-        init(rate: Double, point: ForecastPoint, reset: Date) {
-            hourlyRate = rate * 3600
-            exhaustion = rate > 0 ? point.date.addingTimeInterval((100 - point.used) / rate) : nil
-            remainingAtReset = max(0, 100 - point.used - rate * reset.timeIntervalSince(point.date))
+        init(rate: Double, longRate: Double? = nil, point: ForecastPoint, reset: Date) {
+            self.point = point; self.rate = rate; self.longRate = longRate ?? rate
+            let left = 100 - point.used, span = reset.timeIntervalSince(point.date)
+            let total = Self.growth(rate, self.longRate, span)
+            remainingAtReset = max(0, left - total)
+            if rate == self.longRate {
+                exhaustion = rate > 0 ? point.date.addingTimeInterval(left / rate) : nil
+            } else if total >= left {
+                var range = (0.0, span)
+                for _ in 0..<60 {
+                    let mid = (range.0 + range.1) / 2
+                    range = Self.growth(rate, self.longRate, mid) >= left ? (range.0, mid) : (mid, range.1)
+                }
+                exhaustion = point.date.addingTimeInterval(range.1)
+            } else { exhaustion = nil }
+        }
+
+        private static func growth(_ rate: Double, _ longRate: Double, _ seconds: Double) -> Double {
+            longRate * seconds + (rate - longRate) * decay * (1 - exp(-seconds / decay))
+        }
+
+        public func used(at date: Date) -> Double {
+            min(100, point.used + Self.growth(rate, longRate, max(0, date.timeIntervalSince(point.date))))
         }
     }
-    public enum Recent: Equatable, Sendable { case insufficient, decreased, estimate(Projection) }
+    public enum Recent: Equatable, Sendable { case insufficient, decreased, estimate(hourlyRate: Double) }
     public struct Pace: Equatable, Sendable {
         public let start: Date
         public let reset: Date
@@ -54,6 +79,9 @@ public enum QuotaForecast: Equatable, Sendable {
         public var deviation: Double { observation.used - expected }
         public let average: Projection
         public let recent: Recent
+        /// Recent pace blended into the window average, or the average alone without a usable recent pace.
+        public let forecast: Projection
+        public var blended: Bool { if case .estimate = recent { true } else { false } }
         public let dailyAllowance: Double?
     }
     case unavailable(Unavailable), pace(Pace)
@@ -85,12 +113,15 @@ public enum QuotaForecast: Equatable, Sendable {
         let average = Projection(rate: used / elapsed, point: point, reset: reset)
         let hour = history.recent.filter { $0.date >= max(start, t.addingTimeInterval(-3600)) && $0.date < t } + [point]
         let recent: Recent
+        var forecast = average
         if zip(hour, hour.dropFirst()).contains(where: { $0.used > $1.used }) {
             recent = .decreased
         } else if let first = hour.first, t.timeIntervalSince(first.date) >= 1200 {
-            recent = .estimate(.init(rate: (used - first.used) / t.timeIntervalSince(first.date), point: point, reset: reset))
+            let rate = (used - first.used) / t.timeIntervalSince(first.date)
+            recent = .estimate(hourlyRate: rate * 3600)
+            forecast = Projection(rate: rate, longRate: used / elapsed, point: point, reset: reset)
         } else { recent = .insufficient }
         return .pace(.init(start: start, reset: reset, observation: point, expected: expected, average: average,
-                           recent: recent, dailyAllowance: duration >= 172800 ? (100 - used) * 86400 / reset.timeIntervalSince(t) : nil))
+                           recent: recent, forecast: forecast, dailyAllowance: duration >= 172800 ? (100 - used) * 86400 / reset.timeIntervalSince(t) : nil))
     }
 }

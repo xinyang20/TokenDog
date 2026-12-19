@@ -75,7 +75,7 @@ struct MenuFavoriteQuotas: View {
 private struct MenuFavoriteQuotaRow: View {
     let line: QuotaDisplayLine
     let now: Date
-    let center: QuotaCenter
+    @ObservedObject var center: QuotaCenter
     @State private var showingDetail = false
     @State private var hovering = false
     @FocusState private var detailFocused: Bool
@@ -113,6 +113,7 @@ private struct MenuFavoriteQuotaRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .loadsForecastHistory(line, center: center)
         .onHover { hovering = $0 }
         .accessibilityIdentifier("menu.quota." + line.id)
         .accessibilityLabel([line.label, compactValue, resetText, forecast.summary(now: now)].compactMap { $0 }.joined(separator: "，"))

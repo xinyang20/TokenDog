@@ -3,9 +3,16 @@ import Charts
 import TokenDogCore
 
 extension QuotaCenter {
-    func forecast(_ line: QuotaDisplayLine, now: Date, retained: Bool, history: ForecastHistory = .init()) -> QuotaForecast {
+    func forecast(_ line: QuotaDisplayLine, now: Date, retained: Bool) -> QuotaForecast {
         .calculate(sample: line.forecastSample, record: line.forecastSample.flatMap(forecastRecord),
-                   now: now, refreshMinutes: minutes, retained: retained, history: history)
+                   now: now, refreshMinutes: minutes, retained: retained,
+                   history: cachedForecastHistory(line.forecastSample)?.history ?? .init())
+    }
+}
+
+extension View {
+    func loadsForecastHistory(_ line: QuotaDisplayLine, center: QuotaCenter) -> some View {
+        task(id: line.forecastSample) { await center.loadForecastHistory(for: line.forecastSample) }
     }
 }
 
@@ -15,7 +22,7 @@ private func number(_ value: Double) -> String {
 
 extension QuotaForecast {
     var exhaustsEarly: Bool {
-        if case .pace(let pace) = self, let end = pace.average.exhaustion, end < pace.reset { return true }
+        if case .pace(let pace) = self, let end = pace.forecast.exhaustion, end < pace.reset { return true }
         return false
     }
     @MainActor var color: Color { exhaustsEarly ? Theme.warning : Theme.muted }
@@ -32,7 +39,8 @@ extension QuotaForecast {
 
     func summary(now: Date) -> String {
         switch self {
-        case .pace(let pace): Self.summary(pace.average, reset: pace.reset, now: now)
+        case .pace(let pace):
+            Self.summary(pace.forecast, reset: pace.reset, now: now) + (pace.blended ? "" : " · " + String(localized: "按全窗口平均"))
         case .unavailable(.nonPeriodic): String(localized: "非周期额度")
         case .unavailable(.missingBounds): String(localized: "窗口起止时间不完整")
         case .unavailable(.unknownCap): String(localized: "额度上限未知")
@@ -45,7 +53,7 @@ extension QuotaForecast {
     }
 
     func brief(now: Date) -> String {
-        guard case .pace(let pace) = self, let end = pace.average.exhaustion, end < pace.reset else { return summary(now: now) }
+        guard case .pace(let pace) = self, let end = pace.forecast.exhaustion, end < pace.reset else { return summary(now: now) }
         if end <= now { return String(localized: "已用完") }
         return String(localized: "约 \(QuotaClock.remaining(until: end, now: now))后用完")
     }
@@ -71,7 +79,7 @@ struct ForecastBar: View {
 
 struct ForecastSummary: View {
     let line: QuotaDisplayLine
-    let center: QuotaCenter
+    @ObservedObject var center: QuotaCenter
     let now: Date
     let retained: Bool
     @State private var show = false
@@ -82,7 +90,7 @@ struct ForecastSummary: View {
                 Text(forecast.summary(now: now)).fixedSize(horizontal: false, vertical: true)
                 Image(systemName: "info.circle")
             }.font(Theme.small).foregroundStyle(forecast.color)
-        }.buttonStyle(.plain).popover(isPresented: $show) {
+        }.buttonStyle(.plain).loadsForecastHistory(line, center: center).popover(isPresented: $show) {
             ForecastDetails(line: line, center: center, now: now, retained: retained)
                 .font(Theme.small).padding(12)
         }
@@ -91,48 +99,31 @@ struct ForecastSummary: View {
 
 struct ForecastDetails: View {
     let line: QuotaDisplayLine
-    let center: QuotaCenter
+    @ObservedObject var center: QuotaCenter
     let now: Date
     let retained: Bool
-    @State private var loaded: SubscriptionWindowSample?
-    @State private var history = ForecastHistory()
-    @State private var failed = false
 
     var body: some View {
-        let forecast = center.forecast(line, now: now, retained: retained,
-            history: loaded == line.forecastSample ? history : .init())
+        let forecast = center.forecast(line, now: now, retained: retained)
+        let cached = center.cachedForecastHistory(line.forecastSample)
         VStack(alignment: .leading, spacing: 6) {
             if case .pace(let pace) = forecast {
-                Text("本窗口平均每小时 \(number(pace.average.hourlyRate))%")
-                Text(deviation(pace.deviation))
                 switch pace.recent {
                 case .insufficient: Text("最近 1 小时：缺少相隔至少 20 分钟的读数")
                 case .decreased: Text("最近 1 小时：读数曾下降")
-                case .estimate(let projection):
-                    Text("最近 1 小时：每小时 \(number(projection.hourlyRate))%")
-                    Text(QuotaForecast.summary(projection, reset: pace.reset, now: now))
+                case .estimate(let rate): Text("最近 1 小时：每小时 \(number(rate))%")
                 }
+                Text("本窗口平均每小时 \(number(pace.average.hourlyRate))%")
+                Text(pace.blended ? String(localized: "预测从最近 1 小时速度出发，其影响每 2 小时减半，逐渐回到本窗口平均")
+                     : String(localized: "近期读数不可用，按本窗口平均预测"))
+                    .foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                Text(deviation(pace.deviation))
                 if let daily = pace.dailyAllowance { Text("每日可用 \(number(daily))%") }
-                if failed { Text("历史读数未能读取") }
-                ForecastChart(pace: pace, curve: loaded == line.forecastSample ? history.curve : [], now: now)
+                if cached != nil, cached?.history == nil { Text("历史读数未能读取") }
+                ForecastChart(pace: pace, curve: cached?.history?.curve ?? [], now: now)
             } else { Text(forecast.summary(now: now)) }
         }.frame(width: 270, alignment: .leading)
-         .task(id: HistoryRequest(sample: line.forecastSample, start: start(forecast))) {
-             guard let sample = line.forecastSample, let start = start(forecast) else { return }
-             do {
-                 let result = try await center.forecastHistory(for: sample, start: start)
-                 try Task.checkCancellation()
-                 history = result; loaded = sample; failed = false
-             } catch {
-                 if !Task.isCancelled { failed = true; loaded = nil }
-             }
-         }
-    }
-
-    private struct HistoryRequest: Equatable { let sample: SubscriptionWindowSample?; let start: Date? }
-    private func start(_ forecast: QuotaForecast) -> Date? {
-        if case .pace(let pace) = forecast { return pace.start }
-        return nil
+         .loadsForecastHistory(line, center: center)
     }
 
     private func deviation(_ d: Double) -> String {
@@ -154,8 +145,12 @@ private struct ForecastChart: View {
     let now: Date
 
     var body: some View {
-        let observed = curve.filter { $0.date < pace.observation.date } + [pace.observation]
-        let end = min(pace.average.exhaustion ?? pace.reset, pace.reset)
+        let observed = curve.filter { $0.date >= pace.start && $0.date < pace.observation.date } + [pace.observation]
+        let end = min(pace.forecast.exhaustion ?? pace.reset, pace.reset)
+        let projected = (0...24).map { step in
+            let date = pace.observation.date.addingTimeInterval(end.timeIntervalSince(pace.observation.date) * Double(step) / 24)
+            return ForecastPoint(date, pace.forecast.used(at: date))
+        }
         Chart {
             RuleMark(y: .value("100%", 100)).foregroundStyle(Theme.muted)
             RuleMark(x: .value(String(localized: "现在"), now)).foregroundStyle(Theme.muted.opacity(0.5))
@@ -165,7 +160,7 @@ private struct ForecastChart: View {
             ForEach(observed, id: \.date) { point in
                 line(point, "history").foregroundStyle(Theme.accent)
             }
-            ForEach([pace.observation, ForecastPoint(end, 100 - pace.average.remainingAtReset)], id: \.date) { point in
+            ForEach(projected, id: \.date) { point in
                 line(point, "forecast").lineStyle(StrokeStyle(lineWidth: 2, dash: [5, 3])).foregroundStyle(Theme.accent)
             }
             PointMark(x: .value(String(localized: "时间"), pace.observation.date), y: .value(String(localized: "已用"), pace.observation.used)).foregroundStyle(Theme.accent)

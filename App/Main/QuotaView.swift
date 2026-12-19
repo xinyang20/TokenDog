@@ -214,7 +214,7 @@ struct MeterLine: View {
     let item: QuotaDisplayLine
     var now: Date = .now
     var showsObservation = false
-    var center: QuotaCenter = .shared
+    @ObservedObject var center: QuotaCenter = .shared
     var retained = false
     private var level: Color { item.levelColor }
     var body: some View {

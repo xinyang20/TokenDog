@@ -62,7 +62,28 @@ struct QuotaForecastTests {
         }
         guard case .pace(let pace) = test(sample(30), recent: [point(2400, 20)]),
               case .estimate(let recent) = pace.recent else { Issue.record(); return }
-        #expect(recent.hourlyRate == 15)
+        #expect(recent == 15 && pace.blended && pace.forecast.hourlyRate == 15)
+    }
+
+    @Test func forecastBlendsRecentPaceIntoWindowAverage() throws {
+        func point(_ age: Double, _ used: Double) -> ForecastPoint { .init(t.addingTimeInterval(-age), used) }
+        let decayHours: Double = 2 / log(2)
+        guard case .pace(let plain) = test(sample(30)) else { Issue.record(); return }
+        #expect(!plain.blended && plain.forecast == plain.average)
+
+        guard case .pace(let slower) = test(sample(30), recent: [point(2400, 20)]) else { Issue.record(); return }
+        let end = try #require(slower.forecast.exhaustion)
+        #expect(end > (try #require(slower.average.exhaustion)) && end < slower.reset)
+        #expect(abs(slower.forecast.used(at: end) - 100) < 1e-6)
+        #expect(abs(slower.forecast.used(at: t.addingTimeInterval(36)) - 30.15) < 1e-3)
+        let twoHours: Double = 30 + 30 * 2 - 15 * decayHours / 2
+        #expect(abs(slower.forecast.used(at: t.addingTimeInterval(7200)) - twoHours) < 1e-6)
+
+        let weekly = sample(10, elapsed: 86400, duration: 7 * 86400)
+        guard case .pace(let busy) = test(weekly, recent: [point(3600, 5)]) else { Issue.record(); return }
+        #expect(busy.average.remainingAtReset == 30 && busy.forecast.exhaustion == nil)
+        let extra: Double = (5 - 10.0 / 24) * decayHours
+        #expect(abs(busy.average.remainingAtReset - busy.forecast.remainingAtReset - extra) < 1e-6)
     }
 
     @Test func archiveBoundsSamplingAndInvalidation() async throws {

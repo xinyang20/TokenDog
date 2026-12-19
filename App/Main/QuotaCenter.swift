@@ -211,6 +211,8 @@ final class QuotaCenter: ObservableObject {
     private var codexLiveScope = UUID().uuidString
     var codexWindows: [CodexQuotaWindow] { liveCodex?.windows ?? localCodex?.windows ?? [] }
     @Published private(set) var windowHistory: [SubscriptionWindowRecord] = []
+    /// Readings behind each displayed forecast; a nil history means the archive could not be read.
+    @Published private(set) var forecastHistories: [String: (sample: SubscriptionWindowSample, history: ForecastHistory?)] = [:]
     @Published private(set) var historyError: String?
     @Published private(set) var historyLoading = false
     @Published var pinned: String {
@@ -1210,9 +1212,25 @@ extension QuotaCenter {
         for point in archive.curve + archive.recent { points[point.date] = point }
         return .init(points: Array(points.values), observed: sample.observedAt)
     }
+
+    func cachedForecastHistory(_ sample: SubscriptionWindowSample?) -> (sample: SubscriptionWindowSample, history: ForecastHistory?)? {
+        // While the current reading loads, the previous reading's history still covers the same series.
+        sample.flatMap { forecastHistories[$0.forecastKey] }
+    }
+
+    func loadForecastHistory(for sample: SubscriptionWindowSample?) async {
+        guard let sample, cachedForecastHistory(sample).map({ $0.sample != sample || $0.history == nil }) ?? true,
+              case .pace(let pace) = QuotaForecast.calculate(sample: sample, record: forecastRecord(for: sample),
+                                                             now: sample.observedAt, refreshMinutes: minutes) else { return }
+        let history = try? await forecastHistory(for: sample, start: pace.start)
+        guard !Task.isCancelled else { return }
+        forecastHistories[sample.forecastKey] = (sample, history)
+    }
 }
 
 private extension SubscriptionWindowSample {
+    var forecastKey: String { [plan.rawValue, pool.rawValue, scope, windowKey, cycle.rawValue].joined(separator: "/") }
+
     func seriesMatches(_ other: Self) -> Bool {
         guard windowKey == other.windowKey, cycle == other.cycle, let reset = resetsAt, let end = other.resetsAt else { return false }
         return abs(reset.timeIntervalSince(end)) <= (plan == .chatGPT ? 240 : 120)
