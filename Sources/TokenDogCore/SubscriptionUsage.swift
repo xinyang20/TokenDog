@@ -117,9 +117,9 @@ extension TokenDogService {
   }
 
   public nonisolated func subscriptionUsage(
-    plan: SubscriptionPlan, pool: SubscriptionPool, intervals: [DateInterval]
+    plan: SubscriptionPlan, pool: SubscriptionPool, intervals: [DateInterval], creditExclusions: [DateInterval] = []
   ) async throws -> [SubscriptionWindowUsage] {
-    try await queryWorker.perform { try $0.subscriptionUsage(plan: plan, pool: pool, intervals: intervals) }
+    try await queryWorker.perform { try $0.subscriptionUsage(plan: plan, pool: pool, intervals: intervals, creditExclusions: creditExclusions) }
   }
 }
 
@@ -131,15 +131,27 @@ extension UsageLedger {
   }
 
   public func subscriptionUsage(plan: SubscriptionPlan, pool: SubscriptionPool,
-                                intervals: [DateInterval]) throws -> [SubscriptionWindowUsage] {
+                                intervals: [DateInterval], creditExclusions: [DateInterval] = []) throws -> [SubscriptionWindowUsage] {
     guard !intervals.isEmpty else { return [] }
     let rule = try SubscriptionAttribution(plan: plan, pool: pool)
-    let payload = try JSONEncoder().encode(intervals.map { interval in
-      let lo = interval.start.timeIntervalSince1970
+    // Split before the hourly fast path, preserving the original period for aggregation.
+    let excluded = plan == .chatGPT ? creditExclusions.sorted { $0.start < $1.start } : []
+    var pieces: [[Double]] = []
+    for (index, interval) in intervals.enumerated() {
+      var lo = interval.start.timeIntervalSince1970
       let hi = interval.end.timeIntervalSince1970
-      return [lo, hi, floor(lo / 3600) * 3600, floor(hi / 3600) * 3600]
-    })
-    let bounds = "WITH bounds AS (SELECT key AS idx,value->>0 AS lo,value->>1 AS hi,value->>2 AS first_hour,value->>3 AS last_hour FROM json_each(?)) "
+      func include(until end: Double) {
+        guard end > lo else { return }
+        pieces.append([Double(index), lo, end, floor(lo / 3600) * 3600, floor(end / 3600) * 3600])
+      }
+      for gap in excluded where gap.end > interval.start && gap.start < interval.end {
+        include(until: gap.start.timeIntervalSince1970)
+        lo = max(lo, gap.end.timeIntervalSince1970)
+      }
+      include(until: hi)
+    }
+    let payload = try JSONEncoder().encode(pieces)
+    let bounds = "WITH bounds AS (SELECT CAST(value->>0 AS INTEGER) AS idx,value->>1 AS lo,value->>2 AS hi,value->>3 AS first_hour,value->>4 AS last_hour FROM json_each(?)) "
     return try read {
       let bindings: [SQLiteValue] = [.text(String(decoding: payload, as: UTF8.self))]
       let first = try readDB.statement("SELECT min(first_at) FROM hourly WHERE (\(rule.eligible))")
@@ -285,7 +297,7 @@ struct SubscriptionAttribution {
     case .chatGPT:
       confirmed = "0"
       eligible = "source='codex' AND (channel='openai_unconfirmed' OR channel='unknown')"
-      note = String(localized: "Codex 本地记录未区分 ChatGPT 订阅与 OpenAI API 结算，仅显示同期候选用量。", bundle: .module)
+      note = String(localized: "已排除推定使用 Credits 的记录和时段。其余同期候选用量仍可能包含 OpenAI API 请求。", bundle: .module)
       return
     case .claude:
       confirmed = "0"

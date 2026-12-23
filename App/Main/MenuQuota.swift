@@ -98,6 +98,10 @@ extension QuotaCenter {
         let key: [String]
         let reportedPercent: Double?
         switch line.reading {
+        case .credits:
+            return MenuQuotaOption(id: .init(provider: provider, scope: scope, kind: .balance, key: ["credits"]),
+                                   title: "Codex Credits", percentText: nil, countdownText: nil,
+                                   balanceText: prefix + line.value + " Credits")
         case .codex(let window):
             key = [window.provider ?? "", window.limitID, window.slot, window.windowMinutes.map(String.init) ?? ""]
             reportedPercent = window.usedPercent

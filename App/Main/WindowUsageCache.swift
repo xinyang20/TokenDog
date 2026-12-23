@@ -8,6 +8,9 @@ import TokenDogCore
         let pool: SubscriptionPool
         let interval: DateInterval
     }
+    private weak var center: QuotaCenter?
+    init(center: QuotaCenter? = nil) { self.center = center }
+
     private weak var owner: TokenDogService?
     private var generation = -1
     private var refresh = -1
@@ -22,7 +25,9 @@ import TokenDogCore
         }
         let missing = keys.filter { values[$0] == nil }
         if let first = missing.first {
-            let rows = try await service.subscriptionUsage(plan: first.plan, pool: first.pool, intervals: missing.map(\.interval))
+            if first.plan == .chatGPT { await center?.waitForCreditHistory() }
+            let rows = try await service.subscriptionUsage(plan: first.plan, pool: first.pool, intervals: missing.map(\.interval),
+                                                           creditExclusions: center?.creditHistory.exclusions ?? [])
             try Task.checkCancellation()
             guard owner === service, generation == revision, refresh == reload else { throw CancellationError() }
             for (key, row) in zip(missing, rows) { values[key] = row }

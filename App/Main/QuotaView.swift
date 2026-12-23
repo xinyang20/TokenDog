@@ -16,6 +16,7 @@ struct QuotaDisplayLine: Identifiable {
 
     enum Reading {
         case codex(CodexQuotaWindow)
+        case credits
         case window(SubscriptionWindowSample)
         case metric(QuotaMetric)
     }
@@ -40,13 +41,19 @@ extension QuotaCenter {
     private func displayLines(for key: String, now: Date, forMenu: Bool) -> [QuotaDisplayLine] {
         if key == "codex" {
             let scope = menuQuotaScope(for: key)
-            return codexWindows.map { window in
+            var lines = codexWindows.map { window in
                 let percent = window.currentPercent(at: now)
                 return QuotaDisplayLine(id: "\(window.limitID)/\(window.slot)", label: window.displayName,
                     usedPercent: percent, value: window.hasReset(at: now) ? String(localized: "已重置，等待新数据") : percent.map(Self.percentText) ?? String(localized: "未知"),
                     reset: window.resetsAt, observedAt: window.observedAt, reading: forMenu ? .codex(window) : nil,
                     forecastSample: scope.flatMap { SubscriptionWindowSample.codex(window, scope: $0) })
             }
+            if let liveCodex, let credits = liveCodex.credits {
+                let value = credits.balance.map { CreditText.amount($0) } ?? "∞"
+                lines.append(QuotaDisplayLine(id: "codexCredits", label: "Credits", value: value,
+                    reset: nil, observedAt: liveCodex.snapshot.observedAt, reading: .credits))
+            }
+            return lines
         }
         guard let snap = displayedSnapshot(key) else { return [] }
         let scope = menuQuotaScope(for: key)
@@ -280,6 +287,7 @@ struct QuotaView: View {
         self.service = service
         self.codexRoot = codexRoot
         self.ledgerRevision = ledgerRevision
+        _usageCache = StateObject(wrappedValue: WindowUsageCache(center: center))
     }
     @Environment(\.openSettings) private var openSettings
     @State private var cardFrames: [String: CGRect] = [:]
@@ -290,7 +298,8 @@ struct QuotaView: View {
     @State private var calculator: String?
     @State private var showsWindows = false
     @State private var windowKey = ""
-    @StateObject private var usageCache = WindowUsageCache()
+    @StateObject private var usageCache: WindowUsageCache
+    private var usageReload: Int { reload + center.creditRevision }
     @State private var reload = 0
     @State private var historyReadError: String?
     @State private var showsVisibility = false
@@ -327,7 +336,7 @@ struct QuotaView: View {
                         }
                     }
                     if billingDetail {
-                        BillingPeriodList(center: center, key: windowKey, service: service, cache: usageCache, revision: ledgerRevision, reload: reload)
+                        BillingPeriodList(center: center, key: windowKey, service: service, cache: usageCache, revision: ledgerRevision, reload: usageReload)
                     } else {
                         if let error = center.historyError ?? historyReadError { Text(error).font(Theme.label).foregroundStyle(Theme.warning) }
                         windows(windowKey, detail: true)
@@ -374,7 +383,7 @@ struct QuotaView: View {
         if let plan = planForWindow(key), let scope = center.menuQuotaScope(for: key) {
             let options = center.visibleWindowSamples(for: key, scope: scope)
             ScopedWindowUsage(plan: plan, scope: scope, samples: options, history: center.windowHistory, isAntigravity: key == "antigravity",
-                              service: service, cache: usageCache, revision: ledgerRevision, reload: reload,
+                              service: service, cache: usageCache, revision: ledgerRevision, reload: usageReload,
                               detail: detail, showsWindowUsage: center.showsWindowUsage, open: { windowKey = key; showsWindows = true })
         }
     }
@@ -499,7 +508,7 @@ struct QuotaView: View {
                 }
                 if showsTerm {
                     SubscriptionTermSummary(center: center, key: key, now: now, service: service, cache: usageCache,
-                                            revision: ledgerRevision, reload: reload, edit: { termKey = key },
+                                            revision: ledgerRevision, reload: usageReload, edit: { termKey = key },
                                             openPeriods: { windowKey = key; showsBilling = true; showsWindows = true })
                 }
                 if key == "cursor", center.snapshots[key] != nil, center.desktopEnabled.contains(key), center.demoState == nil {
@@ -508,6 +517,9 @@ struct QuotaView: View {
                 }
                 let visible = lines.filter { center.isVisible(key, line: $0.id) }
                 ForEach(visible) { MeterLine(item: $0, now: now, showsObservation: Set(visible.map(\.observedAt)).count > 1, center: center, retained: presentation.stale) }
+                if key == "codex", visible.contains(where: { $0.id == "codexCredits" }), center.liveCodex?.credits?.balance != nil {
+                    CreditSummary(center: center, now: now, stale: presentation.stale)
+                }
                 if key == "codex", let bank = center.visibleBankedResets {
                     BankedResetView(inventory: bank, now: now, retained: presentation.stale)
                 }

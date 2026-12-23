@@ -191,6 +191,33 @@ final class QuotaCenter: ObservableObject {
     @Published private(set) var snapshots: [String: QuotaSnapshot] = [:]
     @Published private(set) var localCodex: CodexLocalQuotaSnapshot?
     @Published private(set) var liveCodex: CodexLiveQuotaResult?
+    @Published private(set) var creditHistory = CodexCreditHistory()
+    @Published private(set) var creditHistoryFailed = false
+    private(set) var creditRevision = 0
+    private var creditTask: Task<Void, Never>?
+
+    func waitForCreditHistory() async { await creditTask?.value }
+
+    private func updateCredits(_ reading: CodexLiveQuotaResult?) {
+        guard usesDiskHistory else { return }
+        let root = codexLiveScope
+        let previous = creditTask
+        let archive = historyArchive
+        creditTask = Task { [weak self] in
+            await previous?.value
+            do {
+                let history = try await archive.creditHistory(root: root, reading: reading)
+                guard let self, self.codexLiveScope == root,
+                      self.liveCodex?.snapshot.observedAt == reading?.snapshot.observedAt else { return }
+                if self.creditHistory.exclusions != history.exclusions { self.creditRevision += 1 }
+                self.creditHistory = history
+                self.creditHistoryFailed = false
+            } catch {
+                guard let self, self.codexLiveScope == root else { return }
+                self.creditHistoryFailed = true
+            }
+        }
+    }
     @Published private(set) var cursorReading: CursorQuotaReading?
     private var cursorScopeConfirmed = false
     @Published private(set) var vaultNeedsReset = false
@@ -381,6 +408,10 @@ final class QuotaCenter: ObservableObject {
         liveCodex = nil
         legacyRPCScope = selected.flatMap { manualScopes["codex-rpc:" + $0] }.map { "rpc-unverified:" + $0 }
         codexLiveScope = activeCodexScope ?? UUID().uuidString
+        creditRevision += 1
+        creditHistory = .init()
+        creditHistoryFailed = false
+        if selected != nil { updateCredits(nil) }
         lastImportedCodex = []
         publishHistory()
         if historyRequested { queueHistory([]) }
@@ -895,6 +926,7 @@ extension QuotaCenter {
     func acceptCodex(_ result: CodexLiveQuotaResult) {
         // Replace the entire observation so omitted windows or reset credits do not carry over.
         liveCodex = result
+        updateCredits(result)
         desktopProblems.removeValue(forKey: "codex")
         queueHistory((result.snapshot.windowSamples ?? []).map { $0.scopedForHistory(codexLiveScope, origin: .codexRPC) })
         publishHistory()

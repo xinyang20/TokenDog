@@ -101,6 +101,7 @@ struct CodexLog {
     private var turnOutputs: [String: Int] = [:]
     private var turnTimings: [String: (Int?, Int?)] = [:]
     private var previous: CodexUsage?
+    private var previousBalance: Decimal?
     private var replaying = false
     private var userFork = false
     private var previousStamp: String?
@@ -191,10 +192,28 @@ struct CodexLog {
                 if let id = payload.string("turn_id"), let turn, id != turn { break }
                 mark(.ended, row: row)
             case "token_count":
-                if !replaying, let limits = payload.field("rate_limits"), let at = time(row) {
+                let observed = time(row)
+                if !replaying, let limits = payload.field("rate_limits"), let at = observed {
                     observe(limits, at: at)
                 }
-                if !quotasOnly, let info = payload.field("info") { count(info, row: row) }
+                if !quotasOnly, let info = payload.field("info") {
+                    let credits = payload.field("rate_limits").flatMap { limits -> Decimal? in
+                        guard (limits.string("limit_id") ?? "codex") == "codex",
+                              provider == nil || provider?.lowercased() == "openai" else { return nil }
+                        return limits.field("credits").flatMap(CodexCredits.init)?.balance
+                    }
+                    let exhausted = observed.map { at in
+                        latestQuotaPacket?.windows.contains { window in
+                            window.limitID == "codex" && window.observedAt == at && window.currentPercent(at: at) == 100
+                        } == true
+                    } ?? false
+                    let inferred = credits.map { balance in
+                        // The final included request can reach 100% without drawing credits.
+                        exhausted && (previousBalance.map { balance < $0 } ?? (balance > 0))
+                    } ?? false
+                    count(info, row: row, inferredCredits: inferred)
+                    if !replaying { previousBalance = credits }
+                }
             default: break
             }
         default: break
@@ -218,7 +237,7 @@ struct CodexLog {
         pending = nil
     }
 
-    private mutating func count(_ info: LogFields, row: LogFields) {
+    private mutating func count(_ info: LogFields, row: LogFields, inferredCredits: Bool) {
         let cumulative = CodexUsage(info.field("total_token_usage"))
         let last = CodexUsage(info.field("last_token_usage"))
         if replaying {
@@ -255,6 +274,7 @@ struct CodexLog {
         if let pending, let last, pending.usage.input == last.input, pending.usage.output == last.output {
             // The request and the aggregate snapshot are two reports of one response.
             var measured = pending.event
+            if inferredCredits { measured.inferredCodexCredits = true }
             if eventTurns[measured.id] == turn {
                 measured.contextTokens = last.total
                 measured.contextWindow = info.count("model_context_window").flatMap { $0 > 0 ? $0 : nil }
@@ -268,6 +288,7 @@ struct CodexLog {
         if previousStamp == stamp { stampOrdinal += 1 } else { stampOrdinal = 0; previousStamp = stamp }
         let key = "\(session ?? "")|count|\(turn ?? "")|\(stamp)|\(stampOrdinal)"
         var measured = event(key, row: row, usage: chosen, model: model)
+        if inferredCredits { measured.inferredCodexCredits = true }
         if let last, chosen == last {
             measured.contextTokens = last.total
             measured.contextWindow = info.count("model_context_window").flatMap { $0 > 0 ? $0 : nil }

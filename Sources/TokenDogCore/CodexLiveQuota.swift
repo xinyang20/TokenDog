@@ -17,6 +17,8 @@ public struct CodexLiveQuotaResult: Sendable {
   public let windows: [CodexQuotaWindow]
   public let snapshot: QuotaSnapshot
   public let bankedResets: CodexBankedResets?
+  public internal(set) var credits: CodexCredits?
+  var creditAccount: String?
   public init(windows: [CodexQuotaWindow], snapshot: QuotaSnapshot, bankedResets: CodexBankedResets? = nil) {
     self.windows = windows
     self.snapshot = snapshot
@@ -200,9 +202,15 @@ public enum CodexLiveQuota {
     let samples = windows.compactMap { w in
       SubscriptionWindowSample.codex(w, scope: "")?.scopedForHistory("", origin: .provider)
     }
-    return .init(
+    var reading = CodexLiveQuotaResult(
       windows: windows,
       snapshot: .init(observedAt: observedAt, metrics: metrics, plan: plan, windowSamples: samples),
       bankedResets: result.field("rateLimitResetCredits").flatMap { CodexBankedResets($0, observedAt: observedAt) })
+    let codex = limits.first { $0.0 == "codex" }?.1
+    if let fields = codex?.field("credits") ?? base?.field("credits") {
+      reading.credits = CodexCredits(fields)
+      reading.creditAccount = result.string("accountId") ?? result.string("account_id")
+    }
+    return reading
   }
 }

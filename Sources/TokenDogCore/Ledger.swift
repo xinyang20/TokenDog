@@ -19,7 +19,7 @@ public final class UsageLedger: @unchecked Sendable {
         try readDB.execute("PRAGMA query_only=ON")
         try db.transaction {
             let version = try db.prepare("PRAGMA user_version")
-            guard try version.next(), let value = version.integer(0), value <= 15 else { throw DatabaseError.invalidLedger }
+            guard try version.next(), let value = version.integer(0), value <= 16 else { throw DatabaseError.invalidLedger }
             _ = try version.next()
             if value == 0 {
                 try db.execute("""
@@ -49,6 +49,11 @@ public final class UsageLedger: @unchecked Sendable {
             try LedgerProjection.install(db, upgrading: value < 3)
             if value < 15, try !db.columns(in: "sessions").contains("project_root") {
                 try db.execute("ALTER TABLE sessions ADD COLUMN project_root TEXT")
+            }
+            if value < 16 {
+                for table in ["events", "event_facts"] where try !db.columns(in: table).contains("codex_credits") {
+                    try db.execute("ALTER TABLE \(table) ADD COLUMN codex_credits INTEGER")
+                }
             }
             if value < 13 {
                 for table in ["events", "event_facts"] {
@@ -175,8 +180,8 @@ public final class UsageLedger: @unchecked Sendable {
             }
             if value < 15 {
                 if value > 0 { try migrateProjectPaths() }
-                try db.execute("PRAGMA user_version=15")
             }
+            if value < 16 { try db.execute("PRAGMA user_version=16") }
         }
         if try LedgerProjection.setting(db, "compactAfterMigration", Bool.self) == true {
             try db.execute("VACUUM")

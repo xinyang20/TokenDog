@@ -8,6 +8,14 @@ public actor SubscriptionWindowArchive {
     private let directory: URL
     private var forecastCache: [String: (start: Date, sample: SubscriptionWindowSample, history: ForecastHistory)] = [:]
     private var connection: SQLiteConnection?
+    private struct CreditCache {
+        let root: String
+        let account: String?
+        var through = -Double.greatestFiniteMagnitude
+        var prior: (account: String, at: Date, balance: Decimal, reset: Date?)?
+        var history = CodexCreditHistory()
+    }
+    private var creditCache: CreditCache?
     public init(directory: URL) { self.directory = directory }
 
     private func db(create: Bool) throws -> SQLiteConnection? {
@@ -23,12 +31,61 @@ public actor SubscriptionWindowArchive {
                 payload TEXT NOT NULL, PRIMARY KEY(bucket,at,origin));
             CREATE INDEX IF NOT EXISTS points_scope ON points(scope,bucket,at);
             CREATE INDEX IF NOT EXISTS points_forecast ON points(series,at) WHERE valid_forecast=1;
+            CREATE TABLE IF NOT EXISTS codex_credits (
+              root TEXT NOT NULL, at REAL NOT NULL, account TEXT NOT NULL, balance TEXT,
+              exhausted_until REAL, PRIMARY KEY(root,at)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS legacy_offsets (
               scope TEXT PRIMARY KEY, file_id TEXT NOT NULL, byte_offset INTEGER NOT NULL,
               file_size INTEGER NOT NULL, modified REAL NOT NULL, skipped INTEGER NOT NULL);
             """)
         connection = db
         return db
+    }
+
+    public func creditHistory(root: String, reading: CodexLiveQuotaResult? = nil) throws -> CodexCreditHistory {
+        guard let db = try db(create: reading != nil) else { return .init() }
+        try invalidateExternalChanges(db)
+        var account: String?
+        if let reading {
+            if let id = reading.creditAccount {
+                account = try CursorQuotaScope(directory: directory).id(for: "codex:" + id)
+            }
+            let at = reading.snapshot.observedAt
+            if let creditCache, at.timeIntervalSince1970 <= creditCache.through { self.creditCache = nil }
+            let end = reading.windows.filter { $0.limitID == "codex" && $0.currentPercent(at: at) == 100 }
+                .compactMap(\.resetsAt).max()
+            // A missing identity or balance breaks the sequence instead of implying a zero balance.
+            try db.run("INSERT OR REPLACE INTO codex_credits VALUES(?,?,?,?,?)", [
+                .text(root), .real(at.timeIntervalSince1970), .text(account ?? ""),
+                .text(reading.credits?.balance.map { NSDecimalNumber(decimal: $0).stringValue }),
+                .real(end?.timeIntervalSince1970)])
+        }
+        var cache = creditCache ?? CreditCache(root: root, account: account)
+        if cache.root != root || cache.account != account { cache = CreditCache(root: root, account: account) }
+        let rows = try db.statement("SELECT at,account,balance,exhausted_until FROM codex_credits WHERE root=? AND at>? ORDER BY at",
+                                    [.text(root), .real(cache.through)])
+        while try rows.next() {
+            guard let seconds = rows.real(0) else { throw DatabaseError.invalidLedger }
+            cache.through = seconds
+            guard let scope = rows.text(1), !scope.isEmpty,
+                  let raw = rows.text(2), let balance = CodexCredits.parse(raw) else { cache.prior = nil; continue }
+            let at = Date(timeIntervalSince1970: seconds)
+            let previous = cache.prior.flatMap { $0.account == scope ? $0 : nil }
+            let delta = previous.map { balance - $0.balance }
+            if scope == account {
+                cache.history.points.append(.init(at: at, balance: balance, change: delta))
+            }
+            if let previous, let delta, delta < 0 {
+                // Avoid attributing a long offline gap or a new subscription window to credits.
+                let end = min(previous.reset ?? at, at)
+                if previous.reset != nil || at.timeIntervalSince(previous.at) <= 3600 {
+                    cache.history.exclude(from: previous.at, to: end)
+                }
+            }
+            cache.prior = (scope, at, balance, rows.real(3).map(Date.init(timeIntervalSince1970:)))
+        }
+        creditCache = cache
+        return cache.history
     }
 
     public func add(_ samples:[SubscriptionWindowSample]) throws {
@@ -181,6 +238,7 @@ public actor SubscriptionWindowArchive {
         if try version.next(), dataVersion != version.integer(0) {
             historyRows.removeAll()
             forecastCache.removeAll()
+            creditCache = nil
             dataVersion = version.integer(0)
         }
     }

@@ -17,6 +17,7 @@ enum LedgerVocabulary {
     ]
     static let channels = [
         "google_ai_pro": "Google AI Pro",
+        "codex_credits": "Codex Credits（推定）",
         "glm_cn_coding": "GLM 国内 Coding Plan", "glm_cn_start": "GLM 国内 Start Plan",
         "glm_global_coding": "GLM 国际 Coding Plan", "opencode_go": "OpenCode Go", "deepseek_api": "DeepSeek API",
         "cursor": "Cursor（套餐代际以额度页为准）", "factory_unconfirmed": "Factory Droid（计费池待确认）",

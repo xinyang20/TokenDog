@@ -7,7 +7,7 @@ struct LogProjection: Decodable {
         case type, timestamp, id, cwd, title, createdAt, model, model_provider, thread_source, turn_id, thread_id, response_id
         case forked_from_id, provider, responseModel, attemptId, retryId, compactionId, limit_id, limit_name
         case payload, info, last_token_usage, total_token_usage, usage, data, header, config, message, source
-        case replayState, response, chunk, rate_limits, primary, secondary, stream
+        case replayState, response, chunk, rate_limits, primary, secondary, stream, credits, balance, unlimited
         case time, time0, turn, step, seq, seedLength, inputTokens, outputTokens, reasoningTokens, totalTokens
         case cacheReadTokens, cacheWriteTokens, input_tokens, output_tokens, reasoning_output_tokens, total_tokens
         case turn_token_usage, model_context_window, duration_ms, time_to_first_token_ms, contextWindow
@@ -60,6 +60,12 @@ struct LogProjection: Decodable {
                  .response_id, .forked_from_id, .parent_thread_id, .provider, .responseModel, .attemptId, .retryId, .compactionId,
                  .limit_id, .limit_name, .service_tier:
                 result[key.rawValue] = try? values.decode(String.self, forKey: key)
+            case .credits where decoder.codingPath.last?.stringValue == "rate_limits":
+                result[key.rawValue] = (try? values.decode(Self.self, forKey: key))?.fields
+            case .balance where decoder.codingPath.last?.stringValue == "credits":
+                result[key.rawValue] = try? values.decode(String.self, forKey: key)
+            case .unlimited:
+                result[key.rawValue] = try? values.decode(Bool.self, forKey: key)
             case .used_percent:
                 result[key.rawValue] = try? values.decode(Double.self, forKey: key)
             default:

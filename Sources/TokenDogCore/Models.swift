@@ -65,6 +65,7 @@ public struct UsageEvent: Identifiable, Codable, Equatable, Sendable {
     public let outcome: RequestOutcome?
     public internal(set) var contextTokens: Int?
     public internal(set) var contextWindow: Int?
+    var inferredCodexCredits: Bool?
     public internal(set) var turnOutputTokens: Int?
     public internal(set) var turnDurationMS: Int?
     public internal(set) var turnFirstTokenMS: Int?
@@ -215,6 +216,7 @@ public struct UsageEvent: Identifiable, Codable, Equatable, Sendable {
         case (.devinCLI, _), (.devinDesktop, _): "devin"
         case (.claude, "third-party"): "claude_third_party"
         case (.claude, "anthropic"): "claude_unconfirmed"
+        case (.codex, _) where inferredCodexCredits == true: "codex_credits"
         case (.codex, "openai"): "openai_unconfirmed"
         case (_, nil), (_, ""): "unknown"
         default: "other"

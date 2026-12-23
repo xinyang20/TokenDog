@@ -118,7 +118,7 @@ public actor TokenDogService {
                 let before = try stamp()
                 // A file may be selected directly and later under a containing directory.
                 // Usage stays deduplicated, but each selected scope needs its own quota observations.
-                let receipt = before.hasPrefix("quota-v5:")
+                let receipt = before.hasPrefix("quota-v6:")
                     ? before + "|" + source.url.resolvingSymlinksInPath().standardizedFileURL.path + "|lineage1" : before
                 let previousStamp = try ledger.stamp(for: key)
                 let reapplyDatabase = source.kind == .openCode && file.pathExtension == "db" && legacyOpenCodeChanged
@@ -230,7 +230,7 @@ public actor TokenDogService {
             let config = file.deletingLastPathComponent().appending(path:"config.toml")
             result += try FileManager.default.fileExists(atPath:config.path) ? ":" + part(config) : ":no-config"
         }
-        if source == .codex && SourceLocator.codexStateVersion(file) == nil { return "quota-v5:" + result }
+        if source == .codex && SourceLocator.codexStateVersion(file) == nil { return "quota-v6:" + result }
         // A new prefix makes the next scan read the file again with the current reader.
         if source == .antigravity || source == .devinCLI || (source == .codex && SourceLocator.codexStateVersion(file) != nil) { return "sessions-v3:" + result }
         if source == .dsh { return "analytics-v2:" + result }
