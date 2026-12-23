@@ -33,6 +33,7 @@ import TokenDogCore
     private var scanner: TokenDogService?
     private var scan: Task<Void, Never>?
     private var sweep: Task<Void, Never>?
+    private var rolloutCheck: Task<Void, Never>?
     private var pending: Set<URL> = []
     private var fullPending = false
     private var didRead: (@MainActor () async -> Void)?
@@ -64,7 +65,23 @@ import TokenDogCore
                 self?.refresh()
             }
         }
+        rolloutCheck = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(6)) } catch { return }
+                guard let self else { return }
+                await self.checkOpenRollouts()
+            }
+        }
         if !needsSetup { refresh() }
+    }
+
+    func checkOpenRollouts() async {
+        guard !needsSetup, enabled.contains(.codex), let root = paths[.codex], let scanner else { return }
+        let changed = await scanner.changedCodexRollouts(in: root)
+        guard !changed.isEmpty, !Task.isCancelled, self.scanner === scanner,
+              enabled.contains(.codex), paths[.codex] == root else { return }
+        pending.formUnion(changed)
+        drain()
     }
     func discover() {
         guard !busy, scanner != nil else { return }
@@ -91,7 +108,7 @@ import TokenDogCore
     func note(_ text: String, for kind: SourceKind) { statuses[kind] = text }
     func stop() {
         observeHarnesses(island: false, menuRateSources: [])
-        scan?.cancel(); sweep?.cancel(); watcher.stop(); scanner = nil
+        scan?.cancel(); sweep?.cancel(); rolloutCheck?.cancel(); watcher.stop(); scanner = nil
         pending.removeAll(); fullPending = false
     }
     func refresh(_ kinds: [SourceKind]? = nil) {

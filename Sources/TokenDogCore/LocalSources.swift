@@ -57,7 +57,42 @@ public enum SourceLocator {
     }
 }
 
+// An open rollout may grow without a file event. Remember only file metadata
+// from authorized scans. All reads still go through changedFiles and refresh.
+private struct RolloutVersion: Equatable {
+    let inode: ino_t
+    let bytes: off_t
+    let seconds: Int
+    let nanos: Int
+
+    init?(_ url: URL) {
+        var info = stat()
+        guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+        inode = info.st_ino
+        bytes = info.st_size
+        seconds = info.st_mtimespec.tv_sec
+        nanos = info.st_mtimespec.tv_nsec
+    }
+}
+
 public actor TokenDogService {
+    private var codexRoot: URL?
+    private var rollouts: [URL: RolloutVersion] = [:]
+    private var nextColdCheck = ContinuousClock.now
+
+    public func changedCodexRollouts(in root: URL) -> Set<URL> {
+        guard codexRoot == root else { return [] }
+        let includeCold = ContinuousClock.now >= nextColdCheck
+        if includeCold { nextColdCheck = .now.advanced(by: .seconds(30)) }
+        let recent = Int(Date.now.timeIntervalSince1970) - 900
+        var changed = Set<URL>()
+        for (file, version) in rollouts where includeCold || version.seconds >= recent {
+            if Task.isCancelled { return [] }
+            if let current = RolloutVersion(file), current != version { changed.insert(file) }
+        }
+        return changed
+    }
+
     let ledger: UsageLedger
     let queryWorker: LedgerQueryWorker
 
@@ -92,6 +127,10 @@ public actor TokenDogService {
             }
             throw error
         }
+        if source.kind == .codex, targeted == nil || codexRoot != source.url {
+            codexRoot = source.url
+            rollouts.removeAll(keepingCapacity: true)
+        }
         let current = Set(files.map { source.kind.rawValue + ":" + $0.path })
         report.missingPreviouslySeen = previous.filter { !current.contains($0) }.count
         let conflictingCopies = source.kind == .droid ? try DroidMeter.conflictingCopies(files) : []
@@ -114,6 +153,11 @@ public actor TokenDogService {
                     guard source.kind == .droid else { return base }
                     let log = try DroidFiles.transcript(file, source: source).map { try Self.stamp($0, source: .droid) }
                     return try ["droid-v3", base, indexReceipt(), log ?? ""].joined(separator: "|")
+                }
+                // Track the attempted version even if the writer has only flushed part
+                // of a line. The next append must retry it without waiting for a sweep.
+                if source.kind == .codex, SourceLocator.codexStateVersion(file) == nil {
+                    rollouts[file] = RolloutVersion(file)
                 }
                 let before = try stamp()
                 // A file may be selected directly and later under a containing directory.
@@ -215,7 +259,10 @@ public actor TokenDogService {
     }
     public nonisolated func codexQuotaWindows(sourceRoot: URL? = nil) async throws -> [CodexQuotaWindow] { try await queryWorker.perform { try $0.codexQuotaWindows(sourceRoot: sourceRoot) } }
     public nonisolated func codexQuotaHistory(sourceRoot: URL? = nil) async throws -> [CodexQuotaWindow] { try await queryWorker.perform { try $0.codexQuotaHistory(sourceRoot: sourceRoot) } }
-    public func clear(source: SourceKind) throws { try ledger.clear(source: source) }
+    public func clear(source: SourceKind) throws {
+        try ledger.clear(source: source)
+        if source == .codex { rollouts.removeAll(); codexRoot = nil }
+    }
 
     private static func stamp(_ file: URL, source:SourceKind) throws -> String {
         func part(_ url: URL) throws -> String {

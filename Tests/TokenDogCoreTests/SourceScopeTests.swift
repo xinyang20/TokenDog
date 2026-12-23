@@ -27,6 +27,30 @@ struct SourceScopeTests {
         """
     }
 
+    @Test func incompleteRolloutRetriesAfterAppendAndRespectsScope() async throws {
+        let dir = try folder()
+        defer { try? fm.removeItem(at: dir) }
+        let root = dir.appending(path: ".codex")
+        let file = try put(root, "sessions/rollout-partial.jsonl", "{")
+        let source = LocalSource(kind: .codex, url: root)
+        let service = try TokenDogService(databaseURL: dir.appending(path: "ledger.sqlite"))
+        let first = try await service.refresh(source)
+        #expect(first.filesFailed == 1)
+        let writer = try FileHandle(forWritingTo: file)
+        defer { try? writer.close() }
+        try writer.seekToEnd()
+        try writer.write(contentsOf: Data(rollout("repair").dropFirst().utf8))
+        let changes = await service.changedCodexRollouts(in: root)
+        #expect(changes == [file])
+        let retry = try await service.refresh(source, changedFiles: changes)
+        #expect(retry.filesRead == 1 && retry.filesFailed == 0)
+        #expect(try await service.totals().tokens == 11)
+        #expect(await service.changedCodexRollouts(in: root).isEmpty)
+        try await service.clear(source: .codex)
+        try writer.write(contentsOf: Data("\n".utf8))
+        #expect(await service.changedCodexRollouts(in: root).isEmpty)
+    }
+
     @Test func codexFileEventsCannotImportOutsideRegisteredTrees() async throws {
         let dir = try folder()
         defer { try? fm.removeItem(at: dir) }

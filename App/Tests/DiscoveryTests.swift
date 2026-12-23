@@ -27,6 +27,66 @@ import TokenDogCore
         XCTAssertTrue(observed)
     }
 
+    func testOpenRolloutAddsCreditUsageToModelAndCostWithoutFileNotification() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString).resolvingSymlinksInPath()
+        let sessions = root.appending(path: "sessions")
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = sessions.appending(path: "rollout-growing.jsonl")
+        let header = """
+        {"type":"session_meta","payload":{"id":"live","model_provider":"openai"}}
+        {"type":"turn_context","payload":{"model":"gpt-4o"}}
+        """
+        func reading(_ second: Int, _ balance: Int) -> Data {
+            Data("""
+            {"type":"event_msg","timestamp":"2026-12-23T02:31:0\(second)Z","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"cached_input_tokens":0,"output_tokens":10,"total_tokens":110}},"rate_limits":{"primary":{"used_percent":100},"credits":{"balance":"\(balance)"}}}}
+
+            """.utf8)
+        }
+        try (Data((header + "\n").utf8) + reading(0, 50)).write(to: file)
+        let name = "TokenDog-growth-\(UUID())"
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { prefs.removePersistentDomain(forName: name) }
+        prefs.set(true, forKey: "completedGlobalScan.r1")
+        prefs.set(["codex"], forKey: "enabledSources")
+        let service = try TokenDogService(databaseURL: root.appending(path: "usage.sqlite"))
+        let scanner = ScanCoordinator(defaults: prefs, paths: [.codex:root])
+        defer { scanner.stop() }
+        var completions = 0
+        scanner.start(scanner: service) { completions += 1 }
+        func waitForScan() async throws {
+            let end = ContinuousClock.now.advanced(by: .seconds(2))
+            while scanner.busy && ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertFalse(scanner.busy)
+        }
+        try await waitForScan()
+        let initial = try await service.totals()
+        XCTAssertEqual(initial.tokens, 110)
+        XCTAssertGreaterThan(initial.usd, 0)
+        let writer = try FileHandle(forWritingTo: file)
+        defer { try? writer.close() }
+        try writer.seekToEnd()
+        for i in 1...3 {
+            try writer.write(contentsOf: reading(i, 50 - i))
+            let unrelated = await service.changedCodexRollouts(in: sessions)
+            XCTAssertTrue(unrelated.isEmpty)
+            await scanner.checkOpenRollouts()
+            try await waitForScan()
+            let models = try await service.groups(.model)
+            XCTAssertEqual(models.count, 1)
+            XCTAssertEqual(models.first?.totals.tokens, (i + 1) * 110)
+            XCTAssertEqual(models.first?.totals.usd ?? 0, initial.usd * Double(i + 1), accuracy: 0.0000001)
+            let totals = try await service.totals()
+            XCTAssertEqual(totals.tokens, models.first?.totals.tokens)
+            XCTAssertEqual(totals.usd, models.first?.totals.usd)
+        }
+        await scanner.checkOpenRollouts()
+        XCTAssertFalse(scanner.busy)
+        XCTAssertEqual(completions, 4)
+        let window = try await service.subscriptionUsage(plan: .chatGPT, interval: DateInterval(start: .distantPast, end: .distantFuture))
+        XCTAssertEqual(window.primary.records, 0)
+    }
+
     func testMergedProjectCanBeRenamedAndRestored() {
         var aliases: [String:String] = [:]
         XCTAssertEqual(DesktopStore.editAliases(&aliases, project: "A", name: "B"), "alias:B")
