@@ -522,6 +522,14 @@ final class QuotaCenter: ObservableObject {
         for key in ["antigravity", "googleCredits"] where snapshots[key] == nil { refreshDesktop(key) }
     }
 
+    /// Requests already sent finish on their own; nothing new starts until `start()`.
+    func suspend() {
+        started = false
+        timer?.cancel()
+        timer = nil
+        nextRefreshAt = nil
+    }
+
     static let geminiCookieRemovedKey = "quota.geminiCookieRemoved"
 
     /// Gemini Apps quotas are no longer read. Their saved snapshots and settings are removed;

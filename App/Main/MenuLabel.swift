@@ -93,8 +93,13 @@ struct MenuQuotaTimeline: TimelineSchedule, Hashable {
 struct MenuLabel: View {
     @ObservedObject var store: DesktopStore
     @ObservedObject var quotas: QuotaCenter = .shared
+    @ObservedObject var updates: UpdateCenter = .shared
 
     var body: some View {
+        if updates.isRequired { Image(nsImage: TokenDogMark.image).accessibilityLabel("需要更新 TokenDog") } else { status }
+    }
+
+    @ViewBuilder private var status: some View {
         let date = Date.now
         let metrics = store.menuConfiguration.metrics
         let usesAccount = metrics.contains { metric in

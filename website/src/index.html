@@ -54,7 +54,7 @@
           <a class="button primary" href="https://github.com/xinyang20/TokenDog/releases/latest/download/TokenDog.dmg">下载 macOS 版</a>
           <a class="button" href="https://github.com/xinyang20/TokenDog">查看源码</a>
         </div>
-        <p class="fine">适用于 Apple 芯片 Mac，需要 macOS 14 或更高版本</p>
+        <p class="fine">适用于 Apple 芯片 Mac，需要 macOS 14 或更高版本<span data-release hidden> · <a data-release-link href="https://github.com/xinyang20/TokenDog/releases/latest">最新版本 <span data-release-version></span></a><span data-release-date></span></span></p>
       </div>
       <div class="shell stage">
         <figure class="window hero-window">
@@ -211,7 +211,7 @@
       <dl>
         <div><dt>本地存储</dt><dd>没有服务器，不收集统计数据。汇总后的账本就是你 Mac 上的一个 SQLite 文件。</dd></div>
         <div><dt>只读记录</dt><dd>只读取各工具的原始记录，不做修改。对话正文不存进账本，打开会话详情时才临时读取。</dd></div>
-        <div><dt>按需联网</dt><dd>仅在刷新已开启的额度、获取汇率或更新模型价目时联网，均可在设置里关闭。</dd></div>
+        <div><dt>按需联网</dt><dd>仅在刷新已开启的额度、获取汇率、更新模型价目或检查新版本时联网，均可在设置里关闭。</dd></div>
         <div><dt>加密凭据</dt><dd>API Key 和登录令牌加密保存在本机，只发往对应官方域名，不写入日志或导出文件。</dd></div>
       </dl>
     </section>
@@ -235,7 +235,11 @@
       </details>
       <details>
         <summary>首次打开时被系统拦截怎么办？</summary>
-        <p>安装包目前没有经过 Apple 公证，macOS 会拦截第一次打开。先在「应用程序」里打开一次 TokenDog，关闭弹出的提示；再打开「系统设置 → 隐私与安全性」，在页面下方找到关于 TokenDog 的提示，点「仍要打开」，按提示确认并输入登录密码。只需操作一次，之后可以正常打开。</p>
+        <p>安装包目前没有经过 Apple 公证，macOS 会拦截第一次打开。先在「应用程序」里打开一次 TokenDog，关闭弹出的提示；再打开「系统设置 → 隐私与安全性」，在页面下方找到关于 TokenDog 的提示，点「仍要打开」，按提示确认并输入登录密码。之后可以正常打开，更新到新版后可能需要再操作一次。</p>
+      </details>
+      <details>
+        <summary>怎么更新 TokenDog？</summary>
+        <p>应用会从 GitHub 检查新版本并显示更新内容，可在「设置 → 通用」关闭自动检查。0.0.2 及更早版本没有这项功能，需要在这里手动下载一次。更新时退出应用，用新版替换「应用程序」里的旧版，用量数据和设置会保留。</p>
       </details>
       <details>
         <summary>支持 Intel Mac、Windows 或 Linux 吗？</summary>
@@ -268,5 +272,6 @@
     </div>
     <p class="shell legal">文中提到的产品名称和商标归各自所有者所有。TokenDog 是独立的开源项目，与这些公司没有关联，也未获得其认可或赞助。</p>
   </footer>
+  <script src="./release.js" defer></script>
 </body>
 </html>

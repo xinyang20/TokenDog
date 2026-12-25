@@ -6,11 +6,15 @@ public final class UsageLedger: @unchecked Sendable {
     let lock = NSLock()
     let readDB: SQLiteConnection
     private let readLock = NSLock()
+    static let schemaVersion = 16
 
     public init(url: URL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         db = try SQLiteConnection(url, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
         try db.execute("PRAGMA busy_timeout=5000")
+        let saved = try db.userVersion()
+        guard saved <= Self.schemaVersion else { throw LedgerOpenIssue.savedByNewerVersion }
+        if saved > 0, saved < Self.schemaVersion { try LedgerBackup.save(db, version: saved, beside: url) }
         try db.execute("PRAGMA journal_mode=WAL")
         readDB = try SQLiteConnection(url, flags: SQLITE_OPEN_READONLY)
         try readDB.registerMoneyAggregate()
@@ -18,9 +22,8 @@ public final class UsageLedger: @unchecked Sendable {
         try readDB.registerCodexReviewModel()
         try readDB.execute("PRAGMA query_only=ON")
         try db.transaction {
-            let version = try db.prepare("PRAGMA user_version")
-            guard try version.next(), let value = version.integer(0), value <= 16 else { throw DatabaseError.invalidLedger }
-            _ = try version.next()
+            let value = try db.userVersion()
+            guard value <= Self.schemaVersion else { throw LedgerOpenIssue.savedByNewerVersion }
             if value == 0 {
                 try db.execute("""
                     CREATE TABLE events (
@@ -181,7 +184,7 @@ public final class UsageLedger: @unchecked Sendable {
             if value < 15 {
                 if value > 0 { try migrateProjectPaths() }
             }
-            if value < 16 { try db.execute("PRAGMA user_version=16") }
+            if value < Self.schemaVersion { try db.execute("PRAGMA user_version=\(Self.schemaVersion)") }
         }
         if try LedgerProjection.setting(db, "compactAfterMigration", Bool.self) == true {
             try db.execute("VACUUM")

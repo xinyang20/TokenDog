@@ -64,6 +64,11 @@ jobs:
           ref: ${{ matrix.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: 生成应用内更新信息
+        run: |
+          bash release/make-latest.sh "$VERSION" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VERSION/TokenDog.dmg" "$RUNNER_TEMP/latest.json"
+          cat "$RUNNER_TEMP/latest.json"
       - name: 构建并验证 Apple 芯片版磁盘映像
         shell: bash
         run: |
@@ -102,6 +107,7 @@ jobs:
           git show -s --format=format:%B "$RELEASE_SHA" > "$notes"
           title=$(sed -n '1p' "$notes")
           dmg="$RUNNER_TEMP/TokenDog.dmg"
+          manifest="$RUNNER_TEMP/latest.json"
           # 较旧版本重试时，官网仍应下载当前最新版。
           latest=true
           if current=$(gh api 'repos/{owner}/{repo}/releases/latest' --jq .tag_name 2>"$RUNNER_TEMP/latest-error"); then
@@ -115,13 +121,13 @@ jobs:
           if release=$(gh release view "$tag" --json isDraft,targetCommitish,assets); then
             if [[ "$(jq -r .isDraft <<< "$release")" == true ]]; then
               test "$(jq -r .targetCommitish <<< "$release")" = "$RELEASE_SHA"
-              gh release upload "$tag" "$dmg" --clobber
+              gh release upload "$tag" "$dmg" "$manifest" --clobber
               gh release edit "$tag" --title "$title" --notes-file "$notes" --draft=false --latest="$latest"
             else
               git rev-parse --verify "refs/tags/$tag^{commit}" > /dev/null
-              jq -e 'any(.assets[]; .name == "TokenDog.dmg" and .state == "uploaded" and .size > 0)' <<< "$release" > /dev/null
-              echo "$tag 已发布且包含 TokenDog.dmg"
+              jq -e '[.assets[] | select(.state == "uploaded" and .size > 0) | .name] | contains(["TokenDog.dmg", "latest.json"])' <<< "$release" > /dev/null
+              echo "$tag 已发布且包含 TokenDog.dmg 和 latest.json"
             fi
           else
-            gh release create "$tag" "$dmg" --target "$RELEASE_SHA" --title "$title" --notes-file "$notes" --latest="$latest"
+            gh release create "$tag" "$dmg" "$manifest" --target "$RELEASE_SHA" --title "$title" --notes-file "$notes" --latest="$latest"
           fi

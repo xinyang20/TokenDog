@@ -54,7 +54,7 @@
           <a class="button primary" href="https://github.com/xinyang20/TokenDog/releases/latest/download/TokenDog.dmg">Download for macOS</a>
           <a class="button" href="https://github.com/xinyang20/TokenDog">View source</a>
         </div>
-        <p class="fine">For Apple silicon Macs, macOS 14 or later</p>
+        <p class="fine">For Apple silicon Macs, macOS 14 or later<span data-release hidden> · <a data-release-link href="https://github.com/xinyang20/TokenDog/releases/latest">Latest version <span data-release-version></span></a><span data-release-date></span></span></p>
       </div>
       <div class="shell stage">
         <figure class="window hero-window">
@@ -211,7 +211,7 @@
       <dl>
         <div><dt>Local storage</dt><dd>No server and no analytics. The ledger is a single SQLite file on your Mac.</dd></div>
         <div><dt>Read-only</dt><dd>Tool records are only read, never modified. Conversation text stays out of the ledger and is read on demand when you open a session.</dd></div>
-        <div><dt>On-demand network</dt><dd>Only connects to refresh enabled quotas, fetch exchange rates, or update model prices—all configurable in Settings.</dd></div>
+        <div><dt>On-demand network</dt><dd>Only connects to refresh enabled quotas, fetch exchange rates, update model prices, or check for new versions—all configurable in Settings.</dd></div>
         <div><dt>Encrypted credentials</dt><dd>API keys and tokens are encrypted locally, sent only to their official domains, and never written to logs or exports.</dd></div>
       </dl>
     </section>
@@ -235,7 +235,11 @@
       </details>
       <details>
         <summary>macOS blocks TokenDog the first time I open it.</summary>
-        <p>The installer is not yet notarized by Apple, so macOS blocks the first launch. Open TokenDog from Applications once and close the warning. Then go to System Settings → Privacy &amp; Security, find the message about TokenDog near the bottom, click Open Anyway, and confirm with your login password. You only need to do this once.</p>
+        <p>The installer is not yet notarized by Apple, so macOS blocks the first launch. Open TokenDog from Applications once and close the warning. Then go to System Settings → Privacy &amp; Security, find the message about TokenDog near the bottom, click Open Anyway, and confirm with your login password. After that it opens normally. You may need to do this again after updating to a new version.</p>
+      </details>
+      <details>
+        <summary>How do I update TokenDog?</summary>
+        <p>The app checks GitHub for new versions and shows what changed. You can turn off automatic checks under Settings → General. Version 0.0.2 and earlier don't have this feature, so download the new version here once. To update, quit the app and replace the old copy in Applications. Your usage data and settings are kept.</p>
       </details>
       <details>
         <summary>Does it run on Intel Macs, Windows, or Linux?</summary>
@@ -268,5 +272,6 @@
     </div>
     <p class="shell legal">Product names and trademarks mentioned on this site belong to their respective owners. TokenDog is an independent open-source project and is not affiliated with, endorsed by, or sponsored by them.</p>
   </footer>
+  <script src="../release.js" defer></script>
 </body>
 </html>

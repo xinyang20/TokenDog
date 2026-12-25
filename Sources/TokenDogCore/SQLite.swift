@@ -19,7 +19,7 @@ enum DatabaseError: LocalizedError {
 }
 
 final class SQLiteConnection {
-    private let handle: OpaquePointer
+    let handle: OpaquePointer
 
     init(_ url: URL, flags: Int32) throws {
         var opened: OpaquePointer?
@@ -68,6 +68,12 @@ final class SQLiteConnection {
         let result = sqlite3_prepare_v2(handle, sql, -1, &statement, nil)
         guard result == SQLITE_OK, let statement else { throw DatabaseError.sqlite(result) }
         return SQLiteStatement(statement)
+    }
+
+    func userVersion() throws -> Int {
+        let query = try prepare("PRAGMA user_version")
+        guard try query.next(), let value = query.integer(0) else { throw DatabaseError.invalidLedger }
+        return value
     }
 
     func columns(in table: String) throws -> Set<String> {

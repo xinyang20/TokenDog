@@ -36,6 +36,7 @@ import SwiftUI
 struct StatusPanel: View {
   @ObservedObject var store: DesktopStore
   @ObservedObject var quotas = QuotaCenter.shared
+  @ObservedObject var updates = UpdateCenter.shared
   @AppStorage("menuPanelPeriod", store: DemoMode.defaults) private var period: MenuPeriod = .today
   @Environment(\.openWindow) private var openWindow
   @Environment(\.openSettings) private var openSettings
@@ -44,6 +45,28 @@ struct StatusPanel: View {
   @State private var retry = 0
 
   var body: some View {
+    if updates.isRequired { requiredUpdate } else { panel }
+  }
+
+  private var requiredUpdate: some View {
+    VStack(alignment: .leading, spacing: 13) {
+      BrandLockup(compact: true)
+      Text("需要更新 TokenDog").font(Theme.label.weight(.semibold))
+      HStack(spacing: 8) {
+        Button("查看更新") {
+          dismiss()
+          openWindow(id: "dashboard")
+          NSApp.activate(ignoringOtherApps: true)
+        }.buttonStyle(DashboardButton(prominent: true))
+        Spacer(minLength: 2)
+        Button("退出") { NSApp.terminate(nil) }.buttonStyle(DashboardButton())
+      }
+    }
+    .font(Theme.label).foregroundStyle(Theme.ink)
+    .padding(15).frame(width: 332).background(Theme.background)
+  }
+
+  private var panel: some View {
     VStack(alignment: .leading, spacing: 13) {
       HStack {
         BrandLockup(compact: true)
@@ -66,6 +89,12 @@ struct StatusPanel: View {
         BankedResetView(inventory: bank, now: .now, retained: quotas.menuRetainsFailedReading(for: "codex"))
       }
       Divider()
+      UpdateEntry(center: updates) {
+        dismiss()
+        updates.showsDetails = true
+        openWindow(id: "dashboard")
+        NSApp.activate(ignoringOtherApps: true)
+      }
 
       HStack(spacing: 8) {
         Button {

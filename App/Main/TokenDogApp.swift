@@ -23,6 +23,7 @@ struct TokenDogApp: App {
     @AppStorage("islandShape", store: DemoMode.defaults) private var islandShape = IslandShape.automatic
     @AppStorage(AgyBilling.key, store: DemoMode.defaults) private var agyBilling = Data()
     @StateObject private var store = DesktopStore()
+    @ObservedObject private var updates = UpdateCenter.shared
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
 #if DEBUG
@@ -30,7 +31,10 @@ struct TokenDogApp: App {
 #endif
     init() {
         AppearanceSettings.shared.apply()
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil { QuotaCenter.shared.start() }
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+            if !UpdateCenter.shared.isRequired { QuotaCenter.shared.start() }
+            UpdateCenter.shared.start()
+        }
     }
     var body: some Scene {
         Window("TokenDog", id: "dashboard") {
@@ -61,8 +65,15 @@ struct TokenDogApp: App {
                     } catch { store.error = error.localizedDescription }
                 }
             }
-            .onChange(of: store.islandEnabled, initial: true) {
-                store.island.configure(enabled: store.islandEnabled, store: store, onOpen: {
+            .onChange(of: updates.isRequired, initial: true) { _, required in
+                if required { store.suspend(); QuotaCenter.shared.suspend() }
+                else if store.suspended {
+                    if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil { QuotaCenter.shared.start() }
+                    Task { await store.resume() }
+                }
+            }
+            .onChange(of: store.islandEnabled && !updates.isRequired, initial: true) { _, enabled in
+                store.island.configure(enabled: enabled, store: store, onOpen: {
                     openWindow(id: "dashboard")
                     NSApp.activate(ignoringOtherApps: true)
                 }, onSettings: {
@@ -90,7 +101,12 @@ struct TokenDogApp: App {
 struct MainWindow: View {
     @ObservedObject var store: DesktopStore
     var quotaCenter: QuotaCenter = .shared
+    @ObservedObject var updates: UpdateCenter = .shared
     var body: some View {
+        if updates.isRequired { RequiredUpdateView(center: updates) } else { workspace }
+    }
+
+    private var workspace: some View {
         NavigationSplitView {
             VStack(alignment: .leading, spacing: 5) {
                 BrandLockup().padding(.horizontal, 8).padding(.top, 12).padding(.bottom, 21)
@@ -108,6 +124,7 @@ struct MainWindow: View {
                         Text("本地账本已更新").font(Theme.small).foregroundStyle(Theme.muted)
                     }.help(updated.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: AppLanguage.locale))).padding(.horizontal, 8)
                 }
+                UpdateEntry(center: updates) { updates.showsDetails = true }.padding(.top, 7)
                 SettingsLink { Label("设置", systemImage: "gearshape").frame(maxWidth: .infinity, alignment: .leading) }
                     .buttonStyle(DashboardButton()).padding(.top, 7)
             }
@@ -135,6 +152,8 @@ struct MainWindow: View {
         .task { await store.bootstrap() }
         .task(id: store.filter) { await store.updateReport() }
         .sheet(isPresented: $store.welcome) { WelcomeView(store: store) }
+        .sheet(isPresented: Binding(get: { updates.showsDetails && updates.available != nil && !store.welcome },
+                                    set: { if !$0 { updates.showsDetails = false } })) { UpdateSheet(center: updates) }
         .alert("TokenDog", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
             Button("好") { store.error = nil }
         } message: { Text(store.error ?? "") }

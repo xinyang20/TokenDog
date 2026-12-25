@@ -3,7 +3,7 @@
 export:
 	rm -rf dist
 	mkdir -p dist/en dist/assets
-	cp src/index.html src/style.css dist/
+	cp src/index.html src/style.css src/release.js dist/
 	cp src/en/index.html dist/en/
 	cp -R src/assets/shots src/assets/social dist/assets/
 	cp src/assets/apple-touch-icon.png dist/assets/

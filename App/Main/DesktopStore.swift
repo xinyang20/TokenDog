@@ -137,11 +137,13 @@ struct CursorPreference: Codable {
     private var surfaceMetrics: [MenuMetricChoice] {
         (menuBarEnabled ? menuConfiguration.metrics : []) + (islandEnabled ? islandConfiguration.metrics : [])
     }
+    private var scanService: TokenDogService?
     let query: ViewQueries
     let scans = ScanCoordinator()
     let island = IslandController()
     private var links: Set<AnyCancellable> = []
     private var booted = false
+    private(set) var suspended = false
     var isScanning: Bool { scans.busy }
     var activeSource: SourceKind? { scans.active }
     var statuses: [SourceKind:String] { scans.statuses }
@@ -191,8 +193,30 @@ struct CursorPreference: Codable {
         scans.harnessMonitor.reloadCursorOutput(from: queryService)
     }
 
+    /// Stops background work while a required update blocks the app. Ledger writes are transactional.
+    func suspend() {
+        guard !suspended else { return }
+        suspended = true
+        scans.stop()
+        priceTask?.cancel()
+        fxTask?.cancel()
+    }
+
+    func resume() async {
+        guard suspended else { return }
+        suspended = false
+        guard queryService != nil else { await bootstrap(); return }
+        updateActivityObservation()
+        if let scanService { startScanning(scanService) }
+        await clockChanged()
+    }
+
+    private func startScanning(_ reader: TokenDogService) {
+        scans.start(scanner: reader) { [weak self] in try? await self?.reload() }
+    }
+
     func bootstrap() async {
-        guard !booted else { return }
+        guard !booted, !suspended else { return }
         booted = true
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil && !DemoMode.isEnabled { return }
         do {
@@ -218,14 +242,19 @@ struct CursorPreference: Codable {
             try await reload()
             if !demo {
                 let reader = try await Task.detached { try TokenDogService(databaseURL: url) }.value
-                scans.start(scanner: reader) { [weak self] in try? await self?.reload() }
+                scanService = reader
+                if !suspended { startScanning(reader) }
                 welcome = scans.needsSetup
             }
         } catch {
             queryService = nil
             booted = false
             query.failedToOpen()
-            self.error = String(localized: "无法准备本地账本。请检查应用支持目录的访问权限，然后点击页面中的「重试」。")
+            self.error = switch error as? LedgerOpenIssue {
+            case .savedByNewerVersion: String(localized: "本地账本由更新版本的 TokenDog 保存，当前版本无法读取。请更新 TokenDog，账本没有改动。")
+            case .backupFailed: String(localized: "升级账本前未能完成备份，账本没有改动。请检查磁盘剩余空间和数据目录权限，然后点击页面中的「重试」。")
+            case nil: String(localized: "无法准备本地账本。请检查应用支持目录的访问权限，然后点击页面中的「重试」。")
+            }
         }
     }
 
@@ -400,7 +429,7 @@ struct CursorPreference: Codable {
     }
 
     private func updateCatalogs() {
-        guard let service = queryService, !DemoMode.isEnabled,
+        guard let service = queryService, !DemoMode.isEnabled, !suspended,
               ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         let today = Calendar.current.startOfDay(for: .now)
         updatePublicPrices(service, today: today)

@@ -5,6 +5,7 @@ import TokenDogCore
 struct PreferencesWindow: View {
     @ObservedObject var store: DesktopStore
     @ObservedObject private var quotas = QuotaCenter.shared
+    @ObservedObject private var updates = UpdateCenter.shared
     @State private var section = SettingSection.sources
     init(store: DesktopStore, section: SettingSection = .sources) {
         self.store = store
@@ -39,6 +40,10 @@ struct PreferencesWindow: View {
         return min(254, max(155, ceil(label) + 100))
     }
     var body: some View {
+        if updates.isRequired { RequiredUpdateView(center: updates).frame(width: 840, height: 590) } else { settings }
+    }
+
+    private var settings: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
                 BrandLockup(compact: true).padding(.bottom, 14).padding(.leading, 7)
@@ -153,7 +158,7 @@ private struct GeneralPane: View {
     @State private var loginInfo: String?
     @AppStorage(SubscriptionTermSettings.enabledKey, store: DemoMode.defaults) private var subscriptionTerms = false
     var body: some View {
-        PageHeading(title: String(localized: "通用"), subtitle: String(localized: "语言、登录启动和会话显示"))
+        PageHeading(title: String(localized: "通用"), subtitle: String(localized: "语言、登录启动、更新和会话显示"))
         SettingsGroup {
             LanguagePreference()
             SettingsToggle(String(localized: "登录时启动 TokenDog"), detail: loginInfo, isOn: Binding(get: { enabledLogin }, set: { value in
@@ -165,6 +170,7 @@ private struct GeneralPane: View {
             })).disabled(DemoMode.isEnabled)
         }
         .onAppear { if !DemoMode.isEnabled { enabledLogin = SMAppService.mainApp.status == .enabled } }
+        UpdateSettings()
         SettingsGroup(String(localized: "会话")) {
             SettingsToggle(String(localized: "隐藏 Codex 自动审核会话"),
                            detail: String(localized: "只影响会话页和总览的最近会话，用量统计不变。"), isOn: $store.hidesCodexAutoReview)
