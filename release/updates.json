@@ -3,21 +3,29 @@
   "minimumSystem": "14.0",
   "unreleased": {
     "notes": {
-      "zh-Hans": [
-        "应用内可检查更新并查看更新内容，在「设置 → 通用」可关闭自动检查。",
-        "升级本地账本前自动备份，保留最近两份。",
-        "单独统计 Codex 积分，回本和窗口用量不再计入推定的积分消费。",
-        "额度预测综合近期速度与本窗口平均速度。",
-        "请求表支持按列排序，Codex 用量和费用更新更及时。"
-      ],
-      "en": [
-        "Check for updates and read what changed inside the app. Automatic checks can be turned off in Settings → General.",
-        "The local ledger is backed up before it is upgraded, keeping the two most recent copies.",
-        "Codex credits are tracked separately, and estimated credit spending no longer counts toward payback or window usage.",
-        "Quota forecasts combine recent speed with the average of the current window.",
-        "The request table can be sorted by column, and Codex usage and costs update sooner."
-      ]
+      "zh-Hans": [],
+      "en": []
     }
   },
-  "releases": []
+  "releases": [
+    {
+      "version": "0.0.3",
+      "notes": {
+        "zh-Hans": [
+          "应用内可检查更新并查看更新内容，每个版本只提醒一次，可在「设置 → 通用」关闭自动检查。升级账本前会自动备份。",
+          "单独显示 Codex 积分的余额、消耗和预计耗尽时间，回本比例和窗口用量不再计入推定的积分消费。",
+          "额度预测综合近 1 小时速度与本窗口平均速度，详情中可分别查看两种速度。",
+          "请求表可按时间、模型、Token、耗时、估值等列排序，额度窗口和模型页直接列出各模型明细。",
+          "补充 gpt-6.3-astra 价目和 Codex 快速请求估价。Codex 用量更新更及时，Antigravity 额度在启动后立即读取。"
+        ],
+        "en": [
+          "Check for updates and read what changed inside the app. Each version is offered only once, and automatic checks can be turned off in Settings → General. The ledger is backed up before it is upgraded.",
+          "See your Codex credit balance, spending and estimated run-out time. Estimated credit spending no longer counts toward payback or window usage.",
+          "Quota forecasts combine the last hour’s speed with the window average, and the details show both speeds.",
+          "Sort the request table by time, model, tokens, duration, value and more. Quota windows and the Models page list details for each model.",
+          "Added gpt-6.3-astra prices and estimates for Codex fast requests. Codex usage updates sooner, and Antigravity quotas are read right after launch."
+        ]
+      }
+    }
+  ]
 }
